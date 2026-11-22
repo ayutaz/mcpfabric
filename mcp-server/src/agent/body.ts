@@ -224,6 +224,15 @@ export class Body {
     return this.bridge.call("control.lookAt", { ...p });
   }
 
+  /** Hold movement keys (released by {@link stopMovement}). */
+  setMovement(keys: { forward?: boolean; back?: boolean; left?: boolean; right?: boolean; jump?: boolean; sneak?: boolean; sprint?: boolean }): Promise<unknown> {
+    return this.bridge.call("control.setInput", { ...keys });
+  }
+
+  stopMovement(): Promise<unknown> {
+    return this.bridge.call("control.stop", {});
+  }
+
   /** Right-click with the held item: the block or entity under the crosshair first. */
   useItem(): Promise<{ target?: string; result?: string }> {
     return this.bridge.call("interact.useItem", {});

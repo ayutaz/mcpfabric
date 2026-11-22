@@ -83,7 +83,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -132,6 +132,19 @@ keep pushing the bot back until navigation gives up.
   that is not part of the plan. A block with nothing to place it against yet is retried after the
   others, so a roof closes from its edges inward. Then it runs the same check as `build_verify`. `method: "set"` writes
   the blocks on the server instead (needs `enableWorldWrite`, no items).
+- **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. Next to a lava
+  source in sight it picks a dry spot (pool behind the frame, no fluid or bedrock in the footprint) and
+  stores it, so a later call goes on at the same site. Each of the 10 frame cells is cast from a fixed
+  standing spot in front of it: the cell and the two above it are cleared, a basin around the cell, the
+  cell above it and the standing spot is walled in with mold blocks from the inventory, lava is poured into
+  the cell and water into the cell above, which turns the lava source into obsidian, and the water is
+  picked straight back up. The basin is closed on every side, so the water cannot run off down a step into
+  the pool. The player steps down into the standing spot from a mold block. Buckets are clicked only on
+  plain blocks: a block with a use action (redstone ore) would take the click. The lava bucket is
+  refilled at the nearest open source from a spot on solid ground next to the pool. Before each pour the
+  holes the walk dug in the pool-side walls are closed again. Then it clears the inside from the front,
+  lights it with flint and steel, remembers it as a place and (`enter`) walks in. Only ordinary player
+  actions (walk, mine, place, use item); tested in a 1.21.6 client next to an underground lava pool.
 
 ## Building
 

@@ -28,6 +28,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
+import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
 import { bedLeftBehind, buildStructure, collect, containerItems, craft, digUp, explore, fight, missingBasics, openContainerAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
@@ -820,6 +821,24 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "fight", `within ${args.radius}`, args.waitSeconds, (ctx) =>
         fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers }),
+      ),
+  },
+  {
+    name: "cast_portal",
+    title: "Cast and light a Nether portal at a lava pool (job)",
+    description:
+      "Background job: build a Nether portal next to a lava pool with a water bucket and a second bucket — no mined obsidian, no diamond pickaxe. It picks a dry spot 3-10 blocks from a lava source in sight, then casts the 10 frame blocks one at a time (walls the cell in with cobblestone-like blocks from your inventory, pours lava into it, pours water above it so the lava turns into obsidian, picks the water back up, refills the lava bucket at the pool), clears the inside, lights it with flint and steel, remembers it and (enter) walks in. Needs a water bucket, an empty or lava bucket, flint and steel and about 64 cobblestone/cobbled deepslate/stone/dirt (a pickaxe makes clearing much faster). It remembers its site: run it again after a stop (night, damage, a death) and it goes on with the obsidian already cast; newSite starts over somewhere else.",
+    inputSchema: {
+      lava: z.object(coords).optional().describe("A lava source block to build next to; default the nearest one you can see."),
+      newSite: z.boolean().optional().default(false),
+      enter: z.boolean().optional().default(true).describe("Walk into the lit portal."),
+      maxSeconds: z.number().int().min(60).max(1800).optional().default(900),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "portal", "cast a Nether portal", args.waitSeconds, (ctx) =>
+        castPortal(rt, ctx, { ...(args.lava ? { lava: args.lava } : {}), newSite: args.newSite, enter: args.enter, maxSeconds: args.maxSeconds }),
       ),
   },
   {

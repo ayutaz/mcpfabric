@@ -224,6 +224,21 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(hunt, /\[done\][\s\S]*no sheep within 12: 2 hits/);
     assert.deepEqual(world.mobs.map((m) => m.uuid), ["c1"]);
   },
+  cast_portal: async ({ world, tool }) => {
+    // The casting itself needs fluids, which the fake world does not have (it was run in a real game):
+    // here only the checks before anything is touched.
+    world.player.dimension = "minecraft:the_nether";
+    assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*cast the portal in the Overworld/);
+    world.player.dimension = "minecraft:overworld";
+    const bare = await tool("cast_portal", { waitSeconds: 30 });
+    assert.match(bare, /\[failed\][\s\S]*missing: a water bucket, a second bucket \(empty or with lava\), flint and steel, mold blocks/);
+    world.give("minecraft:water_bucket", 1, 1);
+    world.give("minecraft:bucket", 1, 2);
+    world.give("minecraft:flint_and_steel", 1, 3);
+    world.give("minecraft:cobblestone", 64, 4);
+    assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 32 blocks/);
+    assert.ok(!world.calls.some((c) => c.startsWith("placeAt:") || c === "interact.useItem"), "nothing was placed or used");
+  },
   sleep_in_bed: async ({ world, tool }) => {
     // A bed explodes in the Nether and the End: the job refuses before placing or clicking anything.
     world.give("minecraft:red_bed", 1, 12);

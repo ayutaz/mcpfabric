@@ -58,7 +58,7 @@ const posKey = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p
  */
 export const TICK_SCALE = 20 / Math.max(1, Number(process.env.MCPFABRIC_TICK_RATE) || 20);
 
-function isNotFound(err: unknown): boolean {
+export function isNotFound(err: unknown): boolean {
   return err instanceof BridgeError && err.code === "not_found";
 }
 
@@ -73,7 +73,7 @@ export async function waitFor(ctx: JobContext, check: () => Promise<boolean>, ti
 }
 
 /** Stop the job when health is low: the model should retreat or heal instead of pressing on. */
-async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
+export async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
   const s = await rt.body.self();
   if (s.health <= minHealth) {
     throw new JobFailure(`stopped for safety: health ${s.health.toFixed(0)}/${s.maxHealth.toFixed(0)} (limit ${minHealth}) — retreat, eat or heal first`);
@@ -820,7 +820,7 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
 const VERIFY_VOLUME = 40_000;
 const PROBE_BATCH = 512;
 
-async function probeAll(rt: AgentRuntime, positions: Pos[]): Promise<Map<string, Probe>> {
+export async function probeAll(rt: AgentRuntime, positions: Pos[]): Promise<Map<string, Probe>> {
   const out = new Map<string, Probe>();
   for (let i = 0; i < positions.length; i += PROBE_BATCH) {
     for (const b of await rt.body.blocks(positions.slice(i, i + PROBE_BATCH))) out.set(posKey(b), b);
@@ -828,7 +828,7 @@ async function probeAll(rt: AgentRuntime, positions: Pos[]): Promise<Map<string,
   return out;
 }
 
-function box(from: Pos, to: Pos): Pos[] {
+export function box(from: Pos, to: Pos): Pos[] {
   const out: Pos[] = [];
   for (let y = from.y; y <= to.y; y++) for (let x = from.x; x <= to.x; x++) for (let z = from.z; z <= to.z; z++) out.push({ x, y, z });
   return out;
@@ -862,7 +862,7 @@ export interface BuildOptions {
 }
 
 /** Stand where `target` is within reach, and not inside it. */
-async function reachFor(rt: AgentRuntime, ctx: JobContext, target: Pos, plan: Compiled, force = false): Promise<boolean> {
+export async function reachFor(rt: AgentRuntime, ctx: JobContext, target: Pos, plan: Compiled, force = false): Promise<boolean> {
   const centre = centerOf(target);
   const self = await rt.body.self();
   const inside = Math.floor(self.x) === target.x && Math.floor(self.z) === target.z && (Math.floor(self.y) === target.y || Math.floor(self.y) + 1 === target.y);
@@ -895,7 +895,7 @@ async function reachFor(rt: AgentRuntime, ctx: JobContext, target: Pos, plan: Co
 }
 
 /** Mine one block like a player (best hotbar tool), waiting until it is gone. */
-async function mineAt(rt: AgentRuntime, ctx: JobContext, pos: Pos, plan: Compiled): Promise<boolean> {
+export async function mineAt(rt: AgentRuntime, ctx: JobContext, pos: Pos, plan: Compiled): Promise<boolean> {
   const [probe] = await rt.body.blocks([pos], { tool: true });
   if (!probe || !probe.loaded || probe.air) return true;
   if (!(await reachFor(rt, ctx, pos, plan))) return false;
