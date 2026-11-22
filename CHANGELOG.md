@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `break_block` in survival (with `reflexes` on) refuses (`unsafe_dig_drop`) to break the block right under
+  the feet when the block below it has no collision (a cave), unless `allowDrop` is set. Scripts that dug
+  straight down into caves came right before about a fifth of the deaths in the 24-hour runs.
 - Guard reflex (with `reflexes` on): whenever the attack is fully charged, the bot hits the nearest
   hostile mob within melee reach that it can see, with a hotbar sword or axe if it has one (the held slot
   is restored right after), except creepers, piglins and endermen that are not angry yet (an angry one

@@ -201,7 +201,8 @@ its air it swims to the nearest air through water (also sideways and down, out o
 an air pocket into the ceiling over a sealed one (`reflex_air` events). It hits hostile mobs in melee reach
 whenever its attack is charged (not creepers, piglins or calm endermen), with a hotbar sword or axe. In survival,
 `break_block` then refuses (`unsafe_dig_fluid`) to dig out the block under the player's feet (its own column,
-up to 3 blocks down) when water or lava touches it; pass `allowFluid: true` to dig anyway. A script's
+up to 3 blocks down) when water or lava touches it; pass `allowFluid: true` to dig anyway. It also refuses (`unsafe_dig_drop`)
+the block right under the feet when the block below that one is open (a cave), unless `allowDrop: true`. A script's
 `mc.sleep`, and an agent tool blocking on a job (`waitSeconds`, `job_status`), wake early on death, damage or
 low air. After a respawn at night (or shortly before dusk), the bot digs
 itself into a sealed hole on dry ground nearby, away from monsters, and waits for morning; movement commands

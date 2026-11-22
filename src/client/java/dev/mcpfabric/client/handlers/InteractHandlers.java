@@ -57,6 +57,7 @@ public final class InteractHandlers {
 			BlockPos pos = BlockPos.containing(ctx.getDouble("x"), ctx.getDouble("y"), ctx.getDouble("z"));
 			String mode = ctx.optString("mode", "survival");
 			boolean allowFluid = ctx.optBool("allowFluid", false);
+			boolean allowDrop = ctx.optBool("allowDrop", false);
 			if (!"instant".equals(mode)) {
 				return ClientMc.call(() -> {
 					requireControl();
@@ -67,6 +68,12 @@ public final class InteractHandlers {
 						throw new RpcException("unsafe_dig_fluid", "Breaking the block under the player at " + pos.toShortString()
 								+ " would open it to water or lava next to it (the player drops into the fluid). Dig down"
 								+ " somewhere dry, or pass allowFluid:true to break it anyway.");
+					}
+					if (McpFabric.config().reflexes && !allowDrop && dropsIntoOpening(p, pos)) {
+						throw new RpcException("unsafe_dig_drop", "Breaking the block under the player at " + pos.toShortString()
+								+ " would drop the player into the open space below it (a cave: monsters, lava, a fall)."
+								+ " Dig down as a staircase (one step forward and one down), or look into it first"
+								+ " (surroundings), and pass allowDrop:true to break it anyway.");
 					}
 					Direction face = faceToward(pos, p.getEyePosition());
 					gm.startDestroyBlock(pos, face);
@@ -368,6 +375,21 @@ public final class InteractHandlers {
 	 * below the feet, and water or lava touches it from the side or from below (or it holds fluid itself).
 	 * Digging it drops the player into the fluid: the main cause of drowning seen in survival runs.
 	 */
+	/**
+	 * Whether breaking {@code pos} drops the player into an open space: it is the block right under the
+	 * feet and the block under it has no collision (air, water, a cave). Digging straight down into a cave
+	 * was the step before many deaths underground (skeletons, zombies, lava below).
+	 */
+	static boolean dropsIntoOpening(LocalPlayer p, BlockPos pos) {
+		BlockPos feet = p.blockPosition();
+		if (pos.getX() != feet.getX() || pos.getZ() != feet.getZ() || pos.getY() != feet.getY() - 1) {
+			return false;
+		}
+		Level level = p.level();
+		BlockPos below = pos.below();
+		return level.getBlockState(below).getCollisionShape(level, below).isEmpty();
+	}
+
 	static boolean floodsFromBelow(LocalPlayer p, BlockPos pos) {
 		BlockPos feet = p.blockPosition();
 		if (pos.getX() != feet.getX() || pos.getZ() != feet.getZ() || pos.getY() >= feet.getY()

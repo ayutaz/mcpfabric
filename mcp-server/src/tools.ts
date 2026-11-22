@@ -530,6 +530,12 @@ export const TOOLS: ToolDef[] = [
         .describe(
           "With the client's reflexes on, breaking a block under your feet that touches water or lava is refused (unsafe_dig_fluid): you would drop into the fluid. true breaks it anyway.",
         ),
+      allowDrop: z
+        .boolean()
+        .optional()
+        .describe(
+          "With the client's reflexes on, breaking the block right under your feet is refused when the block below it is open (unsafe_dig_drop): you would drop into a cave. Dig a staircase instead; true breaks it anyway.",
+        ),
     },
     annotations: WRITE,
   },
