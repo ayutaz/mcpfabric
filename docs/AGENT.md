@@ -132,7 +132,9 @@ keep pushing the bot back until navigation gives up.
   that is not part of the plan. A block with nothing to place it against yet is retried after the
   others, so a roof closes from its edges inward. Then it runs the same check as `build_verify`. `method: "set"` writes
   the blocks on the server instead (needs `enableWorldWrite`, no items).
-- **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. Next to a lava
+- **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
+  within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
+  scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava
   source in sight it picks a dry spot (pool behind the frame, no fluid or bedrock in the footprint) and
   stores it, so a later call goes on at the same site. Each of the 10 frame cells is cast from a fixed
   standing spot in front of it: the cell and the two above it are cleared, a basin around the cell, the

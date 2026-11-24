@@ -236,7 +236,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.give("minecraft:bucket", 1, 2);
     world.give("minecraft:flint_and_steel", 1, 3);
     world.give("minecraft:cobblestone", 64, 4);
-    assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 32 blocks/);
+    // No lava near: it looks as far as the sight scan reaches before giving up, and says where to go.
+    assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 128 blocks: go where you can see lava/);
+    assert.match(await tool("cast_portal", { searchRadius: 0, waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 32 blocks: stand where/);
     assert.ok(!world.calls.some((c) => c.startsWith("placeAt:") || c === "interact.useItem"), "nothing was placed or used");
   },
   sleep_in_bed: async ({ world, tool }) => {

@@ -13,7 +13,9 @@ All notable changes to this project are documented here. The format is based on
   diamond pickaxe is needed. It needs a water bucket, a second bucket, flint and steel and mold blocks
   (cobblestone and the like). The site is stored, so a stopped job goes on where it left off. Only player
   actions. Tested in a 1.21.6 client: all 10 cells cast, the portal lit and entered, over several resumed
-  calls. Agents in long runs had reached this stage often but never cast a frame by hand.
+  calls. Agents in long runs had reached this stage often but never cast a frame by hand. With no lava
+  within 32 blocks it looks for a lava source in sight up to `searchRadius` (default 128) blocks away and
+  walks there first, so the agent does not have to carry lava to the site.
 - `break_block` in survival (with `reflexes` on) refuses (`unsafe_dig_drop`) to break the block right under
   the feet when the block below it has no collision (a cave), unless `allowDrop` is set. Scripts that dug
   straight down into caves came right before about a fifth of the deaths in the 24-hour runs.

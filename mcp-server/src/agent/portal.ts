@@ -11,7 +11,7 @@ import { canStand, type Compiled, type Cell } from "./build.js";
 import { distance, fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { box, centerOf, eyeOf, Guard, holdItem, isNotFound, mineAt, probeAll, reachFor, vitals, waitFor, waitNavigation } from "./skills.js";
+import { box, centerOf, eyeOf, Guard, holdItem, isNotFound, mineAt, probeAll, reachFor, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const OBSIDIAN = "minecraft:obsidian";
 const LAVA = "minecraft:lava";
@@ -536,6 +536,20 @@ async function castCell(rt: AgentRuntime, ctx: JobContext, site: Site, plan: Com
   return cast;
 }
 
+/** Lava closer than this is built at from where the player stands. */
+export const NEAR_LAVA = 32;
+/**
+ * How far the job looks for lava when none is that close: the sight scan's reach (`sightRange` caps it;
+ * only blocks with a face the player can see, so no x-ray). In the 24-hour runs the agents spent most of
+ * the lava stage walking about in search of a pool and died on the way 37 times in 47.
+ */
+export const SEARCH_LAVA = 128;
+
+/** The lava source to walk to: the nearest one in sight, or undefined. */
+export function nearestLava(sources: Pos[], self: Pos): Pos | undefined {
+  return [...sources].sort((p, q) => distance(p, self) - distance(q, self))[0];
+}
+
 export interface PortalOptions {
   /** A lava source to build next to; default: the nearest one in sight. */
   lava?: Pos;
@@ -543,6 +557,8 @@ export interface PortalOptions {
   newSite?: boolean;
   /** Walk into the lit portal. */
   enter?: boolean;
+  /** Look for lava this far when none is within {@link NEAR_LAVA} blocks, and walk to it (0: do not). */
+  searchRadius?: number;
   maxSeconds?: number;
 }
 
@@ -563,10 +579,24 @@ export async function castPortal(rt: AgentRuntime, ctx: JobContext, opts: Portal
   let site = opts.newSite ? undefined : rt.kv.get<Site>(world, SITE_KEY);
   if (site && (site.dim !== at.dim || distance(site.origin, self) > 96)) site = undefined;
   if (!site) {
-    const lava = opts.lava ?? (await lavaSources(rt, self, 32))[0];
-    if (!lava) throw new JobFailure("no lava source in sight within 32 blocks: stand where you can see the lava pool (or pass lava)");
+    let lava = opts.lava ?? (await lavaSources(rt, self, NEAR_LAVA))[0];
+    let from: Pos = self;
+    const search = opts.searchRadius ?? SEARCH_LAVA;
+    if (!lava && search > NEAR_LAVA) {
+      ctx.progress(`no lava within ${NEAR_LAVA} blocks: looking up to ${search} blocks`);
+      const far = nearestLava(await lavaSources(rt, self, search), self);
+      if (!far) {
+        throw new JobFailure(`no lava source in sight within ${search} blocks: go where you can see lava (open high ground, the edge of a ravine or a cave mouth; pools are common in deserts, savannas and badlands) and run cast_portal again`);
+      }
+      ctx.progress(`walking to the lava at ${fmtPos(far)}`);
+      await travel(rt, ctx, far, { reach: 6, allowSwim: false });
+      from = await rt.body.self();
+      lava = (await lavaSources(rt, from, NEAR_LAVA))[0];
+      if (!lava) throw new JobFailure(`walked to the lava at ${fmtPos(far)} but no lava source is in sight from ${fmtPos(from)}: look around it and run cast_portal again`);
+    }
+    if (!lava) throw new JobFailure(`no lava source in sight within ${NEAR_LAVA} blocks: stand where you can see the lava pool (or pass lava)`);
     ctx.progress(`choosing a site next to the lava at ${fmtPos(lava)}`);
-    site = await chooseSite(rt, ctx, lava, self, at.dim);
+    site = await chooseSite(rt, ctx, lava, from, at.dim);
     site.sources = (await lavaSources(rt, lava, 24)).slice(0, 64).map((s) => ({ x: s.x, y: s.y, z: s.z }));
     rt.kv.set(world, SITE_KEY, site);
     ctx.log(`site: bottom interior cell ${fmtPos(site.origin)}, lava ${fmtPos(lava)}`);
