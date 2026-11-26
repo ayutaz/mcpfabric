@@ -97,7 +97,9 @@ limit (6 by default), so the model can decide whether to retreat, eat or fight.
 
 Jobs also have a **self-defence reflex**, the kind of "mode" Mindcraft runs underneath the language
 model. While walking or mining, a job hits any hostile mob within melee range at the attack-cooldown
-rate. The exception is creepers, since hitting one does not stop its fuse. Without the reflex, mobs
+rate. The exceptions are creepers, since hitting one does not stop its fuse, and the mobs that stay
+peaceful until provoked (zombified piglins, piglins, endermen): one hit turns a zombified piglin's whole group
+on the player. `fight` leaves those alone too unless they are named in `types`. Without the reflex, mobs
 keep pushing the bot back until navigation gives up.
 
 - **travel_to**: walks in segments of about 40 blocks, since the A* walker has a node budget. It

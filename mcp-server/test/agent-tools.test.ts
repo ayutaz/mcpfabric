@@ -223,6 +223,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const hunt = await tool("fight", { radius: 12, types: ["sheep"], waitSeconds: 30 });
     assert.match(hunt, /\[done\][\s\S]*no sheep within 12: 2 hits/);
     assert.deepEqual(world.mobs.map((m) => m.uuid), ["c1"]);
+    // Peaceful until provoked: left alone unless named.
+    world.mobs.push({ uuid: "p1", type: "minecraft:zombified_piglin", x: 2, y: 64, z: 2, health: 20 });
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 3, y: 64, z: 3, health: 40 });
+    assert.match(await tool("fight", { radius: 12, waitSeconds: 30 }), /no hostile mobs within 12: 0 hits/, "a zombified piglin and an enderman are left alone by default");
+    assert.ok(!world.calls.includes("attack:p1") && !world.calls.includes("attack:e1"));
+    const named = await tool("fight", { radius: 12, types: ["zombified_piglin"], waitSeconds: 30 });
+    assert.match(named, /\[done\][\s\S]*no zombified_piglin within 12: [1-9]\d* hits/);
+    assert.deepEqual(world.mobs.map((m) => m.uuid), ["c1", "e1"]);
   },
   cast_portal: async ({ world, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):

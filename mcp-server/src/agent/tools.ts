@@ -808,7 +808,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "fight",
     title: "Fight nearby hostile mobs (job)",
     description:
-      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand.",
+      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand.",
     inputSchema: {
       radius: z.number().int().min(3).max(32).optional().default(12).describe("Search radius in blocks."),
       types: z.array(z.string()).optional().describe('Only these mob types, e.g. ["zombie"]; animals count too, e.g. ["sheep"].'),

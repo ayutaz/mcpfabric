@@ -82,8 +82,16 @@ export async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfS
 }
 
 /**
+ * Mobs that stay peaceful until provoked: one hit turns a zombified piglin's whole group (or a piglin's)
+ * on the player, and an enderman only attacks once it is looked at or hit. The client's guard reflex
+ * already leaves them alone; fight and the job guard do the same unless they are named in `types`.
+ */
+export const PROVOKABLE = /^minecraft:(zombified_piglin|piglin|enderman)$/;
+
+/**
  * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
- * does not stop the fuse). Mobs otherwise push the bot around until navigation gives up.
+ * does not stop the fuse — and never a mob that is peaceful until provoked, see PROVOKABLE).
+ * Mobs otherwise push the bot around until navigation gives up.
  */
 export class Guard {
   private last = 0;
@@ -103,7 +111,7 @@ export class Guard {
     } catch {
       return false; // perception unavailable (older mod): no reflex
     }
-    const target = mobs.find((m) => m.distance <= 3.2 && !/creeper/.test(m.type));
+    const target = mobs.find((m) => m.distance <= 3.2 && !/creeper/.test(m.type) && !PROVOKABLE.test(m.type));
     if (!target) return false;
     try {
       if ((await this.rt.body.attack(target.uuid)).ok === false) return false; // out of reach
@@ -1044,7 +1052,8 @@ const WEAPONS: [RegExp, number][] = [
 /**
  * Melee the nearest hostile mobs until none is left in the radius: equip the best sword or axe,
  * close in with path-finding, and swing on the weapon's cooldown. Stops when health gets low.
- * Creepers are skipped unless asked for (a hit does not stop their fuse).
+ * Creepers are skipped unless asked for (a hit does not stop their fuse), and so are zombified
+ * piglins, piglins and endermen unless named in `types` (PROVOKABLE).
  */
 export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOptions = {}): Promise<string> {
   const radius = opts.radius ?? 12;
@@ -1080,7 +1089,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       const self = await vitals(rt, minHealth);
       // Named types may be animals too (sheep for wool, cows for food); without types only hostiles.
       const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]))
-        .filter((m) => (types ? types.includes(m.type) : true) && (opts.creepers || !/creeper/.test(m.type)))
+        .filter((m) => (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type)))
         .sort((a, b) => a.distance - b.distance);
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
         gone++;
