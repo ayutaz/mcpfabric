@@ -271,7 +271,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     };
     wake();
     // A new session starts from agent_brief: it names the bed left standing.
-    assert.match(await tool("agent_brief"), /\nbed: red_bed at -?\d+ 64 -?\d+ \(\d+ m\) is not in your inventory: take it with collect_blocks \{"blocks": \["red_bed"\], "count": 1\}/);
+    assert.match(await tool("agent_brief"), /\nbed: red_bed at -?\d+ 64 -?\d+ \(\d+ m\) is not in your inventory\. If it is your respawn bed \(your home\), leave it placed[\s\S]*collect_blocks \{"blocks": \["red_bed"\], "count": 1\} only when you move your home/);
     // The advice works: collect_blocks breaks the bed and picks it up.
     assert.match(await tool("collect_blocks", { blocks: ["red_bed"], count: 1, waitSeconds: 30 }), /\[done\][\s\S]*inventory \+.*red_bed/);
     assert.equal(world.count("minecraft:red_bed"), 1, "the bed is back in the inventory");

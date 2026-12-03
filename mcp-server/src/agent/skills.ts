@@ -1269,8 +1269,11 @@ export async function bedLeftBehind(rt: AgentRuntime, self: Pos, counts: Record<
     .filter((p) => BED.test(p.id) && distance(p, self) <= 24)
     .sort((a, b) => distance(a, self) - distance(b, self))[0];
   if (!bed) return undefined;
-  return `bed: ${shortId(bed.id)} at ${fmtPos(bed)} (${Math.round(distance(bed, self))} m) is not in your inventory: ` +
-    `take it with collect_blocks {"blocks": ["${shortId(bed.id)}"], "count": 1} before you move on, or you have no bed next night`;
+  // A placed bed is also the respawn point the player keeps its home by (the supervisor's bed_anchor plans): the
+  // old advice, "take it before you move on", had agents break their own home bed (2026-12-04 analysis).
+  return `bed: ${shortId(bed.id)} at ${fmtPos(bed)} (${Math.round(distance(bed, self))} m) is not in your inventory. ` +
+    `If it is your respawn bed (your home), leave it placed and sleep in it at night; take it with ` +
+    `collect_blocks {"blocks": ["${shortId(bed.id)}"], "count": 1} only when you move your home far away`;
 }
 
 /**
