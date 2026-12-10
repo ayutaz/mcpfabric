@@ -28,6 +28,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
+import { locateStronghold, shootCrystals } from "./end.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -808,7 +809,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "fight",
     title: "Fight nearby hostile mobs (job)",
     description:
-      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand. With hold true it does not move: from a roofed alcove by a blaze spawner (or under a 2-high roof against endermen) it hits only what comes within reach, eats when hungry or hurt, picks up blaze rods and ender pearls within 6 blocks and steps back, and runs until maxSeconds rather than until the area is clear.",
+      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand. With hold true it does not move: from a roofed alcove by a blaze spawner (or under a 2-high roof against endermen) it hits only what comes within reach, eats when hungry or hurt, picks up blaze rods and ender pearls within 6 blocks and steps back, and runs until maxSeconds rather than until the area is clear. Holding with types [\"enderman\"] it also looks endermen in the eyes to draw them to you; with types [\"ender_dragon\"] beside the exit portal it hits the dragon when it perches.",
     inputSchema: {
       radius: z.number().int().min(3).max(32).optional().default(12).describe("Search radius in blocks."),
       types: z.array(z.string()).optional().describe('Only these mob types, e.g. ["zombie"]; animals count too, e.g. ["sheep"].'),
@@ -822,6 +823,39 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
         fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold }),
+      ),
+  },
+  {
+    name: "locate_stronghold",
+    title: "Find the stronghold with two eye throws (job)",
+    description:
+      "Background job, in the Overworld with 2+ eyes of ender: throws an eye and reads the exact direction it flies, walks `baseline` blocks at right angles to it, throws a second one, and crosses the two lines. Picks the eyes back up when they fall (about 1 in 5 breaks). Answers with the stronghold's x z and how far it is; travel_to there, throw one more eye to see it go down, and dig a staircase down.",
+    inputSchema: {
+      baseline: z.number().int().min(40).max(400).optional().default(120).describe("Blocks to walk sideways between the throws."),
+      maxSeconds: z.number().int().min(30).max(900).optional().default(600),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "locate_stronghold", `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
+        locateStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds }),
+      ),
+  },
+  {
+    name: "shoot_crystals",
+    title: "Shoot the end crystals with the bow (job)",
+    description:
+      "Background job, in the End with a bow and arrows: shoots every end crystal in sight, nearest first, aiming for the arrow's drop and drawing the bow to full power, and checks each is gone. A crystal missed 3 times (inside an iron cage, or its pillar in the way) is left and reported with its position. Stand where you can see the pillar tops, 20-60 blocks from them. Crystals heal the dragon: destroy them before fighting it.",
+    inputSchema: {
+      radius: z.number().int().min(16).max(160).optional().default(128),
+      maxSeconds: z.number().int().min(10).max(600).optional().default(300),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "shoot_crystals", `within ${args.radius}`, args.waitSeconds, (ctx) =>
+        shootCrystals(rt, ctx, { radius: args.radius, maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
       ),
   },
   {

@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `locate_stronghold` agent job: two eye-of-ender throws `baseline` blocks apart, crossed into the
+  stronghold's x z; fallen eyes are picked back up.
+- `shoot_crystals` agent job: shoots the end crystals in sight with the bow, aiming for the arrow's drop,
+  and reports the ones it cannot hit (caged or hidden).
+- `fight` `hold` against endermen looks them in the eyes to draw them to the shelter; against the dragon
+  it tries hits from 14 blocks (the dragon is long and its position is its middle).
 - `fight` `hold` option: the job stays on the spot where it starts (a roofed alcove by a blaze spawner, a
   2-high shelter against endermen) and hits only what comes within reach instead of running after the
   nearest mob, eats the best food carried when hungry or hurt, fetches blaze rods and ender pearls that

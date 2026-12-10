@@ -83,7 +83,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `shoot_crystals` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -134,6 +134,12 @@ keep pushing the bot back until navigation gives up.
   that is not part of the plan. A block with nothing to place it against yet is retried after the
   others, so a roof closes from its edges inward. Then it runs the same check as `build_verify`. `method: "set"` writes
   the blocks on the server instead (needs `enableWorldWrite`, no items).
+- **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks
+  `baseline` blocks at right angles, throws again and crosses the two lines; picks fallen eyes back up and
+  answers with the stronghold's x z, or with the bearing when the lines are about parallel (very far).
+- **shoot_crystals**: in the End, shoots the end crystals in sight with the bow, nearest first, at full
+  power and aimed for the arrow's drop (vanilla motion: 0.99 drag, 0.05 gravity per tick); a crystal
+  missed three times (cage, pillar in the way) is reported with its position.
 - **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
   within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
   scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava

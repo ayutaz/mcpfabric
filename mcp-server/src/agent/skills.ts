@@ -1104,6 +1104,10 @@ const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
 const HOLD_PICKUP_RADIUS = 6;
 /** The game's attack reach check (client side, with the mod's buffer) decides; this only skips hopeless tries. */
 const HOLD_TRY_REACH = 6.5;
+/** The dragon is 16 blocks long: its position is its middle, the head and body come within reach much further out. */
+const holdReach = (type: string) => (/ender_dragon$/.test(type) ? 14 : HOLD_TRY_REACH);
+/** Where to aim a hit: a blaze's middle, an enderman's legs (it stands outside a 2-high roof), else the chest. */
+const holdAim = (type: string) => (/blaze$/.test(type) ? 0.9 : /enderman$/.test(type) ? 1.0 : 1.2);
 
 async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions, types: string[] | undefined): Promise<string> {
   const radius = opts.radius ?? 12;
@@ -1118,6 +1122,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let picked = 0;
   let lastHit = 0;
   const struck = new Map<string, number>(); // uuid -> when we last hit it
+  const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
   const summary = (why: string) =>
@@ -1127,7 +1132,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     if (Date.now() > deadline) return summary("time limit");
     const self = await rt.body.self();
     const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"])).filter(want).sort((a, b) => a.distance - b.distance);
-    const near = mobs.filter((m) => m.distance <= HOLD_TRY_REACH);
+    const near = mobs.filter((m) => m.distance <= holdReach(m.type));
     // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range).
     for (const [uuid, at] of [...struck]) {
       if (!mobs.some((m) => m.uuid === uuid)) {
@@ -1152,7 +1157,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     let swung = false;
     if (near.length && Date.now() - lastHit >= cooldown) {
       for (const m of near.slice(0, 3)) {
-        await rt.body.lookAt({ x: m.x, y: m.y + (/blaze/.test(m.type) ? 0.9 : 1.2), z: m.z }).catch(() => undefined);
+        await rt.body.lookAt({ x: m.x, y: m.y + holdAim(m.type), z: m.z }).catch(() => undefined);
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
         if (r.ok !== false) {
           hits++;
@@ -1176,6 +1181,15 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         picked++;
+        continue;
+      }
+      // Endermen only come when looked in the eyes: catch one's gaze, then wait for it at the shelter.
+      const calm = mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > 6000);
+      if (calm) {
+        provoked.set(calm.uuid, Date.now());
+        await rt.body.lookAt({ x: calm.x, y: calm.y + 2.55, z: calm.z }).catch(() => undefined);
+        ctx.log(`looked an enderman in the eyes at ${fmtPos(calm)}`);
+        await ctx.sleep(700);
         continue;
       }
     }

@@ -246,6 +246,36 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(world.paths.every((pt) => Math.abs(Number(pt.z) - 10.5) > 3), "no path towards it either");
     assert.equal(world.count("minecraft:blaze_rod"), 1);
     assert.ok(world.calls.includes("eat:minecraft:cooked_beef") && world.player.food > 10);
+    // hold against endermen: one out of reach is looked in the eyes (that draws it), not chased.
+    world.mobs.length = 0;
+    world.mobs.push({ uuid: "e9", type: "minecraft:enderman", kind: "hostile", x: 10.5, y: 64, z: 0.5, health: 40 });
+    world.paths.length = 0;
+    world.looks.length = 0;
+    assert.match(await tool("fight", { types: ["enderman"], hold: true, radius: 16, maxSeconds: 5, waitSeconds: 30 }), /\[done\][\s\S]*time limit/);
+    assert.ok(world.looks.some((l) => l.x === 10.5 && Math.abs(l.y - 66.55) < 0.01), "its eyes were looked at");
+    assert.equal(world.paths.length, 0);
+  },
+  locate_stronghold: async ({ world, tool }) => {
+    world.give("minecraft:ender_eye", 3);
+    assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*did not fly/);
+    world.stronghold = { x: 1000, z: 300 };
+    const out = await tool("locate_stronghold", { baseline: 120, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*stronghold at about (99\d|100\d) (29\d|30\d) \(x z\)/);
+    assert.match(out, /0 eyes lost, 3 left/);
+    world.player.dimension = "minecraft:the_nether";
+    assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*only fly in the Overworld/);
+  },
+  shoot_crystals: async ({ world, tool }) => {
+    assert.match(await tool("shoot_crystals", { waitSeconds: 30 }), /\[failed\][\s\S]*crystals are in the End/);
+    world.player.dimension = "minecraft:the_end";
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+    world.mobs.push({ uuid: "c2", type: "minecraft:end_crystal", kind: "object", x: 40.5, y: 90, z: 0.5, health: 1 });
+    world.caged.add("c2");
+    const out = await tool("shoot_crystals", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*nothing more to shoot from here: 1 crystal destroyed with 4 arrows; 1 left: 41 90 1 \(missed 3 times/);
+    assert.equal(world.count("minecraft:arrow"), 6);
+    assert.ok(world.looks.every((l) => l.y > 64), "aimed upwards, above the target line");
   },
   cast_portal: async ({ world, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):

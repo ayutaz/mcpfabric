@@ -22,8 +22,16 @@ export class FakeWorld implements Bridge {
   player = { x: 0.5, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld", selected: 0 };
   /** Attack reach (blocks); further attacks answer OUT_OF_REACH like the mod. */
   reach = Infinity;
-  /** Food the use key eats (food points per item). */
+  /** The use key is held (eating, drawing a bow). */
   using = false;
+  /** Where thrown eyes of ender fly (x z); none: they do not fly. */
+  stronghold?: { x: number; z: number };
+  /** Entity queries a thrown eye stays in the air for, by uuid; then it drops as an item. */
+  eyeLife = new Map<string, number>();
+  /** End crystals arrows cannot reach (a cage). */
+  caged = new Set<string>();
+  /** Every control.lookAt target. */
+  looks: { x: number; y: number; z: number }[] = [];
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
   slots = new Map<number, { id: string; count: number; damage?: number; maxDamage?: number }>();
   containers = new Map<string, Map<number, { id: string; count: number }>>();
@@ -207,6 +215,16 @@ export class FakeWorld implements Bridge {
         this.navState = "stopped";
         return "ok";
       case "perception.entities": {
+        for (const [uuid, life] of [...this.eyeLife]) {
+          const eye = this.mobs.find((m) => m.uuid === uuid);
+          if (!eye) continue;
+          if (life > 1) this.eyeLife.set(uuid, life - 1);
+          else {
+            this.eyeLife.delete(uuid);
+            this.mobs.splice(this.mobs.indexOf(eye), 1);
+            this.drops.push({ uuid: `drop-${++this.seq}`, id: "minecraft:ender_eye", count: 1, x: eye.x + (eye.vx ?? 0) * 8, y: 64, z: eye.z + (eye.vz ?? 0) * 8 });
+          }
+        }
         const kinds: string[] = a.kinds ?? [];
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
@@ -231,6 +249,16 @@ export class FakeWorld implements Bridge {
         return "ok";
       }
       case "interact.useItem": {
+        const inHand = this.slots.get(p.selected);
+        if (inHand?.id === "minecraft:ender_eye" && this.stronghold && /overworld$/.test(p.dimension)) {
+          this.removeItem("minecraft:ender_eye", 1);
+          const d = Math.hypot(this.stronghold.x - p.x, this.stronghold.z - p.z);
+          const uuid = `eye-${++this.seq}`;
+          this.mobs.push({ uuid, type: "minecraft:eye_of_ender", kind: "object", x: p.x, y: p.y + 1.5, z: p.z, health: 1,
+            vx: ((this.stronghold.x - p.x) / d) * 0.5, vz: ((this.stronghold.z - p.z) / d) * 0.5 });
+          this.eyeLife.set(uuid, 3);
+          return { target: "air", result: "SUCCESS" };
+        }
         const bed = [...this.blocks].map(([k, id]) => ({ id, pos: k.split(",").map(Number) as [number, number, number] }))
           .find((b) => /_bed\b/.test(b.id) && Math.hypot(b.pos[0] + 0.5 - p.x, b.pos[2] + 0.5 - p.z) < 3);
         if (!bed) return { target: "air", result: "PASS" };
@@ -251,6 +279,8 @@ export class FakeWorld implements Bridge {
         return { events: this.events.filter((e) => e.id > since && (!types || types.includes(e.type))), lastId: this.events.length };
       }
       case "control.lookAt":
+        this.looks.push({ x: a.x, y: a.y, z: a.z });
+        return "ok";
       case "interact.stopBreaking":
         return "ok";
       case "inventory.selectHotbar":
@@ -267,9 +297,18 @@ export class FakeWorld implements Bridge {
         this.using = true;
         return "ok";
       }
-      case "control.stopUsing":
+      case "control.stopUsing": {
+        // Releasing a drawn bow: the arrow hits the nearest crystal that is not caged.
+        const held = this.slots.get(p.selected);
+        if (this.using && held?.id === "minecraft:bow" && this.removeItem("minecraft:arrow", 1)) {
+          this.calls.push("shoot");
+          const crystal = this.mobs.filter((m) => m.type === "minecraft:end_crystal")
+            .sort((x, y) => Math.hypot(x.x - p.x, x.z - p.z) - Math.hypot(y.x - p.x, y.z - p.z))[0];
+          if (crystal && !this.caged.has(crystal.uuid)) this.mobs.splice(this.mobs.indexOf(crystal), 1);
+        }
         this.using = false;
         return "ok";
+      }
       case "inventory.swapSlots": {
         const sa = this.slots.get(a.slotA);
         const sb = this.slots.get(a.slotB);
