@@ -808,19 +808,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "fight",
     title: "Fight nearby hostile mobs (job)",
     description:
-      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand.",
+      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand. With hold true it does not move: from a roofed alcove by a blaze spawner (or under a 2-high roof against endermen) it hits only what comes within reach, eats when hungry or hurt, picks up blaze rods and ender pearls within 6 blocks and steps back, and runs until maxSeconds rather than until the area is clear.",
     inputSchema: {
       radius: z.number().int().min(3).max(32).optional().default(12).describe("Search radius in blocks."),
       types: z.array(z.string()).optional().describe('Only these mob types, e.g. ["zombie"]; animals count too, e.g. ["sheep"].'),
-      maxSeconds: z.number().int().min(5).max(300).optional().default(60),
+      maxSeconds: z.number().int().min(5).max(900).optional().default(60),
       minHealth: z.number().min(1).max(19).optional().default(6),
       creepers: z.boolean().optional().default(false),
+      hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter)."),
       waitSeconds,
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "fight", `within ${args.radius}`, args.waitSeconds, (ctx) =>
-        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers }),
+      startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
+        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold }),
       ),
   },
   {

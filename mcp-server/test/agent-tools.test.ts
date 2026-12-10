@@ -231,6 +231,21 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const named = await tool("fight", { radius: 12, types: ["zombified_piglin"], waitSeconds: 30 });
     assert.match(named, /\[done\][\s\S]*no zombified_piglin within 12: [1-9]\d* hits/);
     assert.deepEqual(world.mobs.map((m) => m.uuid), ["c1", "e1"]);
+    // hold: hit what comes within reach, never chase, eat when hungry, fetch a rod that fell close, keep going.
+    world.mobs.length = 0;
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5, food: 10 };
+    world.reach = 4.5;
+    world.give("minecraft:cooked_beef", 3, 5);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 3.5, y: 65, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
+    world.drops.push({ uuid: "rod1", id: "minecraft:blaze_rod", count: 1, x: 2.5, y: 64, z: 0.5 });
+    world.paths.length = 0;
+    const held = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 6, waitSeconds: 30 });
+    assert.match(held, /\[done\][\s\S]*time limit: held 1 64 1; 1 killed, 3 hits with stone_sword, ate [1-9], picked up 1/);
+    assert.ok(!world.calls.includes("attack:b2") && world.mobs.some((m) => m.uuid === "b2"), "the far blaze is not chased");
+    assert.ok(world.paths.every((pt) => Math.abs(Number(pt.z) - 10.5) > 3), "no path towards it either");
+    assert.equal(world.count("minecraft:blaze_rod"), 1);
+    assert.ok(world.calls.includes("eat:minecraft:cooked_beef") && world.player.food > 10);
   },
   cast_portal: async ({ world, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):

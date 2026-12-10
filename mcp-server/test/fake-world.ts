@@ -19,7 +19,11 @@ const HARD_NEEDS_PICK = /(stone|_ore)$/;
 
 export class FakeWorld implements Bridge {
   blocks = new Map<string, string>();
-  player = { x: 0.5, y: 64, z: 0.5, health: 20, dimension: "minecraft:overworld", selected: 0 };
+  player = { x: 0.5, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld", selected: 0 };
+  /** Attack reach (blocks); further attacks answer OUT_OF_REACH like the mod. */
+  reach = Infinity;
+  /** Food the use key eats (food points per item). */
+  using = false;
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
   slots = new Map<number, { id: string; count: number; damage?: number; maxDamage?: number }>();
   containers = new Map<string, Map<number, { id: string; count: number }>>();
@@ -124,7 +128,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: 20, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected, sleeping: this.sleeping };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected, sleeping: this.sleeping };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
@@ -215,6 +219,10 @@ export class FakeWorld implements Bridge {
       }
       case "interact.attackEntity": {
         const mob = this.mobs.find((m) => m.uuid === a.uuid);
+        if (mob && Math.hypot(mob.x - p.x, mob.y - p.y, mob.z - p.z) > this.reach) {
+          this.calls.push(`miss:${a.uuid}`);
+          return { ok: false, result: "OUT_OF_REACH" };
+        }
         if (mob) {
           mob.health -= 7;
           if (mob.health <= 0) this.mobs.splice(this.mobs.indexOf(mob), 1);
@@ -247,6 +255,20 @@ export class FakeWorld implements Bridge {
         return "ok";
       case "inventory.selectHotbar":
         p.selected = a.slot;
+        return "ok";
+      case "control.startUsing": {
+        // Eating: one item of the held food, 6 food points (the fake does not time the 32 ticks).
+        const held = this.slots.get(p.selected);
+        if (held && /cooked_|bread/.test(held.id) && p.food < 20) {
+          this.removeItem(held.id, 1);
+          p.food = Math.min(20, p.food + 6);
+          this.calls.push(`eat:${held.id}`);
+        }
+        this.using = true;
+        return "ok";
+      }
+      case "control.stopUsing":
+        this.using = false;
         return "ok";
       case "inventory.swapSlots": {
         const sa = this.slots.get(a.slotA);

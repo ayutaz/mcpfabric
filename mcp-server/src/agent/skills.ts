@@ -1036,6 +1036,12 @@ export interface FightOptions {
   maxSeconds?: number;
   minHealth?: number;
   creepers?: boolean;
+  /**
+   * Stay where you stand and hit only what comes within reach (a roofed alcove by a blaze spawner, a
+   * 2-high shelter against endermen): no chasing, eat when hungry or hurt, pick up blaze rods and ender
+   * pearls that fall close and step back. Runs until maxSeconds, not until the area is clear.
+   */
+  hold?: boolean;
 }
 
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
@@ -1055,24 +1061,142 @@ const WEAPONS: [RegExp, number][] = [
  * Creepers are skipped unless asked for (a hit does not stop their fuse), and so are zombified
  * piglins, piglins and endermen unless named in `types` (PROVOKABLE).
  */
-export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOptions = {}): Promise<string> {
-  const radius = opts.radius ?? 12;
-  const minHealth = opts.minHealth ?? 6;
-  const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
-  const types = opts.types?.map(fullId);
-
+/** Select the best sword or axe: its name and the cooldown (ms) of a full-strength hit. */
+async function equipWeapon(rt: AgentRuntime): Promise<{ weapon: string; cooldown: number }> {
   const inv = await rt.body.inventory();
-  let cooldown = 300 * TICK_SCALE; // bare hand
-  let weapon = "bare hand";
   for (const [re, ms] of WEAPONS) {
     const it = [...inv.hotbar, ...inv.main].find((i) => re.test(i.id));
     if (!it) continue;
     if (it.slot <= 8) await rt.body.selectHotbar(it.slot);
     else await rt.body.swapSlots(it.slot, inv.selectedSlot);
-    cooldown = ms * TICK_SCALE;
-    weapon = shortId(it.id);
-    break;
+    return { weapon: shortId(it.id), cooldown: ms * TICK_SCALE };
   }
+  return { weapon: "bare hand", cooldown: 300 * TICK_SCALE };
+}
+
+/** Food to eat in a fight, best first; never what hurts (rotten flesh, spider eye, poisonous potato, pufferfish). */
+const FIGHT_FOODS = [
+  "cooked_beef", "cooked_porkchop", "cooked_mutton", "golden_carrot", "cooked_salmon", "cooked_chicken", "baked_potato",
+  "cooked_rabbit", "cooked_cod", "bread", "pumpkin_pie", "apple", "carrot", "melon_slice", "sweet_berries", "beetroot",
+  "cookie", "dried_kelp", "beef", "porkchop", "mutton", "rabbit", "salmon", "cod", "potato",
+].map((f) => `minecraft:${f}`);
+
+/** Eat one item of the best food carried (holding the use key for its 32 ticks); its short id, or undefined with none. */
+export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string | undefined> {
+  const inv = await rt.body.inventory();
+  const items = [...inv.hotbar, ...inv.main];
+  const food = FIGHT_FOODS.map((id) => items.find((i) => i.id === id)).find((i) => i !== undefined);
+  if (!food) return undefined;
+  if (food.slot <= 8) await rt.body.selectHotbar(food.slot);
+  else await rt.body.swapSlots(food.slot, inv.selectedSlot);
+  await rt.body.startUsing();
+  try {
+    await ctx.sleep(1600 * TICK_SCALE + 300);
+  } finally {
+    await rt.body.stopUsing().catch(() => undefined);
+  }
+  return shortId(food.id);
+}
+
+/** Drops worth stepping out for while holding a spot. */
+const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
+/** How far from the held spot a drop may lie to be fetched (blocks). */
+const HOLD_PICKUP_RADIUS = 6;
+/** The game's attack reach check (client side, with the mod's buffer) decides; this only skips hopeless tries. */
+const HOLD_TRY_REACH = 6.5;
+
+async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions, types: string[] | undefined): Promise<string> {
+  const radius = opts.radius ?? 12;
+  const minHealth = opts.minHealth ?? 6;
+  const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
+  let { weapon, cooldown } = await equipWeapon(rt);
+  ctx.log(`weapon: ${weapon}; holding this spot`);
+  const spot = await rt.body.self();
+  let hits = 0;
+  let kills = 0;
+  let ate = 0;
+  let picked = 0;
+  let lastHit = 0;
+  const struck = new Map<string, number>(); // uuid -> when we last hit it
+  const want = (m: NearbyEntity) =>
+    (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
+  const summary = (why: string) =>
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}`;
+  for (;;) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) return summary("time limit");
+    const self = await rt.body.self();
+    const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"])).filter(want).sort((a, b) => a.distance - b.distance);
+    const near = mobs.filter((m) => m.distance <= HOLD_TRY_REACH);
+    // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range).
+    for (const [uuid, at] of [...struck]) {
+      if (!mobs.some((m) => m.uuid === uuid)) {
+        struck.delete(uuid);
+        if (Date.now() - at < 3000) kills++;
+      } else if (Date.now() - at > 30_000) struck.delete(uuid);
+    }
+    const hungry = self.food <= 14 || (self.health < 14 && self.food < 20);
+    if (self.health <= minHealth || (hungry && near.length === 0)) {
+      const food = self.food < 20 ? await eatBest(rt, ctx) : undefined;
+      if (food) {
+        ate++;
+        ctx.log(`ate ${food} (health ${self.health.toFixed(0)}, food ${self.food})`);
+        ({ weapon, cooldown } = await equipWeapon(rt));
+        continue;
+      }
+      if (self.health <= minHealth) {
+        throw new JobFailure(`stopped for safety: health ${self.health.toFixed(0)}/${self.maxHealth.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
+      }
+    }
+    ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed`);
+    let swung = false;
+    if (near.length && Date.now() - lastHit >= cooldown) {
+      for (const m of near.slice(0, 3)) {
+        await rt.body.lookAt({ x: m.x, y: m.y + (/blaze/.test(m.type) ? 0.9 : 1.2), z: m.z }).catch(() => undefined);
+        const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
+        if (r.ok !== false) {
+          hits++;
+          lastHit = Date.now();
+          struck.set(m.uuid, lastHit);
+          swung = true;
+          break;
+        }
+      }
+    }
+    if (!swung && near.length === 0) {
+      // Knocked out of the spot (a fireball, a hit): back in before anything else.
+      if (Math.hypot(self.x - spot.x, self.z - spot.z) > 1.2 || Math.abs(self.y - spot.y) > 1.5) {
+        await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
+        continue;
+      }
+      const drop = (await rt.body.entities(HOLD_PICKUP_RADIUS + 2, ["item"]))
+        .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);
+      if (drop && mobs.every((m) => m.distance > 8)) {
+        ctx.log(`fetching ${drop.item!.count}x ${shortId(drop.item!.id)} at ${fmtPos(drop)}`);
+        await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
+        await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
+        picked++;
+        continue;
+      }
+    }
+    await ctx.sleep(150);
+  }
+}
+
+export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOptions = {}): Promise<string> {
+  const radius = opts.radius ?? 12;
+  const minHealth = opts.minHealth ?? 6;
+  const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
+  const types = opts.types?.map(fullId);
+  if (opts.hold) {
+    try {
+      return await holdGround(rt, ctx, opts, types);
+    } finally {
+      await rt.body.navStop().catch(() => undefined);
+    }
+  }
+
+  const { weapon, cooldown } = await equipWeapon(rt);
   ctx.log(`weapon: ${weapon}`);
 
   let hits = 0;

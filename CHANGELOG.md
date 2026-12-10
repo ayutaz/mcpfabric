@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `fight` `hold` option: the job stays on the spot where it starts (a roofed alcove by a blaze spawner, a
+  2-high shelter against endermen) and hits only what comes within reach instead of running after the
+  nearest mob, eats the best food carried when hungry or hurt, fetches blaze rods and ender pearls that
+  fall within 6 blocks and steps back, and runs until `maxSeconds` (now up to 900) rather than until the
+  area is clear. Kills are counted as targets that vanish within 3 s of a hit.
 - `cast_portal` agent job: builds, lights and (by default) enters a Nether portal next to a lava pool by
   bucket casting (water poured onto a lava source in a walled cell makes obsidian in place), so no
   diamond pickaxe is needed. It needs a water bucket, a second bucket, flint and steel and mold blocks

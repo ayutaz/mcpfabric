@@ -265,6 +265,15 @@ export class Body {
     return this.bridge.call("world.setBlock", { x: p.x, y: p.y, z: p.z, blockId, ...(dimension ? { dimension } : {}) });
   }
 
+  /** Hold the use key (eat, draw a bow) until {@link stopUsing}. */
+  startUsing(): Promise<unknown> {
+    return this.bridge.call("control.startUsing", {});
+  }
+
+  stopUsing(): Promise<unknown> {
+    return this.bridge.call("control.stopUsing", {});
+  }
+
   selectHotbar(slot: number): Promise<unknown> {
     return this.bridge.call("inventory.selectHotbar", { slot });
   }
