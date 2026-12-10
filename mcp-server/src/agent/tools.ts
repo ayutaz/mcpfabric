@@ -154,6 +154,22 @@ export function markersFor(memories: Memory[]): MapMarker[] {
   return markers.sort((a, b) => rank.indexOf(a.glyph) - rank.indexOf(b.glyph));
 }
 
+/** A string that spells a number, a boolean or a JSON list/object, as that value; anything else as it is. */
+function coerceArg(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const s = v.trim();
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  if (s === "true" || s === "false") return s === "true";
+  if (/^[[{]/.test(s)) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return v;
+    }
+  }
+  return v;
+}
+
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
@@ -846,13 +862,17 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "Decide your next step while a job runs: queue one job tool call (`tool` with its `args`, e.g. tool \"craft_item\" args {\"item\": \"bucket\"}) and it starts by itself the moment the running job ends done, with no pause for thinking in between. Then job_status as usual: it shows the queued job running, with how the one before it ended. Dropped if the running job fails or is cancelled. One job can wait; queuing again replaces it. With no job running it starts at once.",
     inputSchema: {
       tool: z.enum(JOB_TOOLS).describe("A job tool."),
-      args: z.record(z.string(), z.unknown()).optional().default({}).describe("Its arguments, as you would pass them to it."),
+      args: z.union([z.record(z.string(), z.unknown()), z.string()]).optional().default({}).describe("Its arguments, as you would pass them to it."),
     },
     annotations: WRITE,
     run: async (rt, session, args) => {
       const def = AGENT_TOOLS.find((t) => t.name === args.tool);
       if (!def) throw new Error(`no tool ${args.tool}`);
-      const parsed = z.object(def.inputSchema).parse({ ...args.args, waitSeconds: 0 });
+      const schema = z.object(def.inputSchema);
+      const raw = typeof args.args === "string" ? (JSON.parse(args.args || "{}") as Record<string, unknown>) : args.args;
+      const first = schema.safeParse({ ...raw, waitSeconds: 0 });
+      // Nested arguments are not typed by the MCP client: models send "8" for 8 and "[\"stone\"]" for a list.
+      const parsed = first.success ? first.data : schema.parse({ ...Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, coerceArg(v)])), waitSeconds: 0 });
       session.queueing = true;
       try {
         return await def.run(rt, session, parsed);

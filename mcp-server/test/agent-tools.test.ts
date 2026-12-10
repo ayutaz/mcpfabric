@@ -263,6 +263,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(queued, /\[(queued|running|done)\]/);
     assert.match(await tool("job_status", { waitSeconds: 20 }), /craft_item|craft/);
     await assert.rejects(Promise.resolve().then(() => tool("queue_next", { tool: "get_self" })));
+    // models send nested numbers as strings, or the whole args as a JSON string
+    assert.match(await tool("queue_next", { tool: "craft_item", args: { item: "stick", count: "4" } }), /craft/);
+    await tool("job_status", { waitSeconds: 20 });
+    assert.match(await tool("queue_next", { tool: "craft_item", args: '{"item": "stick", "count": 4}' }), /craft/);
   },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);
