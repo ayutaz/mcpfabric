@@ -55,6 +55,8 @@ export class FakeWorld implements Bridge {
   bedSilent = false;
   /** Like the mod's `visionLineOfSight`: the scan only reports exposed blocks (a stand-in for "visible"). */
   lineOfSight = false;
+  /** nav.pathTo puts the player at the target's height (else always on y 64). */
+  followY = false;
   /** The player lies in a bed (player.getState `sleeping`). */
   sleeping = false;
   /** What info.capabilities reports as the mod's `reflexes` flag. */
@@ -198,7 +200,7 @@ export class FakeWorld implements Bridge {
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
         p.z = Math.floor(a.z) + 0.5;
-        p.y = 64;
+        p.y = this.followY ? Math.floor(a.y) : 64;
         this.navState = "reached";
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {

@@ -268,6 +268,24 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     await tool("job_status", { waitSeconds: 20 });
     assert.match(await tool("queue_next", { tool: "craft_item", args: '{"item": "stick", "count": 4}' }), /craft/);
   },
+  branch_mine: async ({ world, tool }) => {
+    assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, waitSeconds: 30 }), /\[failed\][\s\S]*no pickaxe/);
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    // Water in the staircase's way east (it turns south), then a two-block vein in the east wall of the tunnel.
+    world.set({ x: 5, y: 59, z: 0 }, "minecraft:water");
+    world.set({ x: 5, y: 57, z: 7 }, "minecraft:iron_ore").set({ x: 5, y: 58, z: 7 }, "minecraft:iron_ore");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1);
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*8 blocks down to y 56, \d+ blocks of tunnel; broke 2\/2 iron_ore\/deepslate_iron_ore at 4 56 \d+/);
+    assert.match(out, /turned from water at 5 59 0/);
+    assert.equal(world.blocks.get("5,59,0"), "minecraft:water");
+    assert.equal(world.count("minecraft:raw_iron"), 2);
+    assert.equal(world.player.y, 56);
+    // never straight down: every step down was also a step east
+    for (let y = 57; y <= 63; y++) assert.ok(world.blocks.has(`0,${y},0`), `the column under the start is intact at y ${y}`);
+  },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);
     assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*did not fly/);

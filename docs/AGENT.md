@@ -83,7 +83,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `shoot_crystals` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `shoot_crystals`, `branch_mine` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -137,6 +137,10 @@ keep pushing the bot back until navigation gives up.
 - **queue_next**: queues one job tool call behind the running job; it starts by itself when that job ends
   done (dropped when it fails or is cancelled), so the model can decide the next step while a job runs.
   `job_status` then shows it running with an `after` line: how the job before it ended.
+- **branch_mine**: for ore the surface does not show: a staircase down to the ore's level (never straight
+  down), then 1x2 tunnels back and forth three blocks apart; mines the wanted ore that shows in the walls it
+  opens, with the rest of the vein, and exposed ore close by in caves it breaks into. It only looks at the
+  walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down.
 - **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks
   `baseline` blocks at right angles, throws again and crosses the two lines; picks fallen eyes back up and
   answers with the stronghold's x z, or with the bearing when the lines are about parallel (very far).

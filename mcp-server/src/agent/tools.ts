@@ -29,6 +29,7 @@ import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
 import { locateStronghold, shootCrystals } from "./end.js";
+import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -173,7 +174,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure",
+  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine",
 ] as const;
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -880,6 +881,33 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         session.queueing = false;
       }
     },
+  },
+  {
+    name: "branch_mine",
+    title: "Branch mine for ore (job)",
+    description:
+      "Background job for ore you cannot see from the surface (iron, gold, diamonds, redstone...): from where you stand it digs a staircase down to `y` (never straight down), then 1x2 tunnels back and forth (legs of `length`, three blocks apart), and mines every listed ore that shows in the walls it opens, with the rest of the vein, plus exposed ones close by in caves it breaks into. Turns away from water and lava, fills holes under its feet with cobblestone or dirt, puts a torch down every 10 steps if you carry torches, hits mobs that come close. Ends when `count` ores are broken (picked up) or at maxSeconds; run it again from where it stopped to go on. Needs a pickaxe that can harvest the ore (stone for iron, iron for gold, diamonds and redstone). Good levels: iron y 16, gold y -16, diamonds y -54. Afterwards dig_up or travel_to back up.",
+    inputSchema: {
+      ores: z.array(z.string()).min(1).describe('Ore ids, e.g. ["iron_ore"] (the deepslate variant is added by itself).'),
+      count: z.number().int().min(1).max(64).describe("Ore blocks to mine."),
+      y: z.number().int().min(-58).max(120).optional().describe("Level to tunnel at; default by ore (iron 16, gold -16, diamond -54)."),
+      direction: z.enum(["north", "south", "east", "west"]).optional().describe("Where to dig first; default the way you face."),
+      length: z.number().int().min(8).max(64).optional().default(24).describe("Length of one tunnel leg."),
+      maxSeconds: z.number().int().min(30).max(900).optional().default(420),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "branch_mine", `${args.count}× ${(args.ores as string[]).join("/")}${args.y !== undefined ? ` at y ${args.y}` : ""}`, args.waitSeconds, (ctx) =>
+        branchMine(rt, ctx, {
+          ores: args.ores,
+          count: args.count,
+          length: args.length,
+          maxSeconds: args.maxSeconds,
+          ...(args.y !== undefined ? { y: args.y } : {}),
+          ...(args.direction !== undefined ? { direction: args.direction } : {}),
+        }),
+      ),
   },
   {
     name: "locate_stronghold",

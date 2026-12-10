@@ -1,0 +1,304 @@
+/**
+ * Branch mining as a job: the way players find ore they cannot see from the surface. A staircase down to
+ * the ore's level (never straight down), then 1x2 tunnels back and forth three blocks apart, mining every
+ * wanted ore that shows in the walls the tunnel opens (and the rest of its vein). Only the walls of cells
+ * the player has dug out are looked at, so it sees no more than a player walking the tunnel would.
+ */
+import type { BlockProbe } from "./body.js";
+import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
+import { JobFailure, type JobContext } from "./jobs.js";
+import type { AgentRuntime } from "./runtime.js";
+import { centerOf, collect, eyeOf, Guard, holdItem, pickUpDrops, vitals, waitFor, waitNavigation } from "./skills.js";
+
+export interface MineOptions {
+  ores: string[];
+  count: number;
+  /** Level to tunnel at (feet). Default by ore: iron 16, gold -16, diamond/redstone -54, else 16. */
+  y?: number;
+  direction?: "north" | "south" | "east" | "west";
+  /** Length of one tunnel leg before it turns into the next, three blocks over. */
+  length?: number;
+  maxSeconds?: number;
+  minHealth?: number;
+}
+
+const REACH = 4.5;
+const DIRS: Record<string, Pos> = { south: { x: 0, y: 0, z: 1 }, west: { x: -1, y: 0, z: 0 }, north: { x: 0, y: 0, z: -1 }, east: { x: 1, y: 0, z: 0 } };
+const ORDER = ["south", "west", "north", "east"] as const;
+const HAZARD = /water|lava|seagrass|kelp|bubble_column/;
+const FILLER = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|stone)$/;
+const TORCH = "minecraft:torch";
+
+const add = (a: Pos, b: Pos, k = 1): Pos => ({ x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k });
+const up = (p: Pos, n = 1): Pos => ({ x: p.x, y: p.y + n, z: p.z });
+const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
+const NEIGHBOURS: Pos[] = [
+  { x: 1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: -1 },
+];
+
+/** Both the stone and the deepslate variant of every ore asked for. */
+export function oreIds(ores: string[]): string[] {
+  const ids = new Set<string>();
+  for (const o of ores) {
+    let id = fullId(o);
+    if (!/_ore$|ancient_debris$/.test(id)) id = `${id}_ore`;
+    ids.add(id);
+    if (/^minecraft:[a-z_]+_ore$/.test(id) && !id.startsWith("minecraft:deepslate_") && !/nether_|quartz/.test(id)) {
+      ids.add(id.replace("minecraft:", "minecraft:deepslate_"));
+    }
+  }
+  return [...ids];
+}
+
+export function defaultLevel(ids: string[]): number {
+  if (ids.some((i) => /diamond|redstone/.test(i))) return -54;
+  if (ids.some((i) => /gold/.test(i))) return -16;
+  if (ids.some((i) => /lapis/.test(i))) return 0;
+  return 16;
+}
+
+const solidFloor = (b: BlockProbe | undefined) => !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !HAZARD.test(b.id ?? "");
+
+export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOptions): Promise<string> {
+  const ids = oreIds(opts.ores);
+  const level = opts.y ?? defaultLevel(ids);
+  const legLength = opts.length ?? 24;
+  const minHealth = opts.minHealth ?? 8;
+  const deadline = Date.now() + (opts.maxSeconds ?? 300) * 1000;
+  const guard = new Guard(rt, ctx);
+  const before = await rt.body.itemCounts();
+  if (!Object.keys(before).some((id) => /_pickaxe$/.test(id))) throw new JobFailure("you have no pickaxe: craft one first");
+
+  const start = await rt.body.self();
+  let dirIdx = opts.direction ? ORDER.indexOf(opts.direction) : Math.round((((start.yaw % 360) + 360) % 360) / 90) % 4;
+  let feet: Pos = { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) };
+  let ores = 0;
+  let down = 0;
+  let tunnel = 0;
+  let turns = 0;
+  let sinceTorch = 0;
+  const seen = new Set<string>();
+  const notes: string[] = [];
+
+  const summary = async (why: string) => {
+    const after = await rt.body.itemCounts();
+    const gained: Record<string, number> = {};
+    for (const [id, n] of Object.entries(after)) if (n - (before[id] ?? 0) > 0) gained[id] = n - (before[id] ?? 0);
+    return `${why}: ${down} blocks down to y ${feet.y}, ${tunnel} blocks of tunnel; broke ${ores}/${opts.count} ${ids.map(shortId).join("/")} at ${fmtPos(feet)}; inventory +${fmtItems(gained) || "nothing"}${notes.length ? `\n${notes.slice(-4).join("; ")}` : ""}`;
+  };
+
+  /** Break one cell until it stays air (gravel and sand fall back in). */
+  const clear = async (cell: Pos): Promise<boolean> => {
+    for (let tries = 0; tries < 12; tries++) {
+      const [b] = await rt.body.blocks([cell], { tool: true });
+      if (!b || !b.loaded) return false;
+      if (b.air || (b.height ?? 1) === 0) return true;
+      if (HAZARD.test(b.id ?? "")) return false;
+      if (b.canHarvest === false && (b.hardness ?? 0) < 0) return false; // bedrock
+      if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot);
+      await rt.body.lookAt(centerOf(cell));
+      await rt.body.breakBlock(cell);
+      const limit = Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000);
+      const ok = await waitFor(ctx, async () => {
+        const [n] = await rt.body.blocks([cell]);
+        return !!n && (n.air === true || n.id !== b.id);
+      }, limit);
+      if (!ok) {
+        await rt.body.stopBreaking().catch(() => undefined);
+        return false;
+      }
+    }
+    return false;
+  };
+
+  /** Water or lava next to a cell about to be opened (other than the opened cells themselves). */
+  const hazardNear = async (cells: Pos[]): Promise<string | undefined> => {
+    const open = new Set(cells.map(key));
+    const around = cells.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !open.has(key(p)));
+    const probes = await rt.body.blocks([...cells, ...around]);
+    const bad = probes.find((b) => HAZARD.test(b.id ?? ""));
+    return bad ? `${shortId(bad.id!)} at ${fmtPos(bad)}` : undefined;
+  };
+
+  /** Mine the wanted ores in the walls of the opened cells, following each vein while it stays in reach. */
+  const mineWalls = async (opened: Pos[]): Promise<void> => {
+    const queue = opened.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !seen.has(key(p)));
+    const carried = Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0);
+    const mined: Pos[] = [];
+    while (queue.length > 0 && ores < opts.count && mined.length < 24) {
+      const batch = queue.splice(0, queue.length).filter((p) => !seen.has(key(p)));
+      batch.forEach((p) => seen.add(key(p)));
+      if (batch.length === 0) break;
+      const probes = await rt.body.blocks(batch, { tool: true });
+      const eye = eyeOf(await rt.body.self());
+      for (const b of probes) {
+        if (!b.id || !ids.includes(b.id)) continue;
+        const cell = { x: b.x, y: b.y, z: b.z };
+        if (distance(eye, centerOf(cell)) > REACH - 0.2) {
+          notes.push(`${shortId(b.id)} at ${fmtPos(cell)} out of reach`);
+          continue;
+        }
+        if (b.canHarvest === false) {
+          notes.push(`${shortId(b.id)} needs a better pickaxe`);
+          continue;
+        }
+        if (!(await clear(cell))) continue;
+        ores++;
+        mined.push(cell);
+        ctx.log(`broke ${shortId(b.id)} @ ${fmtPos(cell)}`);
+        for (const n of NEIGHBOURS) {
+          const p = add(cell, n);
+          if (!seen.has(key(p))) queue.push(p);
+        }
+        if (ores >= opts.count) break;
+      }
+    }
+    if (mined.length > 0) {
+      await pickUpDrops(rt, ctx, mined, carried, 4);
+      const back = await walkTo(feet);
+      if (!back) ctx.log(`could not step back to the tunnel at ${fmtPos(feet)}`);
+    }
+  };
+
+  const walkTo = async (cell: Pos): Promise<boolean> => {
+    try {
+      await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false });
+      await waitNavigation(rt, ctx, 18_000);
+    } catch {
+      // checked below
+    }
+    const s = await rt.body.self();
+    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+  };
+
+  /** Fill an open floor cell with a throwaway block from the inventory. */
+  const bridge = async (cell: Pos): Promise<boolean> => {
+    const inv = await rt.body.inventory();
+    const filler = [...inv.hotbar, ...inv.main].find((s) => FILLER.test(s.id));
+    if (!filler) return false;
+    try {
+      await holdItem(rt, filler.id);
+      const r = await rt.body.placeAt(cell, filler.id);
+      return r.placed !== false && !/^(NO_|OUT_|OCCUPIED|CANNOT)/i.test(r.result);
+    } catch {
+      return false;
+    }
+  };
+
+  /** One step forward (and one down while above the level). false: blocked this way, turn. */
+  const step = async (descend: boolean): Promise<boolean> => {
+    const d = DIRS[ORDER[dirIdx]!]!;
+    const ahead = add(feet, d);
+    const target = descend ? up(ahead, -1) : ahead;
+    const cells = descend ? [up(ahead, 1), ahead, target] : [up(ahead, 1), ahead];
+    const hazard = await hazardNear(cells);
+    if (hazard) {
+      notes.push(`turned from ${hazard}`);
+      return false;
+    }
+    for (const c of cells) if (!(await clear(c))) {
+      notes.push(`could not dig ${fmtPos(c)}`);
+      return false;
+    }
+    const [floor] = await rt.body.blocks([up(target, -1)]);
+    if (!solidFloor(floor)) {
+      if (floor && HAZARD.test(floor.id ?? "")) {
+        notes.push(`turned from ${shortId(floor.id!)} under ${fmtPos(target)}`);
+        return false;
+      }
+      if (!(await bridge(up(target, -1)))) {
+        notes.push(`a drop under ${fmtPos(target)} and nothing to fill it with`);
+        return false;
+      }
+    }
+    if (!(await walkTo(target))) {
+      notes.push(`could not step to ${fmtPos(target)}`);
+      return false;
+    }
+    const prev = feet;
+    feet = target;
+    if (descend) down++;
+    else tunnel++;
+    await mineWalls(cells);
+    // A torch on the floor behind every 10 steps, while there are any (mobs spawn in the dark).
+    if (++sinceTorch >= 10 && (await rt.body.itemCounts())[TORCH]) {
+      sinceTorch = 0;
+      try {
+        await holdItem(rt, TORCH);
+        await rt.body.placeAt(prev, TORCH);
+      } catch {
+        // no torch then
+      }
+    }
+    return true;
+  };
+
+  // Down to the level, as a staircase.
+  let blocked = 0;
+  while (feet.y > level) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached on the way down"));
+    await guard.check();
+    await vitals(rt, minHealth);
+    ctx.progress(`staircase down: y ${feet.y} → ${level}, heading ${ORDER[dirIdx]}; ${ores}/${opts.count} ores`);
+    if (await step(true)) {
+      blocked = 0;
+      continue;
+    }
+    dirIdx = (dirIdx + 1) % 4;
+    if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side on the way down"));
+  }
+
+  // Tunnels: a leg of `legLength`, three blocks over, back the other way.
+  let leg = 0;
+  let stepsInLeg = 0;
+  let sideSteps = -1; // -1: on a leg; 0..2: moving over to the next one
+  let turnRight = true;
+  blocked = 0;
+  while (ores < opts.count) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached"));
+    await guard.check();
+    await vitals(rt, minHealth);
+    ctx.progress(`tunnel leg ${leg + 1}, ${stepsInLeg}/${legLength} heading ${ORDER[dirIdx]} at y ${feet.y}; ${ores}/${opts.count} ores`);
+    const legDone = sideSteps < 0 && stepsInLeg >= legLength;
+    if (legDone) {
+      dirIdx = (dirIdx + (turnRight ? 1 : 3)) % 4;
+      sideSteps = 0;
+      turns++;
+    }
+    if (await step(false)) {
+      blocked = 0;
+      if (sideSteps >= 0) {
+        if (++sideSteps >= 3) {
+          dirIdx = (dirIdx + (turnRight ? 1 : 3)) % 4;
+          turnRight = !turnRight;
+          sideSteps = -1;
+          stepsInLeg = 0;
+          leg++;
+        }
+      } else stepsInLeg++;
+      // Exposed ore in a cave the tunnel opened into: fetch the close ones, then come back.
+      if (tunnel % 8 === 0) {
+        let said = "";
+        try {
+          said = await collect(rt, ctx, { blocks: ids, count: Math.min(4, opts.count - ores), radius: 10, maxSeconds: 45, dig: false });
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+          said = err.message; // usually: none in sight
+        }
+        ores += Number(/broke (\d+)\//.exec(said)?.[1] ?? 0);
+        if (!(await walkTo(feet))) {
+          const s = await rt.body.self();
+          feet = { x: Math.floor(s.x), y: Math.floor(s.y), z: Math.floor(s.z) };
+        }
+      }
+      continue;
+    }
+    // Blocked: start the next leg early, the other way round.
+    stepsInLeg = legLength;
+    sideSteps = -1;
+    if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side"));
+  }
+  return summary("done");
+}
