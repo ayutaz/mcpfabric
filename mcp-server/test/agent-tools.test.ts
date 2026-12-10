@@ -255,6 +255,15 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(world.looks.some((l) => l.x === 10.5 && Math.abs(l.y - 66.55) < 0.01), "its eyes were looked at");
     assert.equal(world.paths.length, 0);
   },
+  queue_next: async ({ world, tool }) => {
+    world.give("minecraft:oak_planks", 4);
+    const travel = await tool("travel_to", { x: 20, y: 64, z: 0, waitSeconds: 0 });
+    assert.match(travel, /\[(running|done)\]/);
+    const queued = await tool("queue_next", { tool: "craft_item", args: { item: "stick", count: 4 } });
+    assert.match(queued, /\[(queued|running|done)\]/);
+    assert.match(await tool("job_status", { waitSeconds: 20 }), /craft_item|craft/);
+    await assert.rejects(Promise.resolve().then(() => tool("queue_next", { tool: "get_self" })));
+  },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);
     assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*did not fly/);

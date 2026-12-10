@@ -134,6 +134,9 @@ keep pushing the bot back until navigation gives up.
   that is not part of the plan. A block with nothing to place it against yet is retried after the
   others, so a roof closes from its edges inward. Then it runs the same check as `build_verify`. `method: "set"` writes
   the blocks on the server instead (needs `enableWorldWrite`, no items).
+- **queue_next**: queues one job tool call behind the running job; it starts by itself when that job ends
+  done (dropped when it fails or is cancelled), so the model can decide the next step while a job runs.
+  `job_status` then shows it running with an `after` line: how the job before it ended.
 - **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks
   `baseline` blocks at right angles, throws again and crosses the two lines; picks fallen eyes back up and
   answers with the stronghold's x z, or with the bearing when the lines are about parallel (very far).

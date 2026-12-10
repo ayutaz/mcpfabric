@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
+  moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
+  running job fails or is cancelled.
 - `locate_stronghold` agent job: two eye-of-ender throws `baseline` blocks apart, crossed into the
   stronghold's x z; fallen eyes are picked back up.
 - `shoot_crystals` agent job: shoots the end crystals in sight with the bow, aiming for the arrow's drop,

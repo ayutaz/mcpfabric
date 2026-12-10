@@ -288,3 +288,30 @@ test("the agent database is created on first use, not at startup", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("job manager: a queued job starts when the running one ends done, and is dropped when it does not", async () => {
+  const jobs = new JobManager();
+  const first = jobs.start("a", "first", (ctx) => ctx.sleep(80).then(() => "arrived"));
+  const queued = jobs.queue("b", "second", async () => "crafted");
+  assert.equal(queued.state, "queued");
+  assert.equal(jobs.get(queued.id)!.state, "queued");
+  await jobs.wait(first.id, 1000);
+  const second = await jobs.wait(queued.id, 1000);
+  assert.equal(second!.state, "done");
+  assert.equal(second!.result, "crafted");
+  assert.match(second!.after!, /job #1 a done: arrived/);
+  // a failure (or a cancel) drops the queued job
+  const failing = jobs.start("c", "fails", (ctx) => ctx.sleep(50).then(() => Promise.reject(new Error("blocked"))));
+  const dropped = jobs.queue("d", "never", async () => "x");
+  await jobs.wait(failing.id, 1000);
+  assert.equal(jobs.get(dropped.id)!.state, "cancelled");
+  assert.match(jobs.get(dropped.id)!.result!, /not started: job #\d+ c failed/);
+  // with nothing running it starts at once; queuing twice keeps the newer one
+  const now = jobs.queue("e", "now", (ctx) => ctx.sleep(80).then(() => "e"));
+  assert.equal(now.state, "running");
+  const old = jobs.queue("f", "old", async () => "f");
+  const newer = jobs.queue("g", "newer", async () => "g");
+  assert.match(jobs.get(old.id)!.result!, /replaced/);
+  await jobs.wait(now.id, 1000);
+  assert.equal((await jobs.wait(newer.id, 1000))!.result, "g");
+});

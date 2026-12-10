@@ -3,13 +3,15 @@
  * runtime instead of the model's tool loop. The model starts one, keeps thinking or waits on
  * `job_status`, and gets a summary at the end — the tick-level feedback loop stays out of the LLM.
  *
- * One job runs at a time because there is one body; starting another requires cancelling first.
+ * One job runs at a time because there is one body; starting another requires cancelling first. One more
+ * can wait in a queue ({@link JobManager.queue}) and starts by itself when the running one ends done, so
+ * the model can decide the next step while a job runs instead of after it.
  * A script holds the body the same way (see {@link JobManager.hold}), so no job starts while it runs.
  * A job belongs to the MCP session that started it: only that session sees and cancels it, and
  * closing the session cancels it. Every job also stops at an overall time limit.
  */
 
-export type JobState = "running" | "done" | "failed" | "cancelled";
+export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
 export interface Job {
   id: number;
@@ -24,6 +26,8 @@ export interface Job {
   result?: string;
   /** Id of the MCP session that started the job; undefined = visible to every session. */
   owner?: string;
+  /** A queued job that started: how the job before it ended (its id, state and result). */
+  after?: string;
 }
 
 /** Thrown inside a job to stop it with a readable reason. */
@@ -56,6 +60,8 @@ const visibleTo = (job: Job, owner: string | undefined) => job.owner === undefin
 export class JobManager {
   private nextId = 1;
   private current?: { job: Job; abort: AbortController; done: Promise<void> };
+  /** The job waiting for the running one to end done. */
+  private pending?: { job: Job; run: (ctx: JobContext) => Promise<string>; afterId: number };
   private readonly history: Job[] = [];
   private readonly endListeners = new Set<(job: Job) => void>();
   /** What holds the body instead of a job (a script), if anything. */
@@ -101,7 +107,47 @@ export class JobManager {
     };
   }
 
-  start(kind: string, summary: string, run: (ctx: JobContext) => Promise<string>, owner?: string): Job {
+  /**
+   * Start the job when the running one ends done (or now, with none running). One job can wait: queuing
+   * again replaces it. It is dropped (state cancelled) when the running job fails or is cancelled.
+   */
+  queue(kind: string, summary: string, run: (ctx: JobContext) => Promise<string>, owner?: string): Job {
+    if (this.held) throw new Error(`${this.held.what} is running; wait for it to finish.`);
+    const cur = this.current?.job;
+    if (!cur) return this.start(kind, summary, run, owner);
+    if (!visibleTo(cur, owner)) throw new Error("Another MCP session is running a job; wait for it to finish.");
+    if (this.pending) this.drop(`replaced by a newer queued job`);
+    const job: Job = { id: this.nextId++, kind, summary, state: "queued", startedAt: Date.now(), progress: `starts when job #${cur.id} ends done`, log: [] };
+    if (owner !== undefined) job.owner = owner;
+    this.pending = { job, run, afterId: cur.id };
+    return job;
+  }
+
+  private drop(why: string): void {
+    const p = this.pending;
+    if (!p) return;
+    this.pending = undefined;
+    Object.assign(p.job, { state: "cancelled", result: `not started: ${why}`, endedAt: Date.now() });
+    this.history.unshift(p.job);
+    if (this.history.length > HISTORY) this.history.pop();
+  }
+
+  /** After job `prev` ended: start the job queued behind it if it ended done, else drop it. */
+  private next(prev: Job): void {
+    const p = this.pending;
+    if (!p || p.afterId !== prev.id) return;
+    if (prev.state !== "done") return this.drop(`job #${prev.id} ${prev.kind} ${prev.state}`);
+    this.pending = undefined;
+    try {
+      this.start(p.job.kind, p.job.summary, p.run, p.job.owner, p.job);
+      p.job.after = `job #${prev.id} ${prev.kind} done: ${(prev.result ?? "").slice(0, 300)}`;
+    } catch (err) {
+      Object.assign(p.job, { state: "failed", result: `could not start: ${(err as Error).message}`, endedAt: Date.now() });
+      this.history.unshift(p.job);
+    }
+  }
+
+  start(kind: string, summary: string, run: (ctx: JobContext) => Promise<string>, owner?: string, queued?: Job): Job {
     if (this.held) throw new Error(`${this.held.what} is running; wait for it to finish.`);
     if (this.current) {
       const cur = this.current.job;
@@ -111,7 +157,9 @@ export class JobManager {
           : "Another MCP session is running a job; wait for it to finish.",
       );
     }
-    const job: Job = { id: this.nextId++, kind, summary, state: "running", startedAt: Date.now(), progress: "starting", log: [] };
+    const job: Job = queued
+      ? Object.assign(queued, { state: "running" as const, startedAt: Date.now(), progress: "starting" })
+      : { id: this.nextId++, kind, summary, state: "running", startedAt: Date.now(), progress: "starting", log: [] };
     if (owner !== undefined) job.owner = owner;
     const abort = new AbortController();
     let timedOut = false;
@@ -189,6 +237,7 @@ export class JobManager {
             }
           }
         }
+        this.next(job);
       }
     })();
     this.current = { job, abort, done };
@@ -202,12 +251,17 @@ export class JobManager {
       if (cur && visibleTo(cur, owner)) return cur;
       return this.history.find((j) => visibleTo(j, owner));
     }
-    const job = cur?.id === id ? cur : this.history.find((j) => j.id === id);
+    const job = cur?.id === id ? cur : this.pending?.job.id === id ? this.pending.job : this.history.find((j) => j.id === id);
     return job && visibleTo(job, owner) ? job : undefined;
   }
 
   /** Cancel the running job (optionally only if it has this id / this owner); resolves once it has stopped. */
   async cancel(id?: number, owner?: string): Promise<Job | undefined> {
+    const queued = this.pending?.job;
+    if (queued && id === queued.id && visibleTo(queued, owner)) {
+      this.drop("cancelled");
+      return queued;
+    }
     const cur = this.current;
     if (!cur || (id !== undefined && cur.job.id !== id) || !visibleTo(cur.job, owner)) return undefined;
     cur.abort.abort();
@@ -260,7 +314,8 @@ export class JobManager {
 export function formatJob(job: Job, now: number = Date.now()): string {
   const secs = Math.round(((job.endedAt ?? now) - job.startedAt) / 1000);
   const lines = [`job #${job.id} ${job.kind} [${job.state}] ${secs}s — ${job.summary}`];
-  if (job.state === "running") lines.push(`progress: ${job.progress}`);
+  if (job.after) lines.push(`after ${job.after}`);
+  if (job.state === "running" || job.state === "queued") lines.push(`progress: ${job.progress}`);
   if (job.result) lines.push(`result: ${job.result}`);
   if (job.log.length > 0) lines.push("log:", ...job.log.slice(-8).map((l) => `  ${l}`));
   return lines.join("\n");

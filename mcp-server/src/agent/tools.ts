@@ -41,6 +41,8 @@ export class AgentSession {
   /** Owner id of the jobs this session starts. */
   readonly id = randomUUID();
   readonly ledger = new SentLedger();
+  /** Set while queue_next runs a job tool: the job is queued behind the running one instead of started. */
+  queueing = false;
 }
 
 export interface AgentToolDef {
@@ -104,6 +106,12 @@ async function startJob(
   wait: number | undefined,
   run: (ctx: JobContext) => Promise<string>,
 ): Promise<string> {
+  if (session.queueing) {
+    const job = rt.jobs.queue(kind, summary, run, session.id);
+    return job.state === "queued"
+      ? `${formatJob(job)}\n(starts by itself when the running job ends done; dropped if it fails or is cancelled. job_status follows the running job)`
+      : `${formatJob(job)}\n(no job was running: started now) ${FOLLOW}`;
+  }
   const job = rt.jobs.start(kind, summary, run, session.id);
   if (!wait) return `${formatJob(job)}\n${FOLLOW}`;
   return (await waitText(rt, session, job.id, wait, kind)) ?? formatJob(job);
@@ -145,6 +153,12 @@ export function markersFor(memories: Memory[]): MapMarker[] {
   const rank = "B!P+CW";
   return markers.sort((a, b) => rank.indexOf(a.glyph) - rank.indexOf(b.glyph));
 }
+
+/** The tools that run as background jobs (queue_next takes these). */
+const JOB_TOOLS = [
+  "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
+  "locate_stronghold", "shoot_crystals", "build_structure",
+] as const;
 
 export const AGENT_TOOLS: AgentToolDef[] = [
   // ===== orientation =========================================================================
@@ -824,6 +838,28 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
         fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold }),
       ),
+  },
+  {
+    name: "queue_next",
+    title: "Queue the next job behind the running one",
+    description:
+      "Decide your next step while a job runs: queue one job tool call (`tool` with its `args`, e.g. tool \"craft_item\" args {\"item\": \"bucket\"}) and it starts by itself the moment the running job ends done, with no pause for thinking in between. Then job_status as usual: it shows the queued job running, with how the one before it ended. Dropped if the running job fails or is cancelled. One job can wait; queuing again replaces it. With no job running it starts at once.",
+    inputSchema: {
+      tool: z.enum(JOB_TOOLS).describe("A job tool."),
+      args: z.record(z.string(), z.unknown()).optional().default({}).describe("Its arguments, as you would pass them to it."),
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) => {
+      const def = AGENT_TOOLS.find((t) => t.name === args.tool);
+      if (!def) throw new Error(`no tool ${args.tool}`);
+      const parsed = z.object(def.inputSchema).parse({ ...args.args, waitSeconds: 0 });
+      session.queueing = true;
+      try {
+        return await def.run(rt, session, parsed);
+      } finally {
+        session.queueing = false;
+      }
+    },
   },
   {
     name: "locate_stronghold",
