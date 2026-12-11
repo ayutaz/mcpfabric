@@ -90,6 +90,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   };
 
   /** Break one cell until it stays air (gravel and sand fall back in). */
+  let lastMiss = "";
   const clear = async (cell: Pos): Promise<boolean> => {
     for (let tries = 0; tries < 12; tries++) {
       const [b] = await rt.body.blocks([cell], { tool: true });
@@ -107,10 +108,22 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }, limit);
       if (!ok) {
         await rt.body.stopBreaking().catch(() => undefined);
+        lastMiss = `${shortId(b.id ?? "?")}${await miningResult(cell)}`;
         return false;
       }
     }
     return false;
+  };
+
+  /** How the mod's own mining of `cell` ended (its mining_finished event), for the notes. */
+  const miningResult = async (cell: Pos): Promise<string> => {
+    try {
+      const { events } = await rt.body.events({ types: ["mining_finished"], limit: 20 });
+      const e = [...events].reverse().find((v) => v.data?.x === cell.x && v.data?.y === cell.y && v.data?.z === cell.z);
+      return e ? `, mining ended ${String(e.data?.result)} after ${String(e.data?.ticks)} ticks` : ", no mining result";
+    } catch {
+      return "";
+    }
   };
 
   const clearAll = async (cells: Pos[]): Promise<boolean> => {
@@ -167,6 +180,24 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
   };
 
+  const at = async (cell: Pos): Promise<boolean> => {
+    const s = await rt.body.self();
+    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+  };
+
+  /** The walker digs its way onto `cell`; true when the player stands there with the step's cells open. */
+  const digTo = async (cell: Pos, cells: Pos[]): Promise<boolean> => {
+    try {
+      await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
+      await waitNavigation(rt, ctx, 24_000);
+    } catch {
+      return false;
+    }
+    if (!(await at(cell))) return false;
+    const open = await rt.body.blocks(cells);
+    return open.every((b) => b.air || (b.height ?? 1) === 0);
+  };
+
   const walkTo = async (cell: Pos): Promise<boolean> => {
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false });
@@ -203,13 +234,16 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       notes.push(`turned from ${hazard}`);
       return false;
     }
-    for (const c of cells) if (!(await clear(c))) {
-      notes.push(`could not dig ${fmtPos(c)}`);
+    // The walker digs the step itself (its digging is the one travel_to and dig_up use); by hand when it will not.
+    const walked = await digTo(target, cells);
+    if (!walked && !(await at(feet)) && !(await at(target))) await walkTo(feet);
+    if (!walked) for (const c of cells) if (!(await clear(c))) {
+      notes.push(`could not dig ${fmtPos(c)} (${lastMiss})`);
       return false;
     }
     // Gravel or sand over the opening comes down onto the head: bring it down first, while standing clear.
     const top = cells[0]!;
-    for (let k = 0; k < 10; k++) {
+    for (let k = 0; k < 10 && !walked; k++) {
       const [above] = await rt.body.blocks([up(top, 1)]);
       if (!above?.id || !FALLING.test(above.id)) break;
       // It comes down the opened column as far as it can: dig the column out again (the player stands beside it).
@@ -233,7 +267,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         return false;
       }
     }
-    if (!(await walkTo(target))) {
+    if (!walked && !(await walkTo(target))) {
       notes.push(`could not step to ${fmtPos(target)}`);
       return false;
     }
