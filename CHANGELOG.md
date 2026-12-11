@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
   moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
   running job fails or is cancelled.
+- `branch_mine` digs with the cheapest pickaxe that mines stone and keeps better ones out of the hotbar until
+  ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
 - `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight and says where, to cast a
   portal there when the surface shows no lava.
 - `fight` `seek` option: with `types` and none in range, explores up to that many frontier legs to find them,

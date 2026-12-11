@@ -305,6 +305,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.player.y, 56);
     // never straight down: every step down was also a step east
     for (let y = 57; y <= 63; y++) assert.ok(world.blocks.has(`0,${y},0`), `the column under the start is intact at y ${y}`);
+    // with a stone and an iron pickaxe it digs with the stone one: the iron one leaves the hotbar until ore needs it
+    world.slots.set(1, { id: "minecraft:iron_pickaxe", count: 1 });
+    await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 56, stopAtLava: true, maxSeconds: 30, waitSeconds: 40 });
+    const iron = [...world.slots].find(([, it]) => it.id === "minecraft:iron_pickaxe")?.[0];
+    assert.ok(iron !== undefined && iron >= 9, `the iron pickaxe was put away (slot ${iron})`);
+    assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
   },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);

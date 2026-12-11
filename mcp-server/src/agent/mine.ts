@@ -91,7 +91,33 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better
   // pickaxe" in a real game. Bring the best one into the hotbar first.
   const best = Object.keys(before).filter((id) => PICK_TIER[id] !== undefined).sort((a, b) => PICK_TIER[b]! - PICK_TIER[a]!)[0]!;
-  if (!(await rt.body.inventory()).hotbar.some((s) => s.id === best)) await holdItem(rt, best);
+  // The walker digs with the fastest tool in the hotbar: on 12-11 the iron pickaxe dug 88 blocks of stone on the
+  // way down and was worn out before the first diamond, with two stone pickaxes unused. Dig with the cheapest
+  // pickaxe that mines stone; keep the better ones out of the hotbar until ore needs them.
+  const digTier = Math.min(...Object.keys(before).map((id) => PICK_TIER[id]).filter((t): t is number => t !== undefined && t >= 1), tier);
+  const digPick = Object.keys(before).find((id) => PICK_TIER[id] === digTier)!;
+  /** Move the pickaxes better than the digging one out of the hotbar (to a free or non-tool slot of the main inventory). */
+  const stow = async (): Promise<void> => {
+    const inv = await rt.body.inventory();
+    const used = new Set(inv.main.map((x) => x.slot));
+    for (const h of inv.hotbar.filter((x) => (PICK_TIER[x.id] ?? -1) > digTier)) {
+      const free = [...Array(27).keys()].map((i) => i + 9).find((i) => !used.has(i))
+        ?? inv.main.find((x) => !/_(pickaxe|sword|axe|shovel|hoe)$|bucket|flint_and_steel|ender|blaze/.test(x.id))?.slot;
+      if (free === undefined) return;
+      used.add(free);
+      await rt.body.swapSlots(h.slot, free);
+    }
+    await holdItem(rt, digPick);
+  };
+  /** Bring the best pickaxe into hand for ore the digging one cannot take. */
+  let armed = false;
+  const arm = async (): Promise<void> => {
+    if (armed) return;
+    armed = true;
+    await holdItem(rt, best);
+  };
+  if (digTier < tier) await stow();
+  else if (!(await rt.body.inventory()).hotbar.some((s) => s.id === best)) await holdItem(rt, best);
 
   const start = await rt.body.self();
   let dirIdx = opts.direction ? ORDER.indexOf(opts.direction) : Math.round((((start.yaw % 360) + 360) % 360) / 90) % 4;
@@ -199,7 +225,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       const batch = queue.splice(0, queue.length).filter((p) => !seen.has(key(p)));
       batch.forEach((p) => seen.add(key(p)));
       if (batch.length === 0) break;
-      const probes = await rt.body.blocks(batch, { tool: true });
+      let probes = await rt.body.blocks(batch, { tool: true });
+      if (!armed && digTier < needs && probes.some((b) => b.id && ids.includes(b.id))) {
+        await arm();
+        probes = await rt.body.blocks(batch, { tool: true });
+      }
       const eye = eyeOf(await rt.body.self());
       for (const b of probes) {
         if (!b.id || !ids.includes(b.id)) continue;
@@ -227,6 +257,10 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       await pickUpDrops(rt, ctx, mined, carried, 4);
       const back = await walkTo(feet);
       if (!back) ctx.log(`could not step back to the tunnel at ${fmtPos(feet)}`);
+    }
+    if (armed) {
+      armed = false;
+      await stow();
     }
   };
 
