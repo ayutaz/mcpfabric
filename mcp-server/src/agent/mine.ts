@@ -337,16 +337,38 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   /** A hostile mob close by, at about the tunnel's height (not a creeper: fighting it only sets it off). */
   const threatened = async (): Promise<boolean> => {
     const mobs = await rt.body.entities(8, ["hostile"]).catch(() => []);
-    return mobs.some((m) => m.distance <= 6 && !/creeper/.test(m.type) && !PROVOKABLE.test(m.type));
+    return mobs.some((m) => m.distance <= (/creeper/.test(m.type) ? 5 : 6) && !PROVOKABLE.test(m.type));
   };
   /**
-   * Fight it with the sword, then pick the pickaxe up again. On 12-11 zombies came down a tunnel at y -56 while the
-   * job dug on with the pickaxe in hand, hitting back once in a while, and the player died with everything on it.
+   * Deal with it, then pick the pickaxe up again. On 12-11 zombies came down a tunnel at y -56 while the job dug on
+   * with the pickaxe in hand, and the player died with everything on it. A creeper is not fought: back away from it
+   * (that day a chase after a skeleton ran into one). Fight only what is close, without long chases in the dark, and
+   * stop when hurt: once a drowned had taken the health to 12, a zombie finished the player while it dug on.
    */
   const defend = async (): Promise<void> => {
-    ctx.log("hostile mobs close: fighting them first");
-    await fight(rt, ctx, { radius: 8, maxSeconds: 45, minHealth: Math.max(4, minHealth - 2) });
+    const mobs = await rt.body.entities(8, ["hostile"]).catch(() => []);
+    const creeper = mobs.find((m) => /creeper/.test(m.type) && m.distance <= 5);
+    if (creeper) {
+      const me = await rt.body.self();
+      const d = Math.max(0.5, Math.hypot(me.x - creeper.x, me.z - creeper.z));
+      const away = { x: Math.floor(me.x + ((me.x - creeper.x) / d) * 8), y: Math.floor(me.y), z: Math.floor(me.z + ((me.z - creeper.z) / d) * 8) };
+      ctx.log(`creeper at ${fmtPos(creeper)}: backing away to ${fmtPos(away)}`);
+      try {
+        await rt.body.pathTo(away, { reachRadius: 2, sprint: true, timeoutSeconds: 10, allowDig: false, allowPillar: false, allowSwim: false });
+        await waitFor(ctx, async () => !(await rt.body.navStatus()).active, 9000);
+      } catch {
+        // no way back: fight what else is there
+      }
+    }
+    if (mobs.some((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6)) {
+      ctx.log("hostile mobs close: fighting them first");
+      await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: Math.max(4, minHealth - 2) });
+    }
     await holdItem(rt, digPick).catch(() => undefined);
+    const me = await rt.body.self();
+    if (me.health <= 12 && (me.food ?? 20) < 18) {
+      throw new JobFailure(`stopped for safety: health ${me.health.toFixed(0)}/20 after a fight and food ${me.food} (below 18 the health does not come back) — eat, then go on; ${await summary("stopped")}`);
+    }
   };
 
   /** The nearest lava source in sight within 24 blocks. */

@@ -345,6 +345,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.followY = true;
     const byHand = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: h2.y - 4, direction: "east", maxSeconds: 40, waitSeconds: 50 });
     assert.match(byHand, /the walker keeps failing here: digging by hand for the next 12 steps/);
+    // a creeper is not fought: the job backs away from it
+    const hc = { x: Math.floor(world.player.x), y: Math.floor(world.player.y), z: Math.floor(world.player.z) };
+    world.mobs.push({ uuid: "cr", type: "minecraft:creeper", x: hc.x + 2, y: hc.y, z: hc.z, health: 20 });
+    const fled = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: hc.y, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(fled, /creeper at [-\d ]+: backing away to/);
+    assert.ok(!world.calls.includes("attack:cr"), "the creeper was not hit");
+    world.mobs = world.mobs.filter((m) => m.uuid !== "cr");
     assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
   },
   locate_stronghold: async ({ world, tool }) => {
