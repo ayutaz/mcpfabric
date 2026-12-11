@@ -190,6 +190,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.set({ x: 0, y: 43, z: 0 }, "minecraft:stone");
     world.unreachable.add("0,43,0");
     for (const k of ["1,40,0", "-1,40,0", "0,40,1", "0,40,-1"]) world.unreachable.add(k);
+    // nor a staircase step up
+    for (const k of ["1,41,0", "-1,41,0", "0,41,1", "0,41,-1", "2,41,1", "0,41,1", "1,41,2", "1,41,0"]) world.unreachable.add(k);
     const stuck = await tool("dig_up", { waitSeconds: 30 });
     assert.match(stuck, /no way up from 1 40 1 \(climbed 0\): you have no pickaxe for the stone overhead: craft one first/);
     assert.match(stuck, /you have no pillar blocks \(cobblestone, dirt...\): mine some first/);
@@ -606,6 +608,25 @@ test("travel_to digs a staircase down when the walker finds no path down", async
     for (let k = 0; k < 6 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
     assert.match(out, /no path down to 3 50 0: digging a staircase down to y 50, heading east/);
     assert.match(out, /\[done\][\s\S]*arrived near 3 50 0/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("dig_up climbs a staircase when no hop up works", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    world.noPathUp = true;
+    world.player.y = 50;
+    for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) for (let y = 52; y <= 62; y++) world.set({ x, y, z }, "minecraft:stone");
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 0, cz: 0, y: 64 }]);
+    const out = await tool("dig_up", { maxBlocks: 40, waitSeconds: 50 });
+    assert.match(out, /no hop up at 0 50 0: climbing a staircase instead/);
+    assert.match(out, /\[done\]/);
+    assert.ok(world.player.y >= 60, `climbed (y ${world.player.y})`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

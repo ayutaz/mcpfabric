@@ -114,7 +114,8 @@ keep pushing the bot back until navigation gives up.
   tunnels through dirt sooner than through stone. `allowDig`, `allowPillar` and `allowSwim` turn
   the moves off.
 - **dig_up**: goes straight up out of a cave, a shaft or a sealed shelter in hops of three blocks,
-  digging overhead and pillaring. A single walker request for a target far above runs out of the
+  digging overhead and pillaring. Where a hop finds no path it climbs a staircase instead, one block up and
+  one across at a time (a few steps before it tries a hop again). A single walker request for a target far above runs out of the
   node budget (it spreads sideways first, since a pillar costs more than a step), so `travel_to`
   from deep underground can find no route. It stops at open space above (the surface or a big
   cave), at the mapped surface height, after `maxBlocks`, or before water or lava overhead.

@@ -59,6 +59,8 @@ export class FakeWorld implements Bridge {
   followY = false;
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
   noPathDown = false;
+  /** nav.pathTo finds no path to a goal more than one block above the player. */
+  noPathUp = false;
   /** interact.placeAt needs a block next to the cell to set it against, as in the game. */
   needsSupport = false;
   /** The player lies in a bed (player.getState `sleeping`). */
@@ -208,6 +210,7 @@ export class FakeWorld implements Bridge {
         const target = { x: a.x, y: a.y, z: a.z };
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.noPathUp && a.y > p.y + 1) throw new BridgeError({ code: "not_found", message: "No path found" });
         // Arrive on the target when asked to get closer than a block, else next to it.
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);

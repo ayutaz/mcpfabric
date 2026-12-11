@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format is based on
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
 - `dig_up` moves one column over (up to three times) when water, lava or gravel blocks the way up, instead of
   failing with "try a column one block to the side".
+- `dig_up` climbs a staircase (one up and one across a step) where a 3-block hop up finds no path, before it
+  moves over to another column; it stays on the staircase for six steps before trying a hop again.
 - `travel_to` goes down a staircase (8 blocks down and across a segment) to a target more than 8 blocks below and
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when

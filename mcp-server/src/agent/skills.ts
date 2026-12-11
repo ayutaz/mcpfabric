@@ -380,6 +380,36 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
     }
     return false;
   };
+  /**
+   * One step up a staircase: one block up and one across, the way a player digs out without pillaring. On 12-12
+   * every 3-block hop up a column failed after the first one, each sidestep bought one more hop, and dig_up ended
+   * "no way up" three times in ten minutes at y 25 to 43.
+   */
+  let stairDir = 0;
+  let stairs = 0;
+  let stairRun = 0;
+  const DIRS4 = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+  const stairUp = async (x: number, y: number, z: number): Promise<boolean> => {
+    for (let k = 0; k < 4; k++) {
+      const d = (stairDir + k) % 4;
+      const [dx, dz] = DIRS4[d]!;
+      const col = await rt.body.blocks([1, 2, 3].map((h) => ({ x: x + dx, y: y + h, z: z + dz })));
+      if (col.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
+      try {
+        await rt.body.pathTo({ x: x + dx, y: y + 1, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        continue;
+      }
+      await waitNavigation(rt, ctx, 25_000);
+      if (Math.floor((await rt.body.self()).y) > y) {
+        if (stairs++ === 0) ctx.log(`no hop up at ${fmtPos({ x, y, z })}: climbing a staircase instead`);
+        stairDir = d;
+        return true;
+      }
+    }
+    return false;
+  };
   for (let i = 0; i < 200; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
@@ -401,12 +431,23 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
     const surface = rt.map.get(world, self.dimension, cx, cz)?.y;
     if (surface != null && y >= surface) return `at the mapped surface height (y ${surface}) at ${fmtPos(self)} after climbing ${climbed} blocks`;
     if (climbed >= maxBlocks) return `climbed ${climbed} blocks to ${fmtPos(self)} (maxBlocks) without reaching open space`;
+    // On a staircase already: keep on it for a while rather than asking for a hop that failed just now.
+    if (stairRun > 0) {
+      stairRun--;
+      if (await stairUp(x, y, z)) continue;
+      stairRun = 0;
+    }
     try {
       await rt.body.pathTo({ x, y: y + DIG_UP_HOP, z }, { reachRadius: 0.8, timeoutSeconds: 60, allowDig: true, allowPillar: true, allowSwim: false });
     } catch (err) {
       if (!isNotFound(err)) throw err;
       // Water, lava or gravel over this column: move one block over and climb there (12-11: thirty dig_up calls
       // ended "no way up ... try a column one block to the side", and the model then did just that by hand).
+      if (await stairUp(x, y, z)) {
+        failures = 0;
+        stairRun = 6;
+        continue;
+      }
       if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
       if (++failures >= 3) {
         throw new JobFailure(`no way up from ${fmtPos(self)} (climbed ${climbed}): ${await climbBlockers(rt, above.slice(0, DIG_UP_HOP))}`);
