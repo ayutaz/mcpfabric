@@ -311,6 +311,10 @@ export class FakeWorld implements Bridge {
         this.using = false;
         return "ok";
       }
+      case "inventory.dropSlot": {
+        this.slots.delete(a.slot as number);
+        return "dropped slot";
+      }
       case "inventory.swapSlots": {
         const sa = this.slots.get(a.slotA);
         const sb = this.slots.get(a.slotB);

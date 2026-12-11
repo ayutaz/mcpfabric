@@ -454,6 +454,15 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const pick = await tool("craft_item", { item: "stone_pickaxe", waitSeconds: 30 });
     assert.match(pick, /\[done\][\s\S]*placed crafting_table at/);
     assert.equal(world.count("minecraft:stone_pickaxe"), 1);
+    // a full inventory: junk goes until three slots are free, the rest stays
+    world.slots.clear();
+    world.slots.set(0, { id: "minecraft:oak_planks", count: 2 });
+    for (let i = 1; i < 36; i++) world.slots.set(i, { id: i < 30 ? "minecraft:oak_log" : i < 33 ? "minecraft:cobblestone" : "minecraft:dirt", count: i < 30 ? 1 : 64 });
+    const full = await tool("craft_item", { item: "stick", waitSeconds: 30 });
+    assert.match(full, /\[done\][\s\S]*inventory full: threw away/);
+    assert.equal(world.count("minecraft:dirt"), 0, "junk goes first");
+    assert.equal(world.count("minecraft:cobblestone"), 192, "three free slots were enough: the cobblestone stays");
+    assert.equal(world.count("minecraft:oak_log"), 29);
   },
   job_status: async ({ tool }) => {
     assert.equal(await tool("job_status", { waitSeconds: 0 }), "no jobs yet");

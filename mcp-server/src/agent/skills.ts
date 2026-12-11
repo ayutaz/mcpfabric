@@ -750,6 +750,38 @@ async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<voi
   if (!isCraftingMenu(state)) throw new JobFailure(`the block at ${fmtPos(table)} did not open a crafting menu`);
 }
 
+/** Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters). */
+const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|[a-z_]+_sapling)$/;
+/** Of these, keep this many stacks and throw the rest. */
+const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand|sandstone|deepslate|stone)$/;
+
+/**
+ * A craft with a full inventory has nowhere to put the result and fails as "the recipe book would not fill the
+ * grid" (12-11: eleven failures in half an hour, with hundreds of blocks of stone dug out by branch_mine). Keep
+ * three slots free: throw junk stacks, then stacks of bulk blocks beyond the first two of a kind.
+ */
+export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3): Promise<void> {
+  const inv = await rt.body.inventory();
+  const items = [...inv.hotbar, ...inv.main];
+  let free = 36 - items.length;
+  if (free >= want) return;
+  const st = await rt.body.containerState();
+  if (st.open) await rt.body.containerClose();
+  const seen: Record<string, number> = {};
+  const extra = items
+    .filter((it) => it.slot >= 0 && it.slot <= 35)
+    .sort((a, b) => b.slot - a.slot)
+    .filter((it) => JUNK.test(it.id) || (BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2));
+  const thrown: Record<string, number> = {};
+  for (const it of extra) {
+    if (free >= want) break;
+    await rt.body.dropSlot(it.slot);
+    thrown[it.id] = (thrown[it.id] ?? 0) + it.count;
+    free++;
+  }
+  if (Object.keys(thrown).length) ctx.log(`inventory full: threw away ${fmtItems(thrown)}`);
+}
+
 /** Move whatever is left in the crafting grid back into the inventory. */
 async function clearGrid(rt: AgentRuntime): Promise<void> {
   const st = await rt.body.containerState();
@@ -829,6 +861,7 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
   }
   if (steps.length === 0) return `already have ${opts.count}× ${shortId(item)}`;
 
+  await makeRoom(rt, ctx);
   const st = await rt.body.containerState();
   if (st.open && !isCraftingMenu(st)) await rt.body.containerClose();
   let table = isCraftingMenu(st);
