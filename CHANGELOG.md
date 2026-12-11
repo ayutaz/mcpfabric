@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format is based on
   failing with "try a column one block to the side".
 - `travel_to` goes down a staircase (8 blocks down and across a segment) to a target more than 8 blocks below and
   within 24 blocks across, where the walker found no path straight down.
+- `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
+  the walker finds no path down to a target far below and nearly underneath.
 - `fight` with `seek` and only animals named climbs out first when it starts more than 6 blocks under the mapped
   surface, and aims its search legs at the surface, instead of walking them through caves.
 - `collect_blocks` goes to the nearest chunk the map counted logs or stems in (up to 192 blocks, three chunks at

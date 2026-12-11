@@ -26,6 +26,8 @@ export interface MineOptions {
    * the surface showed none).
    */
   stopAtLava?: boolean;
+  /** Only dig the staircase down to `y`, then return (travel_to uses it to reach a place far below). */
+  descendOnly?: boolean;
 }
 
 const REACH = 4.5;
@@ -567,6 +569,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     dirIdx = (dirIdx + 1) % 4;
     if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side on the way down"));
   }
+  if (opts.descendOnly) return summary("down");
 
   // Tunnels: a leg of `legLength`, three blocks over, back the other way.
   let leg = 0;

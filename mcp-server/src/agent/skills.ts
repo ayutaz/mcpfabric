@@ -252,6 +252,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   const moves = navMoves(opts);
   let failures = 0;
   let segments = 0;
+  let descended = false;
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
@@ -274,6 +275,24 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     if (!started) {
       failures++;
       ctx.log(`no path from ${fmtPos(self)} (${candidates.length} waypoints tried)`);
+      // Far below and nearly underneath: dig a staircase down to its level, as branch_mine does, then walk on.
+      // 12-12: the walker found no path down 39 blocks to a furnace 7 blocks to the side, by any waypoint.
+      if (failures >= 3 && !descended && moves.allowDig && self.y - target.y > DESCENT && horizontalDistance(self, target) <= 24) {
+        descended = true;
+        failures = 0;
+        const dx = target.x - self.x;
+        const dz = target.z - self.z;
+        const direction = Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? "east" : "west") : dz >= 0 ? "south" : "north";
+        ctx.log(`no path down to ${fmtPos(target)}: digging a staircase down to y ${target.y}, heading ${direction}`);
+        try {
+          const { branchMine } = await import("./mine.js");
+          ctx.log(await branchMine(rt, ctx, { ores: ["coal_ore"], count: 1, y: target.y, direction, descendOnly: true, maxSeconds: 600, minHealth }));
+        } catch (err) {
+          if (!(err instanceof JobFailure)) throw err;
+          ctx.log(`staircase: ${err.message.slice(0, 160)}`);
+        }
+        continue;
+      }
       if (failures >= 3) {
         const up = target.y - self.y > 6 ? " (to climb out from underground, dig_up goes straight up)" : "";
         throw new JobFailure(`no route toward ${fmtPos(target)} from ${fmtPos(self)}: ${noRouteHint(moves)}${up}`);
