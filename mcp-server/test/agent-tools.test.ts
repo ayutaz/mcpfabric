@@ -327,6 +327,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(hidden, /\[done\][\s\S]*lava next to the tunnel at -?\d+ -?\d+ -?\d+: call cast_portal with lava/);
     const held = [...world.slots].find(([, it]) => it.id === "minecraft:iron_pickaxe")?.[0];
     assert.ok(held !== undefined && held < 9, `the iron pickaxe is back in the hotbar (slot ${held})`);
+    // a zombie comes down the tunnel: the job fights it with the sword first, then digs on
+    world.give("minecraft:stone_sword", 1);
+    world.mobs.push({ uuid: "zt", type: "minecraft:zombie", x: here.x + 1, y: here.y, z: here.z, health: 20 });
+    const fought = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: here.y, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(fought, /hostile mobs close: fighting them first/);
+    assert.ok(!world.mobs.some((m) => m.uuid === "zt"), "the zombie is dead");
     assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
   },
   locate_stronghold: async ({ world, tool }) => {

@@ -8,7 +8,7 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, eyeOf, Guard, holdItem, pickUpDrops, vitals, waitFor } from "./skills.js";
+import { centerOf, collect, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
 
 export interface MineOptions {
   ores: string[];
@@ -306,9 +306,19 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    */
   const arrive = async (cell: Pos, timeoutMs: number): Promise<boolean> => {
     const deadline = Date.now() + timeoutMs;
-    for (;;) {
+    for (let poll = 0; ; poll++) {
       await guard.check();
       const s = await rt.body.self();
+      // A dig can take 20 s: watch the health and the mobs while it runs, not only between steps.
+      if (s.health <= minHealth) {
+        await rt.body.navStop().catch(() => undefined);
+        throw new JobFailure(`stopped for safety: health ${s.health.toFixed(0)}/20 (limit ${minHealth}) — retreat, eat or heal first; ${await summary("stopped")}`);
+      }
+      if (poll % 4 === 3 && (await threatened())) {
+        await rt.body.navStop().catch(() => undefined);
+        await defend();
+        return at(cell);
+      }
       const inside = Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.25;
       const st = await rt.body.navStatus();
       if (inside && (s.onGround || !st.active)) {
@@ -322,6 +332,21 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }
       await ctx.sleep(150);
     }
+  };
+
+  /** A hostile mob close by, at about the tunnel's height (not a creeper: fighting it only sets it off). */
+  const threatened = async (): Promise<boolean> => {
+    const mobs = await rt.body.entities(8, ["hostile"]).catch(() => []);
+    return mobs.some((m) => m.distance <= 6 && !/creeper/.test(m.type) && !PROVOKABLE.test(m.type));
+  };
+  /**
+   * Fight it with the sword, then pick the pickaxe up again. On 12-11 zombies came down a tunnel at y -56 while the
+   * job dug on with the pickaxe in hand, hitting back once in a while, and the player died with everything on it.
+   */
+  const defend = async (): Promise<void> => {
+    ctx.log("hostile mobs close: fighting them first");
+    await fight(rt, ctx, { radius: 8, maxSeconds: 45, minHealth: Math.max(4, minHealth - 2) });
+    await holdItem(rt, digPick).catch(() => undefined);
   };
 
   /** The nearest lava source in sight within 24 blocks. */
@@ -427,6 +452,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached on the way down"));
     await guard.check();
     await vitals(rt, minHealth);
+    if (await threatened()) await defend();
     const wornDown = await wearStop();
     if (wornDown) throw new JobFailure(await summary(wornDown));
     ctx.progress(`staircase down: y ${feet.y} → ${level}, heading ${ORDER[dirIdx]}; ${ores}/${opts.count} ores`);
@@ -450,6 +476,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached"));
     await guard.check();
     await vitals(rt, minHealth);
+    if (await threatened()) await defend();
     const worn = await wearStop();
     if (worn) throw new JobFailure(await summary(worn));
     ctx.progress(`tunnel leg ${leg + 1}, ${stepsInLeg}/${legLength} heading ${ORDER[dirIdx]} at y ${feet.y}; ${ores}/${opts.count} ores`);
