@@ -1165,6 +1165,8 @@ export interface FightOptions {
 
 /** How far one `seek` leg walks before looking around again. */
 const SEEK_LEG = 64;
+/** Animals a hunt looks for on the surface. */
+const ANIMAL = /^minecraft:(cow|pig|sheep|chicken|rabbit|mooshroom|goat)$/;
 const SEEK_KEY = "fight.seekHeading";
 
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
@@ -1371,11 +1373,29 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         quietSince ||= Date.now();
         if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
           legs++;
+          // Animals live on the surface: climb out first. On 12-11 a hunt started at y 26 walked its legs through
+          // caves at y 16 to 21, fought skeletons and zombies there and the player died.
+          let here = await rt.body.self();
+          const surfaceAt = (p: Pos) => {
+            const { cx, cz } = chunkOf(p);
+            return rt.map.get(world, here.dimension, cx, cz)?.y ?? undefined;
+          };
+          const top = surfaceAt(here);
+          if (types.every((t) => ANIMAL.test(t)) && top != null && here.y < top - 6) {
+            ctx.log(`underground (y ${Math.floor(here.y)}, surface about y ${top}): climbing out before searching`);
+            try {
+              ctx.log(await digUp(rt, ctx, { minHealth }));
+            } catch (err) {
+              if (!(err instanceof JobFailure)) throw err;
+              throw new JobFailure(summary(`underground at y ${Math.floor(here.y)} and could not climb out (${err.message.slice(0, 100)}): animals are on the surface, dig_up first`));
+            }
+            here = await rt.body.self();
+          }
           // Walk SEEK_LEG blocks out (explore's frontier was used up around a spawn already mapped: six legs
           // ended in 15 s without moving), zigzagging a little about the heading; a blocked way turns it.
-          const here = await rt.body.self();
           const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
-          const to = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), y: Math.round(here.y), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
+          const flat = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
+          const to = { ...flat, y: Math.max(Math.round(here.y), surfaceAt({ ...flat, y: 0 }) ?? -999) };
           ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: searching toward ${fmtPos(to)} (leg ${legs}/${opts.seek})`);
           try {
             await travel(rt, ctx, to, { reach: 12, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });

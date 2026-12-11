@@ -848,7 +848,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       minHealth: z.number().min(1).max(19).optional().default(6),
       creepers: z.boolean().optional().default(false),
       hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter)."),
-      seek: z.number().int().min(0).max(12).optional().default(0).describe("With `types`: when none are in range, explore up to this many legs to find them (hunting for food)."),
+      seek: z.number().int().min(0).max(12).optional().default(0).describe("With `types`: when none are in range, explore up to this many legs to find them (hunting for food). Animals only: started underground, it climbs out first."),
       waitSeconds,
     },
     annotations: WRITE,

@@ -577,6 +577,24 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("a hunt started underground climbs out before searching", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    for (let y = 51; y <= 62; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    world.player.y = 50;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 0, cz: 0, y: 64 }]);
+    const out = await tool("fight", { types: ["cow"], radius: 8, seek: 1, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(out, /underground \(y 50, surface about y 64\): climbing out before searching/);
+    assert.ok(world.player.y > 60, `climbed out (y ${world.player.y})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect goes to a chunk the map counted logs in when none are in sight", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {
