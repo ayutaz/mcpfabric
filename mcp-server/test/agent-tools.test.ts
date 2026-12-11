@@ -651,6 +651,33 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("branch_mine crafts a stone pickaxe on the spot when the one in hand wears out", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -30; x <= 30; x++) for (let z = -4; z <= 30; z++) for (let y = 50; y <= 62; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.player.y = 56;
+    world.set({ x: 1, y: 56, z: 12 }, "minecraft:iron_ore");
+    world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1, damage: 125, maxDamage: 131 });
+    world.give("minecraft:stick", 4, 6).give("minecraft:crafting_table", 1, 7).give("minecraft:cobblestone", 8, 5);
+    let out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, direction: "south", maxSeconds: 30, waitSeconds: 50 });
+    for (let k = 0; k < 2 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    const log = rt.jobs.get()!.log;
+    assert.ok(log.some((l) => /nearly worn out \(6 uses left\): crafted a stone_pickaxe here and went on/.test(l)), log.join("\n"));
+    assert.doesNotMatch(out, /\[failed\][\s\S]*nearly worn out/);
+    // without sticks or wood it stops as before
+    world.slots.clear();
+    world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1, damage: 125, maxDamage: 131 });
+    world.give("minecraft:cobblestone", 8, 1);
+    assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, waitSeconds: 30 }), /\[failed\][\s\S]*nearly worn out/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine goes on from where the player stands when it cannot get back onto the tunnel", async () => {
   const h = setup();
   try {

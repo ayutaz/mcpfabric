@@ -8,7 +8,7 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
+import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
 
 export interface MineOptions {
   ores: string[];
@@ -158,9 +158,35 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     const forOre = picks.filter((s) => PICK_TIER[s.id]! >= needs).reduce((n, s) => n + left(s), 0);
     const all = picks.reduce((n, s) => n + left(s), 0);
     const climb = Math.max(0, surfaceY - feet.y) + 10;
-    if (forOre < 12) return `the pickaxe for ${ids.map(shortId).join("/")} is nearly worn out (${forOre} uses left): craft another before going on`;
-    if (all < climb + 12) return `the pickaxes have ${all} uses left, about what the ${climb - 10} blocks back up need: dig_up now, or craft another pickaxe first`;
-    return undefined;
+    const why =
+      forOre < 12 ? `the pickaxe for ${ids.map(shortId).join("/")} is nearly worn out (${forOre} uses left): craft another before going on`
+      : all < climb + 12 ? `the pickaxes have ${all} uses left, about what the ${climb - 10} blocks back up need: dig_up now, or craft another pickaxe first`
+      : undefined;
+    return why && !(await rearm(why)) ? why : undefined;
+  };
+
+  /**
+   * A stone pickaxe crafted on the spot from the cobblestone the tunnel gives, instead of ending the job. On 12-12
+   * 26 of 63 jobs in twelve hours ended on a worn pickaxe, and the model crafted a stone pickaxe 67 times between
+   * them, each a new job that walked back down. Only where a stone pickaxe will do (not for diamond or gold).
+   */
+  let rearms = 0;
+  const rearm = async (why: string): Promise<boolean> => {
+    if (needs > 1 || rearms >= 3) return false;
+    const have = await rt.body.itemCounts();
+    const stone = (have["minecraft:cobblestone"] ?? 0) + (have["minecraft:cobbled_deepslate"] ?? 0) + (have["minecraft:blackstone"] ?? 0);
+    const wood = (have["minecraft:stick"] ?? 0) >= 2 || Object.entries(have).some(([id, n]) => n > 0 && /_(planks|log|stem)$/.test(id));
+    if (stone < 3 || !wood) return false;
+    rearms++;
+    try {
+      await craft(rt, ctx, { item: "minecraft:stone_pickaxe", count: (have["minecraft:stone_pickaxe"] ?? 0) + 1 });
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      notes.push(`could not craft a stone_pickaxe here: ${err.message.slice(0, 100)}`);
+      return false;
+    }
+    ctx.log(`${why.split(":")[0]}: crafted a stone_pickaxe here and went on`);
+    return true;
   };
 
   /** Where a job's time goes: steps by the walker or by hand, and mining ore (12-11: steps took 3 to 10 s). */

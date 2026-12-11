@@ -144,7 +144,7 @@ keep pushing the bot back until navigation gives up.
 - **branch_mine**: for ore the surface does not show: a staircase down to the ore's level (never straight
   down), then 1x2 tunnels back and forth three blocks apart; mines the wanted ore that shows in the walls it
   opens, with the rest of the vein, and exposed ore close by in caves it breaks into. It only looks at the
-  walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down. It digs with the cheapest pickaxe that
+  walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down. A worn pickaxe is replaced on the spot with a stone one crafted from the tunnel's cobblestone when sticks or wood are carried. It digs with the cheapest pickaxe that
   mines stone and puts better ones in the main inventory until ore needs them. With `stopAtLava` it ends as
   soon as a lava source is in sight (or lava behind a wall of the tunnel turns it) and says where (lava lakes lie around y -55; `cast_portal` needs one in sight).
 - **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks

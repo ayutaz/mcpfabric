@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `branch_mine` crafts a stone pickaxe on the spot (up to three a job) when the pickaxe wears out and the
+  inventory has 3 cobblestone and sticks or wood, instead of ending the job; only where a stone pickaxe mines the ore.
 - `branch_mine` checks before each step that the player stands on the tunnel's cell; a failed walker step can
   leave it a few blocks off, and every cell by hand was then out of reach ("blocked on every side"). It walks
   back, else digs back, else goes on from where the player stands.
