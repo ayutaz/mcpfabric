@@ -77,10 +77,23 @@ export async function waitFor(ctx: JobContext, check: () => Promise<boolean>, ti
 /** Stop the job when health is low: the model should retreat or heal instead of pressing on. */
 export async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
   const s = await rt.body.self();
-  if (s.health <= minHealth) {
+  if (s.health <= minHealth && !(await starvedButSafe(rt, s))) {
     throw new JobFailure(`stopped for safety: health ${s.health.toFixed(0)}/${s.maxHealth.toFixed(0)} (limit ${minHealth}) — retreat, eat or heal first`);
   }
   return s;
+}
+
+/**
+ * Low on health with nothing to eat and no hostile mob near: health does not come back without food (it needs a
+ * nearly full hunger bar), so stopping every job for safety leaves the player stuck for good. On 12-12 health sat at 5
+ * with no food for a quarter of an hour, every travel_to, dig_up and hunt stopped at once, and the model walked by
+ * hand with no safety at all. Let the jobs go on (a hostile in sight stops them again).
+ */
+async function starvedButSafe(rt: AgentRuntime, s: SelfState): Promise<boolean> {
+  if (s.health <= 2 || s.food >= 18) return false;
+  const inv = await rt.body.inventory();
+  if ([...inv.hotbar, ...inv.main].some((i) => FIGHT_FOODS.includes(i.id))) return false;
+  return !(await rt.body.entities(16, ["hostile"])).some((m) => !PROVOKABLE.test(m.type));
 }
 
 /**

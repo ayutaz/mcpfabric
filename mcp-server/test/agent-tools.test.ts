@@ -651,6 +651,26 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("low health with no food and no hostile near does not stop the jobs", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player.health = 5;
+    world.player.food = 14;
+    assert.match(await tool("travel_to", { x: 6, y: 64, z: 0, waitSeconds: 30 }), /\[done\][\s\S]*arrived near 6 64 0/);
+    // a zombie in sight: stop as before
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 10, y: 64, z: 0, health: 20 });
+    assert.match(await tool("travel_to", { x: 0, y: 64, z: 0, waitSeconds: 30 }), /stopped for safety: health 5/);
+    // food carried: stop and eat it first
+    world.mobs.length = 0;
+    world.give("minecraft:bread", 2, 3);
+    assert.match(await tool("travel_to", { x: 0, y: 64, z: 0, waitSeconds: 30 }), /stopped for safety: health 5/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt turns away from a heading the map shows over water", async () => {
   const h = setup();
   try {

@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- Jobs no longer stop for safety at low health when the player carries no food, its hunger bar is below 18 (so
+  health cannot come back) and no hostile mob is within 16 blocks: before, every job stopped and the player was
+  stuck. A hostile in sight, food carried or health 2 or less stop them as before.
 - `fight` with `seek` turns from a heading whose leg the world map shows over ocean or river (up to eight
   45° turns), so hunts by the coast stop ending their legs in the sea.
 - `fight` with `seek` and only animals named climbs out first when it starts more than 6 blocks under the mapped
