@@ -564,6 +564,8 @@ const sumCounts = (m: Record<string, number>): number => Object.values(m).reduce
 /** Find, reach and mine `count` blocks of the given types, picking up the drops. */
 export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOptions): Promise<string> {
   const ids = opts.blocks.map(fullId);
+  const keepIds = [...ids, "minecraft:flint"];
+  await makeRoom(rt, ctx, 3, keepIds);
   const radius = opts.radius ?? 48;
   const minHealth = opts.minHealth ?? 6;
   const dig = opts.dig ?? true;
@@ -701,7 +703,11 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     broken++;
     mined.push(block);
     ctx.log(`broke ${shortId(probe.id)} @ ${fmtPos(block)}`);
-    if (!(await pickUpDrops(rt, ctx, [block], carried))) ctx.log(`the drop at ${fmtPos(block)} is still on the ground`);
+    if (!(await pickUpDrops(rt, ctx, [block], carried))) {
+      // Most often a full inventory: make room and walk over it again.
+      await makeRoom(rt, ctx, 3, keepIds);
+      if (!(await pickUpDrops(rt, ctx, [block], totalItems(await rt.body.itemCounts())))) ctx.log(`the drop at ${fmtPos(block)} is still on the ground`);
+    }
   }
   // Anything that bounced away or fell while other blocks were mined.
   await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), 8);
@@ -915,9 +921,11 @@ const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand
 /**
  * A craft with a full inventory has nowhere to put the result and fails as "the recipe book would not fill the
  * grid" (12-11: eleven failures in half an hour, with hundreds of blocks of stone dug out by branch_mine). Keep
- * three slots free: throw junk stacks, then stacks of bulk blocks beyond the first two of a kind.
+ * three slots free: throw junk stacks, then stacks of bulk blocks beyond the first two of a kind. `keep` is never
+ * thrown. A full inventory also picks nothing up: on 12-12 four collect jobs broke 49 gravel for flint and each
+ * ended "inventory +nothing", every drop "still on the ground", with 36 slots of cobblestone, diorite and dirt.
  */
-export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3): Promise<void> {
+export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep: string[] = []): Promise<void> {
   const inv = await rt.body.inventory();
   const items = [...inv.hotbar, ...inv.main];
   let free = 36 - items.length;
@@ -926,7 +934,7 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3): Pro
   if (st.open) await rt.body.containerClose();
   const seen: Record<string, number> = {};
   const extra = items
-    .filter((it) => it.slot >= 0 && it.slot <= 35)
+    .filter((it) => it.slot >= 0 && it.slot <= 35 && !keep.includes(it.id))
     .sort((a, b) => b.slot - a.slot)
     .filter((it) => JUNK.test(it.id) || (BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2));
   const thrown: Record<string, number> = {};

@@ -834,6 +834,23 @@ test("craft_item takes \"bed\" as the bed of the wool carried", async () => {
   }
 });
 
+test("collect makes room in a full inventory first, keeping what it collects", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.set({ x: 3, y: 64, z: 1 }, "minecraft:gravel");
+    world.give("minecraft:gravel", 5, 0);
+    for (let slot = 1; slot < 36; slot++) world.give(slot % 2 ? "minecraft:diorite" : "minecraft:cobblestone", 64, slot);
+    const out = await tool("collect_blocks", { blocks: ["gravel"], count: 1, waitSeconds: 30 });
+    assert.match(out, /\[done\]/);
+    assert.ok(rt.jobs.get()!.log.some((l) => /inventory full: threw away/.test(l)), rt.jobs.get()!.log.join(" / "));
+    assert.ok(world.count("minecraft:gravel") >= 5, "the gravel it collects is kept");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect climbs out and aims at the surface for a mapped chunk with no height", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {

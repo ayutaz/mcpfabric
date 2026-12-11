@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `collect_blocks` makes room in a full inventory before it starts and when a drop stays on the ground (the
+  junk and extra bulk stacks `craft_item` already throws), never throwing what it collects or flint: a full
+  inventory picks nothing up, and four jobs broke 49 gravel for nothing.
 - `branch_mine` ends done when the ore the staircase down opened already makes the count, instead of digging on
   down to the level (a job broke 10/10 on the way down and then ended "blocked on every side").
 - Held movement keys (`set_movement`, also from `run_script`) are released when the ground up to two blocks ahead
