@@ -338,6 +338,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const fought = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: here.y, maxSeconds: 30, waitSeconds: 40 });
     assert.match(fought, /hostile mobs close: fighting them first/);
     assert.ok(!world.mobs.some((m) => m.uuid === "zt"), "the zombie is dead");
+    // the walker cannot reach the next steps: after two misses it digs by hand instead of waiting for it each time
+    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) world.set({ x: here.x + dx, y: here.y, z: here.z + dz }, "minecraft:stone");
+    const h2 = { x: Math.floor(world.player.x), y: Math.floor(world.player.y), z: Math.floor(world.player.z) };
+    for (let k = 1; k <= 4; k++) world.unreachable.add(`${h2.x + k},${h2.y - k},${h2.z}`);
+    world.followY = true;
+    const byHand = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: h2.y - 4, direction: "east", maxSeconds: 40, waitSeconds: 50 });
+    assert.match(byHand, /the walker keeps failing here: digging by hand for the next 12 steps/);
     assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
   },
   locate_stronghold: async ({ world, tool }) => {

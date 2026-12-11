@@ -372,6 +372,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
   };
 
+  let walkerMisses = 0;
+  let handUntil = 0;
   /** One step forward (and one down while above the level). false: blocked this way, turn. */
   const step = async (descend: boolean): Promise<boolean> => {
     const t0 = Date.now();
@@ -387,7 +389,18 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     // The walker digs the step itself (its digging is the one travel_to and dig_up use); by hand when it will not.
     // Not with gravel or sand over the opening: the walker would stand under it while it comes down.
     const [over] = await rt.body.blocks([up(cells[0]!, 1)]);
-    const walked = !FALLING.test(over?.id ?? "") && !(await anyFalling(cells)) && (await digTo(target, cells));
+    const steps = stats.walker + stats.hand;
+    const useWalker = steps >= handUntil && !FALLING.test(over?.id ?? "") && !(await anyFalling(cells));
+    const walked = useWalker && (await digTo(target, cells));
+    if (useWalker) {
+      walkerMisses = walked ? 0 : walkerMisses + 1;
+      // On 12-11 the walker missed every step of a staircase (30 s a step: 22 s waiting for it, then by hand).
+      if (walkerMisses >= 2) {
+        handUntil = steps + 12;
+        walkerMisses = 0;
+        ctx.log(`the walker keeps failing here: digging by hand for the next 12 steps`);
+      }
+    }
     if (!walked && !(await at(feet)) && !(await at(target))) await walkTo(feet);
     if (!walked) for (const c of cells) if (!(await clear(c))) {
       notes.push(`could not dig ${fmtPos(c)} (${lastMiss})`);
