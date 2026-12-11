@@ -8,7 +8,7 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, eyeOf, Guard, holdItem, pickUpDrops, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, collect, eyeOf, Guard, holdItem, pickUpDrops, vitals, waitFor } from "./skills.js";
 
 export interface MineOptions {
   ores: string[];
@@ -208,11 +208,10 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   const digTo = async (cell: Pos, cells: Pos[]): Promise<boolean> => {
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
-      await waitNavigation(rt, ctx, 24_000);
     } catch {
       return false;
     }
-    if (!(await at(cell))) return false;
+    if (!(await arrive(cell, 22_000))) return false;
     const open = await rt.body.blocks(cells);
     return open.every((b) => b.air || (b.height ?? 1) === 0);
   };
@@ -220,12 +219,35 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   const walkTo = async (cell: Pos): Promise<boolean> => {
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false });
-      await waitNavigation(rt, ctx, 18_000);
     } catch {
-      // checked below
+      return at(cell);
     }
-    const s = await rt.body.self();
-    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+    return arrive(cell, 17_000);
+  };
+
+  /**
+   * Wait until the player stands in `cell`, then stop the walker. Waiting for the walker to end by itself cost
+   * ~10 s a step in a real game (13 s a step in all): short of its 0.5 reach radius it never ends "reached", and
+   * the wait only gave up after 8 s without progress.
+   */
+  const arrive = async (cell: Pos, timeoutMs: number): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      await guard.check();
+      const s = await rt.body.self();
+      const inside = Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.25;
+      const st = await rt.body.navStatus();
+      if (inside && (s.onGround || !st.active)) {
+        if (st.active) await rt.body.navStop().catch(() => undefined);
+        return true;
+      }
+      if (!st.active) return at(cell);
+      if (Date.now() > deadline) {
+        await rt.body.navStop().catch(() => undefined);
+        return at(cell);
+      }
+      await ctx.sleep(150);
+    }
   };
 
   /** Fill an open floor cell with a throwaway block from the inventory. */
