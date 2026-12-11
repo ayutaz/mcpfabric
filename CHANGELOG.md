@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format is based on
   running job fails or is cancelled.
 - `branch_mine` agent job: staircase down to the ore's level, then 1x2 tunnels three blocks apart, mining
   the wanted ore (whole veins) that shows in the walls it opens; turns away from water and lava and brings
-  gravel or sand over an opening down before stepping under it.
+  gravel or sand over an opening down before stepping under it; stops while the pickaxes still last for the
+  ore and for the way back up.
 - `locate_stronghold` agent job: two eye-of-ender throws `baseline` blocks apart, crossed into the
   stronghold's x z; fallen eyes are picked back up.
 - `shoot_crystals` agent job: shoots the end crystals in sight with the bow, aiming for the arrow's drop,

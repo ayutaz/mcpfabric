@@ -288,6 +288,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /turned from water at 5 59 0/);
     assert.equal(world.blocks.get("5,59,0"), "minecraft:water");
     assert.equal(world.blocks.get("1,66,0"), undefined);
+    // a worn pickaxe stops the job before it breaks
+    world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1, damage: 125, maxDamage: 131 });
+    assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, waitSeconds: 30 }), /\[failed\][\s\S]*nearly worn out \(6 uses left\)/);
     assert.equal(world.count("minecraft:raw_iron"), 2);
     assert.equal(world.player.y, 56);
     // never straight down: every step down was also a step east

@@ -107,6 +107,26 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     return `${why}: ${down} blocks down to y ${feet.y}, ${tunnel} blocks of tunnel; broke ${ores}/${opts.count} ${ids.map(shortId).join("/")} at ${fmtPos(feet)}; inventory +${fmtItems(gained) || "nothing"}${pace}${notes.length ? `\n${notes.slice(-4).join("; ")}` : ""}`;
   };
 
+  /**
+   * Stop while the pickaxes still hold out: in a real game a tunnel wore out the iron pickaxe and the stone one
+   * the player made next broke 71 blocks into the climb back up. Ore needs a pickaxe of its tier, and the way up
+   * needs one use a block (any pickaxe).
+   */
+  const surfaceY = Math.floor(start.y);
+  let wearChecked = 0;
+  const wearStop = async (): Promise<string | undefined> => {
+    if (++wearChecked % 4 !== 1) return undefined;
+    const inv = await rt.body.inventory();
+    const picks = [...inv.hotbar, ...inv.main].filter((s) => PICK_TIER[s.id] !== undefined);
+    const left = (s: { damage?: number; maxDamage?: number }) => (s.maxDamage ? s.maxDamage - (s.damage ?? 0) : Infinity);
+    const forOre = picks.filter((s) => PICK_TIER[s.id]! >= needs).reduce((n, s) => n + left(s), 0);
+    const all = picks.reduce((n, s) => n + left(s), 0);
+    const climb = Math.max(0, surfaceY - feet.y) + 10;
+    if (forOre < 12) return `the pickaxe for ${ids.map(shortId).join("/")} is nearly worn out (${forOre} uses left): craft another before going on`;
+    if (all < climb + 12) return `the pickaxes have ${all} uses left, about what the ${climb - 10} blocks back up need: dig_up now, or craft another pickaxe first`;
+    return undefined;
+  };
+
   /** Where a job's time goes: steps by the walker or by hand, and mining ore (12-11: steps took 3 to 10 s). */
   const stats = { walker: 0, hand: 0, stepMs: 0, wallMs: 0 };
 
@@ -349,6 +369,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached on the way down"));
     await guard.check();
     await vitals(rt, minHealth);
+    const wornDown = await wearStop();
+    if (wornDown) throw new JobFailure(await summary(wornDown));
     ctx.progress(`staircase down: y ${feet.y} → ${level}, heading ${ORDER[dirIdx]}; ${ores}/${opts.count} ores`);
     if (await step(true)) {
       blocked = 0;
@@ -369,6 +391,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached"));
     await guard.check();
     await vitals(rt, minHealth);
+    const worn = await wearStop();
+    if (worn) throw new JobFailure(await summary(worn));
     ctx.progress(`tunnel leg ${leg + 1}, ${stepsInLeg}/${legLength} heading ${ORDER[dirIdx]} at y ${feet.y}; ${ores}/${opts.count} ores`);
     const legDone = sideSteps < 0 && stepsInLeg >= legLength;
     if (legDone) {
