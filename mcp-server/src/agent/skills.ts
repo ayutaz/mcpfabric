@@ -683,22 +683,48 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [0, 2], [-2, 0], [0, -2]] as const) {
     spots.push({ x: fx + dx, y: fy, z: fz + dz }, { x: fx + dx, y: fy - 1, z: fz + dz });
   }
-  const probes = await rt.body.blocks(spots);
-  for (let i = 0; i < probes.length; i += 2) {
-    const at = probes[i]!;
-    const below = probes[i + 1]!;
-    if (at.loaded && at.air && below.loaded && !below.air && below.id && !/water|lava/.test(below.id)) {
-      await holdItem(rt, item);
-      await rt.body.lookAt(centerOf(below));
-      await rt.body.placeBlock(below, "up");
-      const placed = await waitFor(ctx, async () => {
-        const [b] = await rt.body.blocks([at]);
-        return b?.id === item;
-      }, 2000);
-      if (placed) {
-        ctx.log(`placed ${shortId(item)} at ${fmtPos(at)}`);
-        return { x: at.x, y: at.y, z: at.z };
+  const probes = await rt.body.blocks(spots, { tool: true });
+  const ground = (b: BlockProbe) => b.loaded && !b.air && !!b.id && !/water|lava/.test(b.id);
+  /** Break what stands in the cell (grass, a flower, a wall of the tunnel) with the best tool. */
+  const clearCell = async (b: BlockProbe): Promise<boolean> => {
+    if (b.bestSlot !== undefined && b.bestSlot !== (await rt.body.self()).selectedSlot) await rt.body.selectHotbar(b.bestSlot);
+    await rt.body.lookAt(centerOf(b));
+    await rt.body.breakBlock(b);
+    const gone = await waitFor(ctx, async () => (await rt.body.blocks([b]))[0]?.air === true, Math.min(12_000, 1500 + (b.hardness ?? 1) * 4000));
+    if (!gone) await rt.body.stopBreaking().catch(() => undefined);
+    return gone;
+  };
+  const put = async (at: BlockProbe, below: BlockProbe): Promise<boolean> => {
+    await holdItem(rt, item);
+    await rt.body.lookAt(centerOf(below));
+    await rt.body.placeBlock(below, "up");
+    const placed = await waitFor(ctx, async () => {
+      const [b] = await rt.body.blocks([at]);
+      return b?.id === item;
+    }, 2000);
+    if (placed) ctx.log(`placed ${shortId(item)} at ${fmtPos(at)}`);
+    return placed;
+  };
+  // Free cells first; then cells with grass or a flower in them (on 12-11 a village's grass left no free cell);
+  // then, underground, a wall of the tunnel or stairs dug out (a 1-wide staircase has no free cell beside it).
+  const SOFT = (b: BlockProbe) => !b.air && b.hardness === 0 && !!b.id && !/water|lava|torch|rail|redstone|button|lever|bed|portal|fire/.test(b.id);
+  const WALL = (b: BlockProbe) =>
+    !b.air && (b.hardness ?? 99) > 0 && (b.hardness ?? 99) <= 3.5 && b.canHarvest !== false && !!b.id && !/ore|chest|barrel|bed|door|furnace|crafting|glass|shulker|spawner|obsidian|water|lava/.test(b.id);
+  for (const pass of ["free", "soft", "wall"] as const) {
+    for (let i = 0; i < probes.length; i += 2) {
+      const at = probes[i]!;
+      const below = probes[i + 1]!;
+      if (!at.loaded || !ground(below)) continue;
+      if (pass === "free" && !at.air) continue;
+      if (pass === "soft" && !SOFT(at)) continue;
+      if (pass === "wall" && !WALL(at)) continue;
+      if (pass === "wall") {
+        // Never open a wall onto water or lava, or under sand and gravel.
+        const around = await rt.body.blocks([{ x: at.x + 1, y: at.y, z: at.z }, { x: at.x - 1, y: at.y, z: at.z }, { x: at.x, y: at.y, z: at.z + 1 }, { x: at.x, y: at.y, z: at.z - 1 }, { x: at.x, y: at.y + 1, z: at.z }]);
+        if (around.some((b) => !!b.id && /water|lava|gravel|sand|concrete_powder/.test(b.id))) continue;
       }
+      if (pass !== "free" && !(await clearCell(at))) continue;
+      if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
     }
   }
   throw new JobFailure(`found no free spot next to you to place ${shortId(item)}`);

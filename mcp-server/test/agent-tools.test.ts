@@ -445,6 +445,15 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /\[done\]/);
     assert.equal(world.count("minecraft:stick"), 4);
     assert.equal(world.count("minecraft:oak_planks"), 0);
+    // no free cell beside the player (grass all round): the table goes where the grass was
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (dx === 0 && dz === 0) continue;
+      world.set({ x: dx, y: 63, z: dz }, "minecraft:dirt").set({ x: dx, y: 64, z: dz }, "minecraft:short_grass");
+    }
+    world.give("minecraft:crafting_table", 1).give("minecraft:cobblestone", 3).give("minecraft:stick", 2);
+    const pick = await tool("craft_item", { item: "stone_pickaxe", waitSeconds: 30 });
+    assert.match(pick, /\[done\][\s\S]*placed crafting_table at/);
+    assert.equal(world.count("minecraft:stone_pickaxe"), 1);
   },
   job_status: async ({ tool }) => {
     assert.equal(await tool("job_status", { waitSeconds: 0 }), "no jobs yet");

@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
   moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
   running job fails or is cancelled.
+- `craft_item` places the crafting table (or furnace) where grass or a flower stands, or underground in a wall it
+  digs out (never next to water, lava, sand or gravel), when no cell beside the player is free.
 - `cast_portal` takes back the lava of a pour that missed its cell (scoops it with the empty bucket, or covers
   it with a mold block) before it flows onto the player.
 - `branch_mine` digs with the cheapest pickaxe that mines stone and keeps better ones out of the hotbar until
