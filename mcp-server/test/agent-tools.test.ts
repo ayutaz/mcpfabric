@@ -651,6 +651,26 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a hunt turns away from ground an earlier search found empty", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    const w = await rt.world();
+    rt.kv.set(w, "fight.seekHeading", 0);
+    rt.kv.set(w, "fight.emptySpots", [{ x: 64, z: 0, t: Date.now() }, { x: 60, z: 10, t: Date.now() }]);
+    const out = await tool("fight", { types: ["cow"], radius: 8, seek: 1, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(out, /leg 1: searched ground that way, turning/);
+    assert.ok(world.paths.length > 0, "a leg was walked");
+    // turned to 315 (the unsearched side), then the empty search moved the next one on by 137.5
+    assert.equal(rt.kv.get<number>(w, "fight.seekHeading"), (315 + 137.5) % 360, "turned to the unsearched side");
+    const spots = rt.kv.get<{ x: number; z: number }[]>(w, "fight.emptySpots")!;
+    assert.ok(spots.some((e) => Math.hypot(e.x, e.z) < 2), "the start, where nothing was in sight, is remembered");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("low health with no food and no hostile near does not stop the jobs", async () => {
   const h = setup();
   try {

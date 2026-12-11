@@ -1256,6 +1256,8 @@ const SEEK_LEG = 64;
 /** Animals a hunt looks for on the surface. */
 const ANIMAL = /^minecraft:(cow|pig|sheep|chicken|rabbit|mooshroom|goat)$/;
 const SEEK_KEY = "fight.seekHeading";
+const EMPTY_KEY = "fight.emptySpots";
+const EMPTY_TTL = 2 * 3600_000;
 
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
 const WEAPONS: [RegExp, number][] = [
@@ -1488,9 +1490,20 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             const { cx, cz } = chunkOf(p);
             return isWaterBiome(rt.map.get(world, here.dimension, cx, cz)?.biome);
           };
-          for (let turn = 0; turn < 8 && (wet(legEnd(heading, 1)) || wet(legEnd(heading, 0.5))); turn++) {
-            heading = (heading + (turn % 2 ? -45 * (turn + 1) : 45 * (turn + 1)) + 360) % 360;
-            if (turn === 0) ctx.log(`leg ${legs}: the map shows water that way, turning`);
+          // Nor back over ground already searched: by 12-12 the plains about the village had been hunted bare, and
+          // eleven hunts in a row walked their legs there and found nothing. Spots a search found empty are kept
+          // for two hours (animals come back slowly).
+          const now = Date.now();
+          const empty = (rt.kv.get<{ x: number; z: number; t: number }[]>(world, EMPTY_KEY) ?? []).filter((e) => now - e.t < EMPTY_TTL);
+          empty.push({ x: Math.round(here.x), z: Math.round(here.z), t: now });
+          rt.kv.set(world, EMPTY_KEY, empty.slice(-80));
+          const searched = (p: Pos) => empty.filter((e) => Math.hypot(e.x - p.x, e.z - p.z) < 48).length;
+          const score = (deg: number) => (wet(legEnd(deg, 1)) || wet(legEnd(deg, 0.5)) ? 100 : 0) + 10 * searched(legEnd(deg, 1));
+          const turns = [0, 45, -45, 90, -90, 135, -135, 180];
+          const best = turns.map((t, i) => ({ deg: (heading + t + 360) % 360, s: score((heading + t + 360) % 360) + i })).sort((a, b) => a.s - b.s)[0]!;
+          if (best.deg !== heading) {
+            ctx.log(`leg ${legs}: ${wet(legEnd(heading, 1)) || wet(legEnd(heading, 0.5)) ? "the map shows water that way" : "searched ground that way"}, turning`);
+            heading = best.deg;
           }
           const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
           const flat = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };

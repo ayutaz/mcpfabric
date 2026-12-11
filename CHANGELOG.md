@@ -30,8 +30,9 @@ All notable changes to this project are documented here. The format is based on
 - Jobs no longer stop for safety at low health when the player carries no food, its hunger bar is below 18 (so
   health cannot come back) and no hostile mob is within 16 blocks: before, every job stopped and the player was
   stuck. A hostile in sight, food carried or health 2 or less stop them as before.
-- `fight` with `seek` turns from a heading whose leg the world map shows over ocean or river (up to eight
-  45° turns), so hunts by the coast stop ending their legs in the sea.
+- `fight` with `seek` picks each leg's heading (of eight, nearest the current one first) away from ocean or river
+  on the world map and from spots an earlier search found empty in the last two hours (kept per world), so hunts
+  by the coast stop ending their legs in the sea and stop walking over ground already hunted bare.
 - `fight` with `seek` and only animals named climbs out first when it starts more than 6 blocks under the mapped
   surface, and aims its search legs at the surface, instead of walking them through caves.
 - `collect_blocks` goes to the nearest chunk the map counted logs or stems in (up to 192 blocks, three chunks at
