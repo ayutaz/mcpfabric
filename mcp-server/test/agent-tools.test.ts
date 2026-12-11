@@ -728,6 +728,22 @@ test("branch_mine goes on from where the player stands when it cannot get back o
   }
 });
 
+test("a hunt turns toward land that goes on, away from the sea further out", async () => {
+  const h = setup();
+  try {
+    const { rt, tool } = h;
+    const w = await rt.world();
+    // Dry for the first leg east (heading 0 = +x), the sea from 96 blocks on; land everywhere else.
+    rt.map.upsert(w, "minecraft:overworld", Array.from({ length: 20 }, (_, i) => ({ cx: i + 6, cz: 0, y: 62, biome: "minecraft:ocean" })));
+    rt.kv.set(w, "fight.seekHeading", 0);
+    await tool("fight", { types: ["cow"], radius: 8, seek: 1, maxSeconds: 30, waitSeconds: 40 });
+    assert.ok(rt.jobs.get()!.log.some((l) => /leg 1: the sea further on that way, turning/.test(l)), rt.jobs.get()!.log.join(" / "));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt turns away from ground an earlier search found empty", async () => {
   const h = setup();
   try {

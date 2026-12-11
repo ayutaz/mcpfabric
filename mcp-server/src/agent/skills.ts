@@ -1521,11 +1521,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           empty.push({ x: Math.round(here.x), z: Math.round(here.z), t: now });
           rt.kv.set(world, EMPTY_KEY, empty.slice(-80));
           const searched = (p: Pos) => empty.filter((e) => Math.hypot(e.x - p.x, e.z - p.z) < 48).length;
-          const score = (deg: number) => (wet(legEnd(deg, 1)) || wet(legEnd(deg, 0.5)) ? 100 : 0) + 10 * searched(legEnd(deg, 1));
+          // And toward land that goes on: by the coast the next leg's end was dry, the one after it out at sea (12-12:
+          // legs went on "ending in water", and two hunts in a row found nothing). Sea on the map 96 to 320 blocks out
+          // that way weighs against it.
+          const nearWet = (deg: number) => wet(legEnd(deg, 1)) || wet(legEnd(deg, 0.5));
+          const seaAhead = (deg: number) => [1.5, 2, 3, 4, 5].filter((f) => wet(legEnd(deg, f))).length;
+          const score = (deg: number) => (nearWet(deg) ? 100 : 0) + 10 * searched(legEnd(deg, 1)) + 6 * seaAhead(deg);
           const turns = [0, 45, -45, 90, -90, 135, -135, 180];
           const best = turns.map((t, i) => ({ deg: (heading + t + 360) % 360, s: score((heading + t + 360) % 360) + i })).sort((a, b) => a.s - b.s)[0]!;
           if (best.deg !== heading) {
-            ctx.log(`leg ${legs}: ${wet(legEnd(heading, 1)) || wet(legEnd(heading, 0.5)) ? "the map shows water that way" : "searched ground that way"}, turning`);
+            const why = nearWet(heading) ? "the map shows water that way" : searched(legEnd(heading, 1)) > 0 ? "searched ground that way" : "the sea further on that way";
+            ctx.log(`leg ${legs}: ${why}, turning`);
             heading = best.deg;
           }
           const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
