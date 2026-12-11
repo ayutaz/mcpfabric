@@ -281,7 +281,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.give("minecraft:wooden_pickaxe", 1, 0);
     assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, waitSeconds: 30 }), /\[failed\][\s\S]*cannot mine iron_ore\/deepslate_iron_ore: craft a stone_pickaxe first/);
     world.slots.clear();
-    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1);
+    // the pickaxe in the main inventory: the job brings it into the hotbar
+    world.give("minecraft:stone_pickaxe", 1, 20).give("minecraft:cobblestone", 8, 1);
     const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", waitSeconds: 50 });
     assert.match(out, /\[done\][\s\S]*8 blocks down to y 56, \d+ blocks of tunnel; broke 2\/2 iron_ore\/deepslate_iron_ore at 4 56 \d+/);
     assert.match(out, /turned from water at 5 59 0/);

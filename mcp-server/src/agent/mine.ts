@@ -82,6 +82,10 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   if (tier < needs) {
     throw new JobFailure(`your best pickaxe cannot mine ${ids.map(shortId).join("/")}: craft a ${needs >= 2 ? "iron" : "stone"}_pickaxe first`);
   }
+  // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better
+  // pickaxe" in a real game. Bring the best one into the hotbar first.
+  const best = Object.keys(before).filter((id) => PICK_TIER[id] !== undefined).sort((a, b) => PICK_TIER[b]! - PICK_TIER[a]!)[0]!;
+  if (!(await rt.body.inventory()).hotbar.some((s) => s.id === best)) await holdItem(rt, best);
 
   const start = await rt.body.self();
   let dirIdx = opts.direction ? ORDER.indexOf(opts.direction) : Math.round((((start.yaw % 360) + 360) % 360) / 90) % 4;
