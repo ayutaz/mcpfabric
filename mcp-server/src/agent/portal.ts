@@ -450,6 +450,47 @@ async function stand(rt: AgentRuntime, ctx: JobContext, spot: Pos): Promise<bool
   return at(await rt.body.self());
 }
 
+/**
+ * Lava sources a missed pour left within 2 blocks of the cell, nearest the cell first: the pool's own sources
+ * (`known`) are not spills.
+ */
+export function spills(probes: BlockProbe[], cell: Pos, known: Set<string>): Pos[] {
+  return probes
+    .filter((b) => isSource(b) && !known.has(k(b)) && Math.max(Math.abs(b.x - cell.x), Math.abs(b.y - cell.y), Math.abs(b.z - cell.z)) <= 2)
+    .map((b) => ({ x: b.x, y: b.y, z: b.z }))
+    .sort((a, b) => distance(a, cell) - distance(b, cell));
+}
+
+/**
+ * A pour that missed its cell put a lava source next to it, and it flows. On 12-11 it ran down from a cell four
+ * blocks up onto the player, who burned to death in four seconds and lost everything. Scoop it back at once
+ * (the bucket is empty now), or cover it with a mold block.
+ */
+async function takeBackSpill(rt: AgentRuntime, ctx: JobContext, site: Site, P: Pos): Promise<void> {
+  if (((await rt.body.itemCounts())[LAVA_BUCKET] ?? 0) > 0) return; // the lava is still in the bucket
+  const around: Pos[] = [];
+  for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) around.push({ x: P.x + dx, y: P.y + dy, z: P.z + dz });
+  const known = new Set([...(site.sources ?? []), site.lava].map(k));
+  for (const s of spills(await rt.body.blocks(around), P, known).slice(0, 3)) {
+    const centre = { x: s.x + 0.5, y: s.y + 0.5, z: s.z + 0.5 };
+    if ((await rt.body.itemCounts())[BUCKET]) {
+      await holdItem(rt, BUCKET);
+      await rt.body.lookAt(centre);
+      await rt.body.useItem();
+      if (await waitFor(ctx, async () => !isSource((await rt.body.blocks([s]))[0]), 800)) {
+        ctx.log(`took the spilled lava back at ${fmtPos(s)}`);
+        continue;
+      }
+    }
+    const item = moldItem(await rt.body.itemCounts());
+    if (item) {
+      await holdItem(rt, item);
+      await rt.body.placeAt(s, item).catch(() => undefined);
+    }
+    ctx.log(isSource((await rt.body.blocks([s]))[0]) ? `spilled lava at ${fmtPos(s)} is still there: keep away from it` : `covered the spilled lava at ${fmtPos(s)}`);
+  }
+}
+
 /** Cast one frame cell; returns whether it is obsidian now. */
 async function castCell(rt: AgentRuntime, ctx: JobContext, site: Site, plan: Compiled, cell: Local, guard: Guard): Promise<boolean> {
   const P = toWorld(site, cell);
@@ -510,6 +551,7 @@ async function castCell(rt: AgentRuntime, ctx: JobContext, site: Site, plan: Com
     await rt.body.useItem();
     if (!(await waitFor(ctx, async () => isSource((await look())[0]), 1500))) {
       ctx.log(`the lava did not go into ${fmtPos(P)}`);
+      await takeBackSpill(rt, ctx, site, P);
       return false;
     }
   }
