@@ -374,6 +374,19 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
   let walkerMisses = 0;
   let handUntil = 0;
+  /**
+   * A pickaxe in the hotbar: tools are chosen from the hotbar only, and when the one there breaks the spares stay in
+   * the main inventory (12-11: "blocked on every side" after 83 blocks of tunnel, with two pickaxes in the inventory).
+   */
+  const ensurePick = async (): Promise<void> => {
+    const inv = await rt.body.inventory();
+    if (inv.hotbar.some((x) => PICK_TIER[x.id] !== undefined)) return;
+    const spare = inv.main.filter((x) => PICK_TIER[x.id] !== undefined).sort((a, b) => PICK_TIER[a.id]! - PICK_TIER[b.id]!);
+    const next = (digTier < tier ? spare.find((x) => PICK_TIER[x.id] === digTier) : undefined) ?? spare[spare.length - 1];
+    if (!next) throw new JobFailure(await summary("the last pickaxe broke: craft another"));
+    ctx.log(`the pickaxe in hand broke: took the ${shortId(next.id)} from the inventory`);
+    await holdItem(rt, next.id);
+  };
   /** One step forward (and one down while above the level). false: blocked this way, turn. */
   const step = async (descend: boolean): Promise<boolean> => {
     const t0 = Date.now();
@@ -466,6 +479,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     await guard.check();
     await vitals(rt, minHealth);
     if (await threatened()) await defend();
+    await ensurePick();
     const wornDown = await wearStop();
     if (wornDown) throw new JobFailure(await summary(wornDown));
     ctx.progress(`staircase down: y ${feet.y} → ${level}, heading ${ORDER[dirIdx]}; ${ores}/${opts.count} ores`);
@@ -490,6 +504,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     await guard.check();
     await vitals(rt, minHealth);
     if (await threatened()) await defend();
+    await ensurePick();
     const worn = await wearStop();
     if (worn) throw new JobFailure(await summary(worn));
     ctx.progress(`tunnel leg ${leg + 1}, ${stepsInLeg}/${legLength} heading ${ORDER[dirIdx]} at y ${feet.y}; ${ores}/${opts.count} ores`);
