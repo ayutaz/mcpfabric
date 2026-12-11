@@ -47,6 +47,8 @@ const EYE = 1.62;
 const REACH = 4.5;
 /** Horizontal length of one navigation segment; the A* walker has a bounded node budget. */
 const SEGMENT = 40;
+/** Blocks down (and as many across) a descent waypoint goes toward a target far below. */
+const DESCENT = 8;
 
 export const eyeOf = (s: Pos): Pos => ({ x: s.x, y: s.y + EYE, z: s.z });
 export const centerOf = (b: Pos): Pos => ({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 });
@@ -173,6 +175,19 @@ function waypoints(rt: AgentRuntime, world: string, self: SelfState, target: Pos
   const dz = target.z - self.z;
   const h = Math.hypot(dx, dz);
   const out: Waypoint[] = [];
+  // Far below and nearly underneath: go down a staircase, DESCENT blocks down and across at a time. The walker
+  // finds no path 40-odd blocks straight down in one go (12-12: travel_to a furnace at y 15 from y 61, three
+  // blocks to the side, failed "no route" twice).
+  const drop = self.y - target.y;
+  if (drop > DESCENT && h <= 24) {
+    const [ux0, uz0] = h >= 1 ? [dx / h, dz / h] : [1, 0];
+    for (const deg of [0, 90, -90, 180]) {
+      const a = (deg * Math.PI) / 180;
+      const rx = ux0 * Math.cos(a) - uz0 * Math.sin(a);
+      const rz = ux0 * Math.sin(a) + uz0 * Math.cos(a);
+      out.push({ pos: { x: Math.floor(self.x + rx * DESCENT), y: Math.floor(self.y) - DESCENT, z: Math.floor(self.z + rz * DESCENT) }, reach: 2 });
+    }
+  }
   if (h <= SEGMENT) out.push({ pos: target, reach });
   if (h < 1) return out;
   const ux = dx / h;

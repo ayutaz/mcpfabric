@@ -104,7 +104,8 @@ keep pushing the bot back until navigation gives up.
 
 - **travel_to**: walks in segments of about 40 blocks, since the A* walker has a node budget. It
   fans out to the sides when the straight line is blocked and uses the mapped surface height of
-  the chunks along the way. The walker (the same one behind `navigate_to`) walks, steps up one
+  the chunks along the way. A target more than 8 blocks below and nearly underneath is reached
+  down a staircase, 8 blocks down and across at a time. The walker (the same one behind `navigate_to`) walks, steps up one
   block, drops at most three blocks (more only into water or onto a ladder), swims at the surface,
   climbs ladders and vines, and opens wooden doors and fence gates. Where going around is longer it
   digs through blocks with the best hotbar tool, and it pillars up by jumping and placing

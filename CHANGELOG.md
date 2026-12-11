@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format is based on
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
 - `dig_up` moves one column over (up to three times) when water, lava or gravel blocks the way up, instead of
   failing with "try a column one block to the side".
+- `travel_to` goes down a staircase (8 blocks down and across a segment) to a target more than 8 blocks below and
+  within 24 blocks across, where the walker found no path straight down.
 - `fight` with `seek` and only animals named climbs out first when it starts more than 6 blocks under the mapped
   surface, and aims its search legs at the surface, instead of walking them through caves.
 - `collect_blocks` goes to the nearest chunk the map counted logs or stems in (up to 192 blocks, three chunks at

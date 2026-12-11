@@ -577,6 +577,23 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("travel_to a place far below goes down a staircase", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    // the walker finds no path straight down to it in one go
+    world.unreachable.add("3,20,0");
+    const out = await tool("travel_to", { x: 3, y: 20, z: 0, waitSeconds: 40 });
+    const ys = world.paths.map((p) => Math.floor(Number(p.y)));
+    assert.ok(ys.includes(56) && ys.includes(48) && ys.includes(40), `went down step by step (${ys.join(" ")}): ${out}`);
+    assert.ok(world.player.y <= 28, `ended low (y ${world.player.y})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt started underground climbs out before searching", async () => {
   const h = setup();
   try {
