@@ -182,9 +182,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.deepEqual(world.paths[0], { x: 0, y: 43, z: 0, reachRadius: 0.8, timeoutSeconds: 60, allowDig: true, allowPillar: true, allowSwim: false }, "a short hop, not the whole climb");
     world.player.y = 40;
     world.set({ x: 0, y: 43, z: 0 }, "minecraft:water");
-    assert.match(await tool("dig_up", { waitSeconds: 30 }), /\[failed\][\s\S]*water at 0 43 0 right above you/);
+    // water overhead: it moves one column over and climbs there
+    assert.match(await tool("dig_up", { waitSeconds: 30 }), /\[done\][\s\S]*no way up at 0 40 0: moved over to/);
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.player.y = 40;
     world.set({ x: 0, y: 43, z: 0 }, "minecraft:stone");
     world.unreachable.add("0,43,0");
+    for (const k of ["1,40,0", "-1,40,0", "0,40,1", "0,40,-1"]) world.unreachable.add(k);
     const stuck = await tool("dig_up", { waitSeconds: 30 });
     assert.match(stuck, /no way up from 1 40 1 \(climbed 0\): you have no pickaxe for the stone overhead: craft one first/);
     assert.match(stuck, /you have no pillar blocks \(cobblestone, dirt...\): mine some first/);

@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format is based on
   it with a mold block) before it flows onto the player.
 - `branch_mine` digs with the cheapest pickaxe that mines stone and keeps better ones out of the hotbar until
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
+- `dig_up` moves one column over (up to three times) when water, lava or gravel blocks the way up, instead of
+  failing with "try a column one block to the side".
 - `branch_mine` fights hostile mobs within 6 blocks with the sword before digging on, and stops for safety at
   `minHealth` while a dig is still running (it only checked between steps).
 - `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight, or lava behind a wall of the

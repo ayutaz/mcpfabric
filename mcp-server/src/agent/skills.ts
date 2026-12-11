@@ -324,6 +324,28 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
   const start = await rt.body.self();
   const y0 = Math.floor(start.y);
   let failures = 0;
+  let sidesteps = 0;
+  /** Step into a neighbouring column whose next blocks up hold no fluid and no falling block. */
+  const sidestep = async (x: number, y: number, z: number): Promise<boolean> => {
+    sidesteps++;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const col = await rt.body.blocks(Array.from({ length: DIG_UP_HOP + 2 }, (_, k) => ({ x: x + dx, y: y + k, z: z + dz })));
+      if (col.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
+      try {
+        await rt.body.pathTo({ x: x + dx, y, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        continue;
+      }
+      await waitNavigation(rt, ctx, 25_000);
+      const s = await rt.body.self();
+      if (Math.floor(s.x) === x + dx && Math.floor(s.z) === z + dz) {
+        ctx.log(`no way up at ${fmtPos({ x, y, z })}: moved over to ${fmtPos({ x: x + dx, y: Math.floor(s.y), z: z + dz })}`);
+        return true;
+      }
+    }
+    return false;
+  };
   for (let i = 0; i < 200; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
@@ -335,6 +357,7 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
     const above = await rt.body.blocks(Array.from({ length: DIG_UP_PROBE }, (_, k) => ({ x, y: y + 2 + k, z })), { tool: true });
     const liquid = above.slice(0, DIG_UP_HOP).find((b) => /water|lava/.test(b.id ?? ""));
     if (liquid) {
+      if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
       throw new JobFailure(`${shortId(liquid.id!)} at ${fmtPos(liquid)} right above you (climbed ${climbed}): dig up a column one block to the side instead`);
     }
     if (above.every((b) => b.loaded && (b.air || b.height === 0))) {
@@ -348,6 +371,9 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       await rt.body.pathTo({ x, y: y + DIG_UP_HOP, z }, { reachRadius: 0.8, timeoutSeconds: 60, allowDig: true, allowPillar: true, allowSwim: false });
     } catch (err) {
       if (!isNotFound(err)) throw err;
+      // Water, lava or gravel over this column: move one block over and climb there (12-11: thirty dig_up calls
+      // ended "no way up ... try a column one block to the side", and the model then did just that by hand).
+      if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
       if (++failures >= 3) {
         throw new JobFailure(`no way up from ${fmtPos(self)} (climbed ${climbed}): ${await climbBlockers(rt, above.slice(0, DIG_UP_HOP))}`);
       }
