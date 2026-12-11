@@ -577,6 +577,21 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("collect goes to a chunk the map counted logs in when none are in sight", async () => {
+  const h = setup(new FakeWorld({ radius: 80 }));
+  try {
+    const { world, rt, tool } = h;
+    world.set({ x: 72, y: 64, z: 8 }, "minecraft:oak_log");
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 4, cz: 0, y: 64, counts: { "minecraft:oak_log": 5 } }]);
+    const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 40 });
+    assert.match(out, /no oak_log in sight: going to 72 64 8, where the map counted/);
+    assert.match(out, /\[done\][\s\S]*broke 1\/1 oak_log/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine walls itself in to heal when a fight leaves it hurt", async () => {
   const h = setup();
   try {

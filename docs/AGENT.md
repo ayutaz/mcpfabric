@@ -124,7 +124,8 @@ keep pushing the bot back until navigation gives up.
   16 blocks away (`dig: false` turns that off). It walks within reach, mines and confirms the block broke.
   It then walks onto the dropped item where it actually landed, found through the entity list,
   because the pickup range is barely more than a block. At the end it sweeps up any drops that
-  bounced away.
+  bounced away. With no logs or stems in sight at all, it goes to the nearest chunk (up to 192 blocks,
+  three at most) where earlier scans counted some, and looks again there.
 - **craft_item**: plans with unlocked recipes only, crafts the intermediates (planks → sticks →
   tool) through the recipe book, and uses the 2×2 grid or a crafting table. It walks to a table
   nearby, or places one from the inventory if there is none.

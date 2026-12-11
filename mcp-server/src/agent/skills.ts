@@ -471,6 +471,8 @@ function itemDelta(before: Record<string, number>, after: Record<string, number>
   return out;
 }
 
+const sumCounts = (m: Record<string, number>): number => Object.values(m).reduce((a, b) => a + b, 0);
+
 /** Find, reach and mine `count` blocks of the given types, picking up the drops. */
 export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOptions): Promise<string> {
   const ids = opts.blocks.map(fullId);
@@ -490,6 +492,32 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
 
   const guard = new Guard(rt, ctx);
   const mined: Pos[] = [];
+  const visited = new Set<string>();
+  /**
+   * Nothing in sight: go to the nearest chunk the map counted some in (from earlier scans), up to 3 times. On 12-11
+   * collect failed "no oak_log in sight" five times in half an hour near a village while the map knew trees 30 to
+   * 130 blocks away; the model then explored or gave up on the wood.
+   */
+  const toMapped = async (self: SelfState): Promise<boolean> => {
+    if (visited.size >= 3 || !/(_log|_stem)$/.test(ids[0] ?? "")) return false;
+    const world = await rt.world();
+    const found = rt.map
+      .findResources(world, self.dimension, ids.map(shortId), self, 12)
+      .filter((r) => !visited.has(`${r.chunk.cx},${r.chunk.cz}`) && r.distance > 12 && r.distance <= 192)
+      .sort((a, b) => a.distance - 12 * sumCounts(a.matches) - (b.distance - 12 * sumCounts(b.matches)));
+    const best = found[0];
+    if (!best) return false;
+    visited.add(`${best.chunk.cx},${best.chunk.cz}`);
+    const to = { x: best.chunk.cx * 16 + 8, y: best.chunk.y ?? Math.floor(self.y), z: best.chunk.cz * 16 + 8 };
+    ctx.log(`no ${what} in sight: going to ${fmtPos(to)}, where the map counted ${fmtItems(best.matches, 3)}`);
+    try {
+      await travel(rt, ctx, to, { reach: 8, minHealth });
+    } catch (e) {
+      if (e instanceof JobFailure) ctx.log(`could not get there: ${e.message.slice(0, 120)}`);
+      else throw e;
+    }
+    return true;
+  };
   while (broken < opts.count) {
     ctx.checkpoint();
     if (Date.now() > deadline) throw new JobFailure(await done("time limit reached"));
@@ -506,6 +534,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     const tunnel = !exposed[0] && block !== undefined;
     if (!block) {
       const far = candidates[0];
+      if (!far && (await toMapped(self))) continue;
       throw new JobFailure(
         far
           ? await done(
