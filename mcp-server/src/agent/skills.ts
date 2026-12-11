@@ -1049,6 +1049,9 @@ export interface FightOptions {
   seek?: number;
 }
 
+/** How far one `seek` leg walks before looking around again. */
+const SEEK_LEG = 64;
+
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
 const WEAPONS: [RegExp, number][] = [
   [/^minecraft:netherite_sword$/, 650],
@@ -1221,6 +1224,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let hits = 0;
   let gone = 0;
   let legs = 0;
+  const seekBase = Math.random() * 360;
   let target: NearbyEntity | undefined;
   let lastHit = 0;
   let lastPath = 0;
@@ -1249,11 +1253,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         quietSince ||= Date.now();
         if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
           legs++;
-          ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: exploring (leg ${legs}/${opts.seek})`);
+          // Walk SEEK_LEG blocks out, a different way each leg (explore's frontier was used up around a spawn
+          // already mapped: six legs ended in 15 s without moving). A blocked way just tries the next one.
+          const here = await rt.body.self();
+          const angle = (seekBase + legs * 137.5) * (Math.PI / 180);
+          const to = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), y: Math.round(here.y), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
+          ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: searching toward ${fmtPos(to)} (leg ${legs}/${opts.seek})`);
           try {
-            await explore(rt, ctx, { legs: 1, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            await travel(rt, ctx, to, { reach: 12, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
           } catch (err) {
             if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+            ctx.log(`leg ${legs} toward ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
           }
           quietSince = 0;
           continue;
