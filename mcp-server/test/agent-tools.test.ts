@@ -651,6 +651,37 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("branch_mine goes on from where the player stands when it cannot get back onto the tunnel", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -30; x <= 30; x++) for (let z = -4; z <= 30; z++) for (let y = 50; y <= 62; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.player.y = 56;
+    world.set({ x: 3, y: 56, z: 8 }, "minecraft:iron_ore");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:stone_pickaxe", 1, 1).give("minecraft:cobblestone", 16, 2);
+    // A step of the walker leaves the player two blocks east of the tunnel, and no path leads back to x 0.
+    const call = world.call.bind(world);
+    let walks = 0;
+    world.call = (async (method: string, params?: Record<string, unknown>) => {
+      const r = await call(method, params);
+      if (method === "nav.pathTo" && ++walks === 2) {
+        world.player.x += 2;
+        for (let z = -2; z <= 30; z++) world.unreachable.add(`0,56,${z}`);
+      }
+      return r;
+    }) as typeof world.call;
+    let out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, direction: "south", length: 20, maxSeconds: 40, waitSeconds: 50 });
+    for (let k = 0; k < 4 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*broke 1\/1/);
+    assert.ok(h.rt.jobs.get()!.log.some((l) => /off the tunnel at 2 56 \d+ \(meant to be at 0 56 \d+\): going on from here/.test(l)), "went on from where it stood");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt turns away from ground an earlier search found empty", async () => {
   const h = setup();
   try {

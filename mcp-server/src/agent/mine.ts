@@ -450,9 +450,27 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     ctx.log(`the pickaxe in hand broke: took the ${shortId(next.id)} from the inventory`);
     await holdItem(rt, next.id);
   };
+  /**
+   * Stand on the tunnel's cell again before a step. A walker step that failed can leave the player a few blocks off
+   * (round an obstacle, down a hole), and every cell around the tunnel was then "out of reach" by hand: on 12-12 six
+   * jobs in twenty minutes ended "blocked on every side" that way, the stone next to the tunnel unreachable. Walk
+   * back, else dig back, else go on from where the player stands.
+   */
+  const backOnFeet = async (): Promise<void> => {
+    const s = await rt.body.self();
+    if (!s.onGround || (await at(feet))) return;
+    if ((await walkTo(feet)) || (await digTo(feet, [up(feet, 1), feet]))) return;
+    const here = await rt.body.self();
+    const cell = { x: Math.floor(here.x), y: Math.floor(here.y + 0.01), z: Math.floor(here.z) };
+    if (Math.abs(cell.x - feet.x) + Math.abs(cell.z - feet.z) > 6 || Math.abs(cell.y - feet.y) > 3) return;
+    ctx.log(`off the tunnel at ${fmtPos(cell)} (meant to be at ${fmtPos(feet)}): going on from here`);
+    feet = cell;
+  };
+
   /** One step forward (and one down while above the level). false: blocked this way, turn. */
   const step = async (descend: boolean): Promise<boolean> => {
     const t0 = Date.now();
+    await backOnFeet();
     const d = DIRS[ORDER[dirIdx]!]!;
     const ahead = add(feet, d);
     const target = descend ? up(ahead, -1) : ahead;
