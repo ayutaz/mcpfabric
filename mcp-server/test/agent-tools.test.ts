@@ -577,6 +577,29 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("branch_mine walls itself in to heal when a fight leaves it hurt", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    for (let x = -3; x <= 12; x++) for (let z = -3; z <= 3; z++) for (let y = 55; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1).give("minecraft:stone_sword", 1, 2);
+    world.player.health = 10;
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 2.5, y: 64, z: 0.5, health: 20 });
+    // the health comes back while it waits walled in
+    const heal = setTimeout(() => {
+      world.player.health = 18;
+    }, 1500);
+    const out = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 60, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    clearTimeout(heal);
+    assert.match(out, /hurt \(health 10\): walled in with \d+ blocks to eat and heal/);
+    assert.equal(world.blocks.get("0,66,0"), "minecraft:cobblestone", "a block over the head");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine drops into a cave just under a step", async () => {
   const h = setup();
   try {

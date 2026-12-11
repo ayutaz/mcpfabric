@@ -8,7 +8,7 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
+import { centerOf, collect, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
 
 export interface MineOptions {
   ores: string[];
@@ -370,12 +370,43 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
     if (mobs.some((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6)) {
       ctx.log("hostile mobs close: fighting them first");
-      await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: Math.max(4, minHealth - 2) });
+      try {
+        await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: 10 });
+      } catch (e) {
+        if (!(e instanceof JobFailure)) throw e;
+      }
     }
+    if ((await rt.body.self()).health <= 12) await wallIn();
     await holdItem(rt, digPick).catch(() => undefined);
     const me = await rt.body.self();
     if (me.health <= 12 && (me.food ?? 20) < 18) {
       throw new JobFailure(`stopped for safety: health ${me.health.toFixed(0)}/20 after a fight and food ${me.food} (below 18 the health does not come back) — eat, then go on; ${await summary("stopped")}`);
+    }
+  };
+  /**
+   * Hurt in a tunnel: block the open cells around the player (the guard reflex hits whatever stands in one), eat, and
+   * wait for the health to come back. On 12-11 zombies took the player from 20 to 4 in five seconds at y 17, three
+   * deaths that day in tunnels; the job then stopped "for safety" and the player died while the model ate.
+   */
+  const wallIn = async (): Promise<void> => {
+    const me = await rt.body.self();
+    const f = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
+    const around: Pos[] = [up(f, 2)];
+    for (const d of Object.values(DIRS)) around.push(add(f, d), up(add(f, d), 1));
+    const probes = await rt.body.blocks(around);
+    let walls = 0;
+    for (const b of probes) {
+      if (!b.loaded || (!b.air && (b.height ?? 1) > 0 && !/water|lava/.test(b.id ?? ""))) continue;
+      if (await bridge(b)) walls++;
+    }
+    ctx.log(`hurt (health ${me.health.toFixed(0)}): walled in with ${walls} blocks to eat and heal`);
+    const until = Date.now() + 45_000;
+    for (let meals = 0; Date.now() < until; ) {
+      ctx.checkpoint();
+      const s = await rt.body.self();
+      if (s.health >= 16) break;
+      if ((s.food ?? 20) < 20 && meals < 4 && (await eatBest(rt, ctx))) meals++;
+      else await ctx.sleep(1000);
     }
   };
 

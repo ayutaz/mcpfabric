@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format is based on
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
 - `dig_up` moves one column over (up to three times) when water, lava or gravel blocks the way up, instead of
   failing with "try a column one block to the side".
+- `branch_mine` fights back only down to health 10; at health 12 or less after a fight it blocks the open cells
+  around the player, eats and waits (up to 45 s) for the health to come back before digging on.
 - `branch_mine` drops into a cave just under a step of its staircase (floor at most 3 blocks down, no water or
   lava on the way) when there is nothing to set a block against, instead of turning from it on every side.
 - `branch_mine` takes a spare pickaxe from the main inventory into the hotbar when the one there breaks.
