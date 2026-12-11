@@ -275,12 +275,15 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
     // Water in the staircase's way east (it turns south), then a two-block vein in the east wall of the tunnel.
     world.set({ x: 5, y: 59, z: 0 }, "minecraft:water");
+    // Gravel over the first step's opening is brought down before the player steps under it.
+    world.set({ x: 1, y: 66, z: 0 }, "minecraft:gravel");
     world.set({ x: 5, y: 57, z: 7 }, "minecraft:iron_ore").set({ x: 5, y: 58, z: 7 }, "minecraft:iron_ore");
     world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1);
     const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", waitSeconds: 50 });
     assert.match(out, /\[done\][\s\S]*8 blocks down to y 56, \d+ blocks of tunnel; broke 2\/2 iron_ore\/deepslate_iron_ore at 4 56 \d+/);
     assert.match(out, /turned from water at 5 59 0/);
     assert.equal(world.blocks.get("5,59,0"), "minecraft:water");
+    assert.equal(world.blocks.get("1,66,0"), undefined);
     assert.equal(world.count("minecraft:raw_iron"), 2);
     assert.equal(world.player.y, 56);
     // never straight down: every step down was also a step east

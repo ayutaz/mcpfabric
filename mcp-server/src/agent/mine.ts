@@ -28,6 +28,8 @@ const ORDER = ["south", "west", "north", "east"] as const;
 const HAZARD = /water|lava|seagrass|kelp|bubble_column/;
 const FILLER = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|stone)$/;
 const TORCH = "minecraft:torch";
+/** Blocks that fall into a dug cell, onto the head of a player standing there (suffocation). */
+const FALLING = /^minecraft:(gravel|sand|red_sand|suspicious_sand|suspicious_gravel|[a-z_]+_concrete_powder)$/;
 
 const add = (a: Pos, b: Pos, k = 1): Pos => ({ x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k });
 const up = (p: Pos, n = 1): Pos => ({ x: p.x, y: p.y + n, z: p.z });
@@ -109,6 +111,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }
     }
     return false;
+  };
+
+  const clearAll = async (cells: Pos[]): Promise<boolean> => {
+    for (const c of cells) if (!(await clear(c))) return false;
+    return true;
   };
 
   /** Water or lava next to a cell about to be opened (other than the opened cells themselves). */
@@ -199,6 +206,21 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     for (const c of cells) if (!(await clear(c))) {
       notes.push(`could not dig ${fmtPos(c)}`);
       return false;
+    }
+    // Gravel or sand over the opening comes down onto the head: bring it down first, while standing clear.
+    const top = cells[0]!;
+    for (let k = 0; k < 10; k++) {
+      const [above] = await rt.body.blocks([up(top, 1)]);
+      if (!above?.id || !FALLING.test(above.id)) break;
+      // It comes down the opened column as far as it can: dig the column out again (the player stands beside it).
+      if (!(await clear(up(top, 1))) || !(await clearAll(cells))) {
+        notes.push(`turned from ${shortId(above.id)} falling at ${fmtPos(above)}`);
+        return false;
+      }
+      if (k === 9) {
+        notes.push(`turned from a column of ${shortId(above.id)} over ${fmtPos(top)}`);
+        return false;
+      }
     }
     const [floor] = await rt.body.blocks([up(target, -1)]);
     if (!solidFloor(floor)) {
