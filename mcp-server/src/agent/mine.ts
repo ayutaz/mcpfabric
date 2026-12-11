@@ -28,6 +28,12 @@ const ORDER = ["south", "west", "north", "east"] as const;
 const HAZARD = /water|lava|seagrass|kelp|bubble_column/;
 const FILLER = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|stone)$/;
 const TORCH = "minecraft:torch";
+const PICK_TIER: Record<string, number> = {
+  "minecraft:wooden_pickaxe": 0, "minecraft:golden_pickaxe": 0, "minecraft:stone_pickaxe": 1,
+  "minecraft:iron_pickaxe": 2, "minecraft:diamond_pickaxe": 3, "minecraft:netherite_pickaxe": 4,
+};
+/** The pickaxe tier an ore needs to drop anything. */
+const ORE_TIER: [RegExp, number][] = [[/diamond|emerald|redstone|^minecraft:(deepslate_)?gold_ore$/, 2], [/iron|copper|lapis/, 1], [/ancient_debris/, 3]];
 /** Blocks that fall into a dug cell, onto the head of a player standing there (suffocation). */
 const FALLING = /^minecraft:(gravel|sand|red_sand|suspicious_sand|suspicious_gravel|[a-z_]+_concrete_powder)$/;
 
@@ -70,6 +76,12 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   const guard = new Guard(rt, ctx);
   const before = await rt.body.itemCounts();
   if (!Object.keys(before).some((id) => /_pickaxe$/.test(id))) throw new JobFailure("you have no pickaxe: craft one first");
+  // A pickaxe below the ore's tier digs all the way down and then cannot take the ore (12-11: ten minutes lost).
+  const tier = Math.max(...Object.keys(before).map((id) => PICK_TIER[id] ?? -1));
+  const needs = Math.max(...ids.map((id) => ORE_TIER.find(([re]) => re.test(id))?.[1] ?? 0));
+  if (tier < needs) {
+    throw new JobFailure(`your best pickaxe cannot mine ${ids.map(shortId).join("/")}: craft a ${needs >= 2 ? "iron" : "stone"}_pickaxe first`);
+  }
 
   const start = await rt.body.self();
   let dirIdx = opts.direction ? ORDER.indexOf(opts.direction) : Math.round((((start.yaw % 360) + 360) % 360) / 90) % 4;
@@ -125,6 +137,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       return "";
     }
   };
+
+  const anyFalling = async (cells: Pos[]): Promise<boolean> =>
+    (await rt.body.blocks(cells)).some((b) => FALLING.test(b.id ?? ""));
 
   const clearAll = async (cells: Pos[]): Promise<boolean> => {
     for (const c of cells) if (!(await clear(c))) return false;
@@ -235,7 +250,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       return false;
     }
     // The walker digs the step itself (its digging is the one travel_to and dig_up use); by hand when it will not.
-    const walked = await digTo(target, cells);
+    // Not with gravel or sand over the opening: the walker would stand under it while it comes down.
+    const [over] = await rt.body.blocks([up(cells[0]!, 1)]);
+    const walked = !FALLING.test(over?.id ?? "") && !(await anyFalling(cells)) && (await digTo(target, cells));
     if (!walked && !(await at(feet)) && !(await at(target))) await walkTo(feet);
     if (!walked) for (const c of cells) if (!(await clear(c))) {
       notes.push(`could not dig ${fmtPos(c)} (${lastMiss})`);
