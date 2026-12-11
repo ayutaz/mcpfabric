@@ -782,6 +782,27 @@ test("collect goes to a chunk the map counted logs in when none are in sight", a
   }
 });
 
+test("collect climbs out and aims at the surface for a mapped chunk with no height", async () => {
+  const h = setup(new FakeWorld({ radius: 80 }));
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    world.player.y = 40;
+    for (let y = 42; y <= 62; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1);
+    world.set({ x: 72, y: 64, z: 8 }, "minecraft:oak_log");
+    const w = await rt.world();
+    // the chunk with the logs has no surface height (a river); its neighbour does
+    rt.map.upsert(w, "minecraft:overworld", [{ cx: 0, cz: 0, y: 64 }, { cx: 4, cz: 0, counts: { "minecraft:oak_log": 5 } }, { cx: 5, cz: 0, y: 64 }]);
+    const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 40 });
+    assert.match(out, /no oak_log in sight: going to 72 64 8, where the map counted/);
+    assert.ok(h.rt.jobs.get()!.log.some((l) => /underground \(y 40\): climbing out first/.test(l)), "climbed out first");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine walls itself in to heal when a fight leaves it hurt", async () => {
   const h = setup();
   try {

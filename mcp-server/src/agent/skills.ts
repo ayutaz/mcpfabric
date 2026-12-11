@@ -596,8 +596,22 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     const best = found[0];
     if (!best) return false;
     visited.add(`${best.chunk.cx},${best.chunk.cz}`);
-    const to = { x: best.chunk.cx * 16 + 8, y: best.chunk.y ?? Math.floor(self.y), z: best.chunk.cz * 16 + 8 };
+    // Trees stand on the surface. A chunk the map has no surface height for (rivers, half the map) took the player's
+    // own height: on 12-12 a collect started at y 31 walked through caves to "392 31 24", fought zombies and
+    // skeletons on the way, and left the player at 4 health. Take a neighbour's height, else sea level, and climb
+    // out first when the player is underground.
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => rt.map.get(world, self.dimension, best.chunk.cx + dx!, best.chunk.cz + dz!)?.y).find((y) => y != null);
+    const to = { x: best.chunk.cx * 16 + 8, y: best.chunk.y ?? near ?? Math.max(Math.floor(self.y), 63), z: best.chunk.cz * 16 + 8 };
     ctx.log(`no ${what} in sight: going to ${fmtPos(to)}, where the map counted ${fmtItems(best.matches, 3)}`);
+    if (self.y < to.y - 6) {
+      ctx.log(`underground (y ${Math.floor(self.y)}): climbing out first`);
+      try {
+        ctx.log(await digUp(rt, ctx, { minHealth }));
+      } catch (e) {
+        if (!(e instanceof JobFailure)) throw e;
+        ctx.log(`could not climb out: ${e.message.slice(0, 120)}`);
+      }
+    }
     try {
       await travel(rt, ctx, to, { reach: 8, minHealth });
     } catch (e) {
