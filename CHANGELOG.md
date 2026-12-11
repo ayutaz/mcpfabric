@@ -19,8 +19,8 @@ All notable changes to this project are documented here. The format is based on
   it with a mold block) before it flows onto the player.
 - `branch_mine` digs with the cheapest pickaxe that mines stone and keeps better ones out of the hotbar until
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
-- `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight and says where, to cast a
-  portal there when the surface shows no lava.
+- `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight, or lava behind a wall of the
+  tunnel turns it, and says where (to pass to `cast_portal` as `lava`); digs with the best pickaxe meanwhile.
 - `fight` `seek` option: with `types` and none in range, walks up to that many 64-block legs on one heading
   (kept across calls; turned when blocked, out on water, or after a search that found nothing) to find them, and picks up what a killed animal drops (hunting for
   food once the animals nearby are gone).

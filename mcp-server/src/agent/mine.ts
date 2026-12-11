@@ -94,7 +94,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   // The walker digs with the fastest tool in the hotbar: on 12-11 the iron pickaxe dug 88 blocks of stone on the
   // way down and was worn out before the first diamond, with two stone pickaxes unused. Dig with the cheapest
   // pickaxe that mines stone; keep the better ones out of the hotbar until ore needs them.
-  const digTier = Math.min(...Object.keys(before).map((id) => PICK_TIER[id]).filter((t): t is number => t !== undefined && t >= 1), tier);
+  // Not when looking for lava: there the ore is only a pretext, and a stone pickaxe dug deepslate at 8 to 12 s a
+  // step against 2.4 s with the iron one (12-11).
+  const digTier = opts.stopAtLava ? tier : Math.min(...Object.keys(before).map((id) => PICK_TIER[id]).filter((t): t is number => t !== undefined && t >= 1), tier);
   const digPick = Object.keys(before).find((id) => PICK_TIER[id] === digTier)!;
   /** Move the pickaxes better than the digging one out of the hotbar (to a free or non-tool slot of the main inventory). */
   const stow = async (): Promise<void> => {
@@ -208,11 +210,18 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   };
 
   /** Water or lava next to a cell about to be opened (other than the opened cells themselves). */
+  /** Lava the tunnel turned away from: behind a wall it is out of sight, but cast_portal takes its position. */
+  let lavaMet: Pos | undefined;
+  const lavaAhead = async () => {
+    const say = `lava next to the tunnel at ${fmtPos(lavaMet!)}: call cast_portal with lava {"x": ${lavaMet!.x}, "y": ${lavaMet!.y}, "z": ${lavaMet!.z}} from here`;
+    return summary(say);
+  };
   const hazardNear = async (cells: Pos[]): Promise<string | undefined> => {
     const open = new Set(cells.map(key));
     const around = cells.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !open.has(key(p)));
     const probes = await rt.body.blocks([...cells, ...around]);
     const bad = probes.find((b) => HAZARD.test(b.id ?? ""));
+    if (bad?.id === "minecraft:lava") lavaMet = { x: bad.x, y: bad.y, z: bad.z };
     return bad ? `${shortId(bad.id!)} at ${fmtPos(bad)}` : undefined;
   };
 
@@ -425,6 +434,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       blocked = 0;
       continue;
     }
+    if (opts.stopAtLava && lavaMet) return lavaAhead();
     dirIdx = (dirIdx + 1) % 4;
     if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side on the way down"));
   }
@@ -449,7 +459,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       sideSteps = 0;
       turns++;
     }
-    if (await step(false)) {
+    const moved = await step(false);
+    if (!moved && opts.stopAtLava && lavaMet) return lavaAhead();
+    if (moved) {
       blocked = 0;
       if (sideSteps >= 0) {
         if (++sideSteps >= 3) {

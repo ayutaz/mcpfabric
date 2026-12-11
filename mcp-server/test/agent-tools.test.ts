@@ -314,9 +314,19 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (let y = 57; y <= 63; y++) assert.ok(world.blocks.has(`0,${y},0`), `the column under the start is intact at y ${y}`);
     // with a stone and an iron pickaxe it digs with the stone one: the iron one leaves the hotbar until ore needs it
     world.slots.set(1, { id: "minecraft:iron_pickaxe", count: 1 });
-    await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 56, stopAtLava: true, maxSeconds: 30, waitSeconds: 40 });
+    world.blocks.delete("10,56,12");
+    await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 56, maxSeconds: 30, waitSeconds: 40 });
     const iron = [...world.slots].find(([, it]) => it.id === "minecraft:iron_pickaxe")?.[0];
     assert.ok(iron !== undefined && iron >= 9, `the iron pickaxe was put away (slot ${iron})`);
+    // looking for lava it digs with the best one (a stone pickaxe was 3 to 5 times slower in deepslate), and lava
+    // behind the wall of the tunnel, out of sight, ends it with the position cast_portal takes
+    world.lineOfSight = true;
+    const here = { x: Math.floor(world.player.x), y: Math.floor(world.player.y), z: Math.floor(world.player.z) };
+    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) world.set({ x: here.x + dx, y: here.y, z: here.z + dz }, "minecraft:lava[level=0]");
+    const hidden = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: here.y, stopAtLava: true, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(hidden, /\[done\][\s\S]*lava next to the tunnel at -?\d+ -?\d+ -?\d+: call cast_portal with lava/);
+    const held = [...world.slots].find(([, it]) => it.id === "minecraft:iron_pickaxe")?.[0];
+    assert.ok(held !== undefined && held < 9, `the iron pickaxe is back in the hotbar (slot ${held})`);
     assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
   },
   locate_stronghold: async ({ world, tool }) => {

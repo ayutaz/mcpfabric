@@ -142,7 +142,7 @@ keep pushing the bot back until navigation gives up.
   opens, with the rest of the vein, and exposed ore close by in caves it breaks into. It only looks at the
   walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down. It digs with the cheapest pickaxe that
   mines stone and puts better ones in the main inventory until ore needs them. With `stopAtLava` it ends as
-  soon as a lava source is in sight and says where (lava lakes lie around y -55; `cast_portal` needs one in sight).
+  soon as a lava source is in sight (or lava behind a wall of the tunnel turns it) and says where (lava lakes lie around y -55; `cast_portal` needs one in sight).
 - **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks
   `baseline` blocks at right angles, throws again and crosses the two lines; picks fallen eyes back up and
   answers with the stronghold's x z, or with the bearing when the lines are about parallel (very far).
