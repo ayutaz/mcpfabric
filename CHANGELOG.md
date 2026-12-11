@@ -17,8 +17,9 @@ All notable changes to this project are documented here. The format is based on
   ore needs them (the walker digs with the fastest tool in the hotbar and wore out the iron pickaxe on stone).
 - `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight and says where, to cast a
   portal there when the surface shows no lava.
-- `fight` `seek` option: with `types` and none in range, explores up to that many frontier legs to find them,
-  and picks up what a killed animal drops (hunting for food once the animals nearby are gone).
+- `fight` `seek` option: with `types` and none in range, walks up to that many 64-block legs on one heading
+  (kept across calls, turned when blocked) to find them, and picks up what a killed animal drops (hunting for
+  food once the animals nearby are gone).
 - `branch_mine` agent job: staircase down to the ore's level, then 1x2 tunnels three blocks apart, mining
   the wanted ore (whole veins) that shows in the walls it opens; turns away from water and lava and brings
   gravel or sand over an opening down before stepping under it; stops while the pickaxes still last for the

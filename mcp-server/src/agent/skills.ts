@@ -1051,6 +1051,7 @@ export interface FightOptions {
 
 /** How far one `seek` leg walks before looking around again. */
 const SEEK_LEG = 64;
+const SEEK_KEY = "fight.seekHeading";
 
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
 const WEAPONS: [RegExp, number][] = [
@@ -1224,7 +1225,10 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let hits = 0;
   let gone = 0;
   let legs = 0;
-  const seekBase = Math.random() * 360;
+  // One heading kept across calls (per world): legs a different way each time circled around a spawn whose
+  // animals were all eaten (12-11: three hunts of six legs, 0 animals). Straight on reaches new land.
+  const world = opts.seek ? await rt.world() : "";
+  let heading = (opts.seek ? rt.kv.get<number>(world, SEEK_KEY) : undefined) ?? Math.random() * 360;
   let target: NearbyEntity | undefined;
   let lastHit = 0;
   let lastPath = 0;
@@ -1253,10 +1257,10 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         quietSince ||= Date.now();
         if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
           legs++;
-          // Walk SEEK_LEG blocks out, a different way each leg (explore's frontier was used up around a spawn
-          // already mapped: six legs ended in 15 s without moving). A blocked way just tries the next one.
+          // Walk SEEK_LEG blocks out (explore's frontier was used up around a spawn already mapped: six legs
+          // ended in 15 s without moving), zigzagging a little about the heading; a blocked way turns it.
           const here = await rt.body.self();
-          const angle = (seekBase + legs * 137.5) * (Math.PI / 180);
+          const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
           const to = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), y: Math.round(here.y), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
           ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: searching toward ${fmtPos(to)} (leg ${legs}/${opts.seek})`);
           try {
@@ -1264,7 +1268,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           } catch (err) {
             if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
             ctx.log(`leg ${legs} toward ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+            heading = (heading + 90) % 360;
           }
+          rt.kv.set(world, SEEK_KEY, heading);
           quietSince = 0;
           continue;
         }
