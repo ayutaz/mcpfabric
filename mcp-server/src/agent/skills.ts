@@ -40,7 +40,7 @@ import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
 import { collectRecipes, formatPlan, plan, type PlanStep } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { chunkOf } from "./worldmap.js";
+import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 /** Eye height of a standing player and vanilla survival block reach. */
 const EYE = 1.62;
@@ -1468,6 +1468,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           }
           // Walk SEEK_LEG blocks out (explore's frontier was used up around a spawn already mapped: six legs
           // ended in 15 s without moving), zigzagging a little about the heading; a blocked way turns it.
+          // Not out to sea: turn from a heading whose leg the map shows over ocean or river (12-12: by the coast
+          // half the legs of every hunt ended in water, and seven hunts in six hours found nothing).
+          const legEnd = (deg: number, f: number) => ({ x: here.x + Math.cos(deg * (Math.PI / 180)) * SEEK_LEG * f, y: 0, z: here.z + Math.sin(deg * (Math.PI / 180)) * SEEK_LEG * f });
+          const wet = (p: Pos) => {
+            const { cx, cz } = chunkOf(p);
+            return isWaterBiome(rt.map.get(world, here.dimension, cx, cz)?.biome);
+          };
+          for (let turn = 0; turn < 8 && (wet(legEnd(heading, 1)) || wet(legEnd(heading, 0.5))); turn++) {
+            heading = (heading + (turn % 2 ? -45 * (turn + 1) : 45 * (turn + 1)) + 360) % 360;
+            if (turn === 0) ctx.log(`leg ${legs}: the map shows water that way, turning`);
+          }
           const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
           const flat = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
           const to = { ...flat, y: Math.max(Math.round(here.y), surfaceAt({ ...flat, y: 0 }) ?? -999) };

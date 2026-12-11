@@ -651,6 +651,24 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a hunt turns away from a heading the map shows over water", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    const w = await rt.world();
+    // Ocean to the east (heading 0 = +x) for 8 chunks, land elsewhere.
+    rt.map.upsert(w, "minecraft:overworld", Array.from({ length: 8 }, (_, i) => ({ cx: i + 1, cz: 0, y: 62, biome: "minecraft:ocean" })));
+    rt.kv.set(w, "fight.seekHeading", 0);
+    const out = await tool("fight", { types: ["cow"], radius: 8, seek: 1, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(out, /leg 1: the map shows water that way, turning/);
+    const leg = world.paths.at(-1)!;
+    assert.ok(Math.abs(Number(leg.z)) > 20, `walked away from the sea (${JSON.stringify(leg)})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect goes to a chunk the map counted logs in when none are in sight", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {
