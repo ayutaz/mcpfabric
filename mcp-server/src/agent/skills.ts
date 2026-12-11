@@ -1270,11 +1270,20 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             ctx.log(`leg ${legs} toward ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
             heading = (heading + 90) % 360;
           }
+          // Out on open water: no animals that way (12-11: two hunts swam 300 blocks out to sea at y 61).
+          if ((await rt.body.self()).inWater) {
+            ctx.log(`leg ${legs} ended in water: turning`);
+            heading = (heading + 90) % 360;
+          }
           rt.kv.set(world, SEEK_KEY, heading);
           quietSince = 0;
           continue;
         }
-        if (Date.now() - quietSince > 1500) return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}`);
+        if (Date.now() - quietSince > 1500) {
+          // A whole search that way found nothing: the next one tries another way.
+          if (legs > 0 && gone === 0) rt.kv.set(world, SEEK_KEY, (heading + 137.5) % 360);
+          return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}`);
+        }
         await ctx.sleep(250);
         continue;
       }

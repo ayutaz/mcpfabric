@@ -258,11 +258,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const seekHunt = await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
     assert.match(seekHunt, /\[done\][\s\S]*no cow within 12: 0 hits with stone_sword, 0 targets killed or gone, 2 legs explored/);
     assert.ok(world.paths.length >= 2, "each leg walked out to look");
-    // the next hunt goes on the same way: farther out, not back around the start
+    // a search that found nothing turns the next one another way (not the same empty land or sea again)
     const p0 = { x: world.player.x, z: world.player.z };
     await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
-    const far = Math.hypot(world.player.x, world.player.z);
-    assert.ok(far > Math.hypot(p0.x, p0.z) + 60, `kept heading out (${Math.hypot(p0.x, p0.z).toFixed(0)} -> ${far.toFixed(0)})`);
+    const a1 = Math.atan2(p0.z, p0.x);
+    const a2 = Math.atan2(world.player.z - p0.z, world.player.x - p0.x);
+    const turn = Math.abs(((((a2 - a1) * 180) / Math.PI + 540) % 360) - 180);
+    assert.ok(turn > 60, `the second search went another way (turned ${turn.toFixed(0)} degrees)`);
   },
   queue_next: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 4);
