@@ -597,6 +597,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   let blocked = 0;
   while (feet.y > level) {
     ctx.checkpoint();
+    // Ore the staircase opened counts too: on 12-12 a job broke 10/10 on the way down, went on down and ended
+    // "blocked on every side", and the model started another one for 8 more.
+    if (ores >= opts.count && !opts.descendOnly) return summary("done");
     if (Date.now() > deadline) throw new JobFailure(await summary("time limit reached on the way down"));
     await guard.check();
     await vitals(rt, minHealth);

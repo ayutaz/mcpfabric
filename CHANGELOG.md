@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `branch_mine` ends done when the ore the staircase down opened already makes the count, instead of digging on
+  down to the level (a job broke 10/10 on the way down and then ended "blocked on every side").
 - Held movement keys (`set_movement`, also from `run_script`) are released when the ground up to two blocks ahead
   has no floor within 4 blocks below the feet (water counts); sneaking is left alone. A model holding forward to
   get out of a spot walked off a ledge twice, once falling 29 blocks.

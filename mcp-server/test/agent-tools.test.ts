@@ -651,6 +651,25 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("branch_mine ends when the staircase down already gave the ore", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -10; x <= 10; x++) for (let z = -4; z <= 40; z++) for (let y = 30; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 1, y: 60, z: 4 }, "minecraft:iron_ore");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:stone_pickaxe", 1, 1).give("minecraft:cobblestone", 16, 2);
+    let out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 36, direction: "south", waitSeconds: 50 });
+    for (let k = 0; k < 2 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*done: \d+ blocks down to y (\d+), 0 blocks of tunnel; broke 1\/1/);
+    assert.ok(world.player.y > 40, `stopped on the way down (y ${world.player.y})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine crafts a stone pickaxe on the spot when the one in hand wears out", async () => {
   const h = setup();
   try {
