@@ -986,7 +986,16 @@ export interface CraftOptions {
 
 /** Craft `count` × `item`, including intermediate products, using recipe-book placement. */
 export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOptions): Promise<string> {
-  const item = fullId(opts.item);
+  let item = fullId(opts.item);
+  // There is no "bed" item, only one per colour: the model asked for "bed" twelve times, and each try ended "no recipe
+  // for bed is known yet" (12-12: four in a row at dusk, with six wool in the inventory). Take the colour of the wool
+  // carried, the most first.
+  if (item === "minecraft:bed") {
+    const counts = await rt.body.itemCounts();
+    const wool = Object.entries(counts).filter(([id]) => /_wool$/.test(id)).sort((a, b) => b[1] - a[1])[0];
+    item = wool ? wool[0].replace(/_wool$/, "_bed") : "minecraft:white_bed";
+    ctx.log(`"bed" is ${shortId(item)} (beds come in the colour of their wool)`);
+  }
   // Fresh recipes every run: collecting items unlocks recipes while the game is running.
   const cache = new Map<string, Recipe[]>();
   const fetch = (ids: string[]) => rt.body.recipes(ids);

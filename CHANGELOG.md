@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `craft_item` takes `bed` as the bed of the colour of the wool carried (the most first, else white): there is no
+  `bed` item, and asking for one ended "no recipe for bed is known yet".
 - `collect_blocks` going to a chunk the map counted logs in takes a neighbour's surface height (else sea level) when
   that chunk has none, instead of the player's own height, and climbs out first when the player is underground.
 - `branch_mine` crafts a stone pickaxe on the spot (up to three a job) when the pickaxe wears out and the

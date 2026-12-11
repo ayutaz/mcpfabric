@@ -782,6 +782,23 @@ test("collect goes to a chunk the map counted logs in when none are in sight", a
   }
 });
 
+test("craft_item takes \"bed\" as the bed of the wool carried", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    const wool = ["minecraft:red_wool"];
+    const planks = ["minecraft:oak_planks"];
+    world.recipes.push({ ref: "t:bed", known: true, type: "crafting", result: { id: "minecraft:red_bed", count: 1 }, ingredients: [wool, wool, wool, planks, planks, planks], width: 3, height: 2 });
+    world.give("minecraft:red_wool", 3, 1).give("minecraft:white_wool", 1, 2).give("minecraft:oak_planks", 3, 3).give("minecraft:crafting_table", 1, 4);
+    const out = await tool("craft_item", { item: "bed", waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*red_bed/);
+    assert.equal(world.count("minecraft:red_bed"), 1);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect climbs out and aims at the surface for a mapped chunk with no height", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {
