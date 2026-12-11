@@ -57,6 +57,8 @@ export class FakeWorld implements Bridge {
   lineOfSight = false;
   /** nav.pathTo puts the player at the target's height (else always on y 64). */
   followY = false;
+  /** interact.placeAt needs a block next to the cell to set it against, as in the game. */
+  needsSupport = false;
   /** The player lies in a bed (player.getState `sleeping`). */
   sleeping = false;
   /** What info.capabilities reports as the mod's `reflexes` flag. */
@@ -122,6 +124,13 @@ export class FakeWorld implements Bridge {
   private exposed(p: P): boolean {
     return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(
       ([dx, dy, dz]) => !this.blockAt({ x: p.x + dx!, y: p.y + dy!, z: p.z + dz! }),
+    );
+  }
+
+  /** Some neighbour of the cell is a block. */
+  private exposedAll(p: P): boolean {
+    return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(
+      ([dx, dy, dz]) => !!this.blockAt({ x: p.x + dx!, y: p.y + dy!, z: p.z + dz! }),
     );
   }
 
@@ -345,6 +354,7 @@ export class FakeWorld implements Bridge {
         if (!held) throw new BridgeError({ code: "bad_request", message: "The main hand holds no block" });
         if (Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - (p.y + 1.62), a.z + 0.5 - p.z) > 5.5) return { result: "OUT_OF_REACH", placed: false };
         if (this.blockAt(a as P)) return { result: "OCCUPIED", placed: false };
+        if (this.needsSupport && !this.exposedAll(a as P)) return { result: "NO_FACE", placed: false };
         // The game refuses a block whose cell the player's hitbox (0.6 wide, 1.8 high) reaches into.
         const e = 1e-6;
         if (p.x + 0.3 > a.x + e && p.x - 0.3 < a.x + 1 - e && p.z + 0.3 > a.z + e && p.z - 0.3 < a.z + 1 - e && p.y + 1.8 > a.y + e && p.y < a.y + 1 - e) {

@@ -577,6 +577,27 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("branch_mine drops into a cave just under a step", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    world.needsSupport = true;
+    for (let x = -3; x <= 12; x++) for (let z = -3; z <= 3; z++) for (let y = 55; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    // a cave two blocks high under the first step, its floor at y 60: nothing to set a block against at 1 62 0
+    for (let x = 0; x <= 2; x++) for (let z = -1; z <= 1; z++) for (const y of [61, 62]) world.blocks.delete(`${x},${y},${z}`);
+    world.set({ x: 4, y: 61, z: 0 }, "minecraft:diamond_ore");
+    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1);
+    const out = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 61, direction: "east", maxSeconds: 40, waitSeconds: 50 });
+    assert.match(out, /a cave under 1 63 0: dropped 2 to 1 61 0/);
+    assert.match(out, /\[done\][\s\S]*broke 1\/1 diamond_ore/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 for (const [name, run] of Object.entries(AGENT_TOOL_CASES)) {
   test(`agent tool ${name}`, async () => {
     const h = setup();

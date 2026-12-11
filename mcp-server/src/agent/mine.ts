@@ -465,23 +465,38 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }
     }
     const [floor] = await rt.body.blocks([up(target, -1)]);
+    let land = target;
     if (!solidFloor(floor)) {
       if (floor && HAZARD.test(floor.id ?? "")) {
         notes.push(`turned from ${shortId(floor.id!)} under ${fmtPos(target)}`);
         return false;
       }
       if (!(await bridge(up(target, -1)))) {
-        notes.push(`a drop under ${fmtPos(target)} and nothing to fill it with`);
-        return false;
+        // A cave just under the step: nothing to set a block against. On the way down, drop into it when its floor
+        // is at most 3 blocks below (no fall damage) with no water or lava on the way: on 12-11 the job turned from
+        // such a drop on all four sides, three times in a row, and ended "blocked on every side".
+        const below = descend ? await rt.body.blocks([up(target, -2), up(target, -3), up(target, -4)]) : [];
+        const k = below.findIndex((b) => solidFloor(b) || HAZARD.test(b.id ?? ""));
+        if (k < 0 || !solidFloor(below[k]) || land.y - (k + 1) < level) {
+          notes.push(`a drop under ${fmtPos(target)} and nothing to fill it with`);
+          return false;
+        }
+        land = up(target, -(k + 1));
+        ctx.log(`a cave under ${fmtPos(target)}: dropped ${k + 1} to ${fmtPos(land)}`);
       }
     }
-    if (!walked && !(await walkTo(target))) {
+    if (land !== target) {
+      if (!(await walkTo(land))) {
+        notes.push(`could not drop to ${fmtPos(land)}`);
+        return false;
+      }
+    } else if (!walked && !(await walkTo(target))) {
       notes.push(`could not step to ${fmtPos(target)}`);
       return false;
     }
     const prev = feet;
-    feet = target;
-    if (descend) down++;
+    feet = land;
+    if (descend) down += 1 + (target.y - land.y);
     else tunnel++;
     stats[walked ? "walker" : "hand"]++;
     stats.stepMs += Date.now() - t0;
