@@ -840,7 +840,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "fight",
     title: "Fight nearby hostile mobs (job)",
     description:
-      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand. With hold true it does not move: from a roofed alcove by a blaze spawner (or under a 2-high roof against endermen) it hits only what comes within reach, eats when hungry or hurt, picks up blaze rods and ender pearls within 6 blocks and steps back, and runs until maxSeconds rather than until the area is clear. Holding with types [\"enderman\"] it also looks endermen in the eyes to draw them to you; with types [\"ender_dragon\"] beside the exit portal it hits the dragon when it perches.",
+      "Background job: equip your best sword (or axe), close in on the nearest hostile mob and melee it on the weapon's cooldown, then the next one, until none is left within `radius`. Stops when health falls to `minHealth`. Skips creepers unless `creepers` is true. Leaves zombified piglins, piglins and endermen alone unless they are named in `types`: one hit turns them (and a zombified piglin's whole group) on you. With `types` it also hunts those animals (e.g. [\"sheep\"] for wool, [\"cow\"] for food). Use it when a mob is close instead of attacking by hand. With hold true it does not move: from a roofed alcove by a blaze spawner (or under a 2-high roof against endermen) it hits only what comes within reach, eats when hungry or hurt, picks up blaze rods and ender pearls within 6 blocks and steps back, and runs until maxSeconds rather than until the area is clear. Holding with types [\"enderman\"] it also looks endermen in the eyes to draw them to you; with types [\"ender_dragon\"] beside the exit portal it hits the dragon when it perches. To hunt for food far from where animals were already eaten, pass types [\"cow\",\"pig\",\"sheep\",\"chicken\"] with seek 6 and maxSeconds 300: it explores until it finds them and picks up the meat.",
     inputSchema: {
       radius: z.number().int().min(3).max(32).optional().default(12).describe("Search radius in blocks."),
       types: z.array(z.string()).optional().describe('Only these mob types, e.g. ["zombie"]; animals count too, e.g. ["sheep"].'),
@@ -848,12 +848,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       minHealth: z.number().min(1).max(19).optional().default(6),
       creepers: z.boolean().optional().default(false),
       hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter)."),
+      seek: z.number().int().min(0).max(12).optional().default(0).describe("With `types`: when none are in range, explore up to this many legs to find them (hunting for food)."),
       waitSeconds,
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
       startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
-        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold }),
+        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold, seek: args.seek }),
       ),
   },
   {

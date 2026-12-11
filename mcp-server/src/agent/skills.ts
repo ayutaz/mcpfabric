@@ -1042,6 +1042,11 @@ export interface FightOptions {
    * pearls that fall close and step back. Runs until maxSeconds, not until the area is clear.
    */
   hold?: boolean;
+  /**
+   * With none of `types` in range, explore this many frontier legs looking for them before giving up (animals
+   * for food: in a real game the ones near spawn were all eaten and every hunt ended "no cow within 32").
+   */
+  seek?: number;
 }
 
 /** Weapons in order of preference, with the attack cooldown (ms) that gives a full-strength hit. */
@@ -1215,11 +1220,13 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 
   let hits = 0;
   let gone = 0;
+  let legs = 0;
   let target: NearbyEntity | undefined;
   let lastHit = 0;
   let lastPath = 0;
   let quietSince = 0;
-  const summary = (why: string) => `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone`;
+  const summary = (why: string) =>
+    `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}`;
   try {
     for (;;) {
       ctx.checkpoint();
@@ -1232,10 +1239,25 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
         gone++;
         ctx.log(`${shortId(target.type)} killed or out of range`);
+        // An animal's meat (or wool) falls where it died: walk over it.
+        if (types && target.kind === "passive") {
+          await pickUpDrops(rt, ctx, [target], Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0), 2).catch(() => false);
+        }
         target = undefined;
       }
       if (mobs.length === 0) {
         quietSince ||= Date.now();
+        if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
+          legs++;
+          ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: exploring (leg ${legs}/${opts.seek})`);
+          try {
+            await explore(rt, ctx, { legs: 1, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+          } catch (err) {
+            if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+          }
+          quietSince = 0;
+          continue;
+        }
         if (Date.now() - quietSince > 1500) return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}`);
         await ctx.sleep(250);
         continue;

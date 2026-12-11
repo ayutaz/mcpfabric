@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
   moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
   running job fails or is cancelled.
+- `fight` `seek` option: with `types` and none in range, explores up to that many frontier legs to find them,
+  and picks up what a killed animal drops (hunting for food once the animals nearby are gone).
 - `branch_mine` agent job: staircase down to the ore's level, then 1x2 tunnels three blocks apart, mining
   the wanted ore (whole veins) that shows in the walls it opens; turns away from water and lava and brings
   gravel or sand over an opening down before stepping under it; stops while the pickaxes still last for the

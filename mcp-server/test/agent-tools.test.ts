@@ -254,6 +254,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("fight", { types: ["enderman"], hold: true, radius: 16, maxSeconds: 5, waitSeconds: 30 }), /\[done\][\s\S]*time limit/);
     assert.ok(world.looks.some((l) => l.x === 10.5 && Math.abs(l.y - 66.55) < 0.01), "its eyes were looked at");
     assert.equal(world.paths.length, 0);
+    // hunting for food: with none in range it explores up to `seek` legs looking for them
+    const seekHunt = await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    assert.match(seekHunt, /\[done\][\s\S]*no cow within 12: 0 hits with stone_sword, 0 targets killed or gone, 2 legs explored/);
   },
   queue_next: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 4);
