@@ -438,7 +438,7 @@ export const TOOLS: ToolDef[] = [
     method: "control.setInput",
     title: "Set movement input",
     description:
-      "Client-only. Set held movement inputs as booleans; they persist until changed (like holding keys). Any omitted field is left unchanged. Combine with look/look_at to walk somewhere. Use stop_movement to release everything.",
+      "Client-only. Set held movement inputs as booleans; they persist until changed (like holding keys). Any omitted field is left unchanged. Combine with look/look_at to walk somewhere. Use stop_movement to release everything. Walking keys are released before a drop of more than 3 blocks ahead (sneak to walk to an edge).",
     inputSchema: {
       forward: z.boolean().optional(),
       back: z.boolean().optional(),

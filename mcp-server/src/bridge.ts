@@ -7,6 +7,7 @@
  */
 
 import type { BridgeTarget } from "./discovery.js";
+import { EdgeGuard } from "./edge-guard.js";
 
 export interface BridgeErrorBody {
   code: string;
@@ -51,6 +52,9 @@ interface RpcEnvelope<T> {
 }
 
 export class BridgeClient {
+  /** Releases held movement keys before a drop (see edge-guard.ts). */
+  readonly edgeGuard = new EdgeGuard((method, params) => this.call(method, params));
+
   /**
    * @param discover where to look for the running game when no token is configured
    *   (`~/.mcpfabric/bridge.json`, see discovery.ts); its address and token are used instead.
@@ -124,6 +128,8 @@ export class BridgeClient {
     if (!body.ok) {
       throw new BridgeError(body.error ?? { code: "unknown", message: "Unknown bridge error" });
     }
+    if (method === "control.setInput") this.edgeGuard.onSetInput(params);
+    else if (method === "control.stop") this.edgeGuard.onStop();
     return body.result as T;
   }
 
