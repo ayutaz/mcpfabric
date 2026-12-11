@@ -140,7 +140,8 @@ keep pushing the bot back until navigation gives up.
 - **branch_mine**: for ore the surface does not show: a staircase down to the ore's level (never straight
   down), then 1x2 tunnels back and forth three blocks apart; mines the wanted ore that shows in the walls it
   opens, with the rest of the vein, and exposed ore close by in caves it breaks into. It only looks at the
-  walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down.
+  walls of cells it dug out. Turns away from water and lava, fills holes under its feet, puts torches down. With `stopAtLava` it ends as
+  soon as a lava source is in sight and says where (lava lakes lie around y -55; `cast_portal` needs one in sight).
 - **locate_stronghold**: throws an eye of ender, reads the direction it flies from its motion, walks
   `baseline` blocks at right angles, throws again and crosses the two lines; picks fallen eyes back up and
   answers with the stronghold's x z, or with the bearing when the lines are about parallel (very far).

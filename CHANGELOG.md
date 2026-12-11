@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
   moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
   running job fails or is cancelled.
+- `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight and says where, to cast a
+  portal there when the surface shows no lava.
 - `fight` `seek` option: with `types` and none in range, explores up to that many frontier legs to find them,
   and picks up what a killed animal drops (hunting for food once the animals nearby are gone).
 - `branch_mine` agent job: staircase down to the ore's level, then 1x2 tunnels three blocks apart, mining

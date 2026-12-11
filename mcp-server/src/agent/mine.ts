@@ -20,6 +20,12 @@ export interface MineOptions {
   length?: number;
   maxSeconds?: number;
   minHealth?: number;
+  /**
+   * End as soon as a lava source comes into sight (a lava lake in a cave the tunnel opens into), with where it is:
+   * cast_portal needs lava in sight, and the big lakes lie underground at y -55 (12-11: a whole day's walking on
+   * the surface showed none).
+   */
+  stopAtLava?: boolean;
 }
 
 const REACH = 4.5;
@@ -275,6 +281,15 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
   };
 
+  /** The nearest lava source in sight within 24 blocks. */
+  const lavaInSight = async (): Promise<Pos | undefined> => {
+    const { scan } = await rt.observe({ radius: 2, find: ["minecraft:lava"], findLimit: 32 });
+    const near = (scan.found ?? []).filter((b) => distance(b, feet) <= 24);
+    if (near.length === 0) return undefined;
+    const probes = await rt.body.blocks(near);
+    return probes.filter((b) => b.id === "minecraft:lava" && (!b.state || /level=0\b/.test(b.state))).sort((a, b) => distance(a, feet) - distance(b, feet))[0];
+  };
+
   /** Fill an open floor cell with a throwaway block from the inventory. */
   const bridge = async (cell: Pos): Promise<boolean> => {
     const inv = await rt.body.inventory();
@@ -411,6 +426,10 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
           leg++;
         }
       } else stepsInLeg++;
+      if (opts.stopAtLava && tunnel % 4 === 0) {
+        const lava = await lavaInSight();
+        if (lava) return summary(`lava in sight at ${fmtPos(lava)}: cast_portal can use it from here`);
+      }
       // Exposed ore in a cave the tunnel opened into: fetch the close ones, then come back.
       if (tunnel % 8 === 0) {
         let said = "";

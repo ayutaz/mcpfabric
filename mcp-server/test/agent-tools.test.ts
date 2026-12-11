@@ -295,6 +295,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // a worn pickaxe stops the job before it breaks
     world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1, damage: 125, maxDamage: 131 });
     assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, waitSeconds: 30 }), /\[failed\][\s\S]*nearly worn out \(6 uses left\)/);
+    // stopAtLava: ends when a lava lake comes into sight (cast_portal needs lava in sight)
+    world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1 });
+    world.blocks.delete("10,57,12");
+    world.set({ x: 10, y: 56, z: 12 }, "minecraft:lava[level=0]");
+    const lava = await tool("branch_mine", { ores: ["iron_ore"], count: 5, y: 56, stopAtLava: true, waitSeconds: 50 });
+    assert.match(lava, /\[done\][\s\S]*lava in sight at 10 56 12: cast_portal can use it from here/);
     assert.equal(world.count("minecraft:raw_iron"), 2);
     assert.equal(world.player.y, 56);
     // never straight down: every step down was also a step east
