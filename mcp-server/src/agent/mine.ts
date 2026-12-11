@@ -102,8 +102,13 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     const after = await rt.body.itemCounts();
     const gained: Record<string, number> = {};
     for (const [id, n] of Object.entries(after)) if (n - (before[id] ?? 0) > 0) gained[id] = n - (before[id] ?? 0);
-    return `${why}: ${down} blocks down to y ${feet.y}, ${tunnel} blocks of tunnel; broke ${ores}/${opts.count} ${ids.map(shortId).join("/")} at ${fmtPos(feet)}; inventory +${fmtItems(gained) || "nothing"}${notes.length ? `\n${notes.slice(-4).join("; ")}` : ""}`;
+    const steps = stats.walker + stats.hand;
+    const pace = steps > 0 ? `; ${steps} steps (${stats.walker} dug by the walker, ${stats.hand} by hand), ${(stats.stepMs / steps / 1000).toFixed(1)} s each, ${(stats.wallMs / 1000).toFixed(0)} s on ore` : "";
+    return `${why}: ${down} blocks down to y ${feet.y}, ${tunnel} blocks of tunnel; broke ${ores}/${opts.count} ${ids.map(shortId).join("/")} at ${fmtPos(feet)}; inventory +${fmtItems(gained) || "nothing"}${pace}${notes.length ? `\n${notes.slice(-4).join("; ")}` : ""}`;
   };
+
+  /** Where a job's time goes: steps by the walker or by hand, and mining ore (12-11: steps took 3 to 10 s). */
+  const stats = { walker: 0, hand: 0, stepMs: 0, wallMs: 0 };
 
   /** Break one cell until it stays air (gravel and sand fall back in). */
   let lastMiss = "";
@@ -266,6 +271,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
   /** One step forward (and one down while above the level). false: blocked this way, turn. */
   const step = async (descend: boolean): Promise<boolean> => {
+    const t0 = Date.now();
     const d = DIRS[ORDER[dirIdx]!]!;
     const ahead = add(feet, d);
     const target = descend ? up(ahead, -1) : ahead;
@@ -318,7 +324,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     feet = target;
     if (descend) down++;
     else tunnel++;
+    stats[walked ? "walker" : "hand"]++;
+    stats.stepMs += Date.now() - t0;
+    const t1 = Date.now();
     await mineWalls(cells);
+    stats.wallMs += Date.now() - t1;
     // A torch on the floor behind every 10 steps, while there are any (mobs spawn in the dark).
     if (++sinceTorch >= 10 && (await rt.body.itemCounts())[TORCH]) {
       sinceTorch = 0;
