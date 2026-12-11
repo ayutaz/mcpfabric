@@ -173,6 +173,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       if (b.air || (b.height ?? 1) === 0) return true;
       if (HAZARD.test(b.id ?? "")) return false;
       if (b.canHarvest === false && (b.hardness ?? 0) < 0) return false; // bedrock
+      if (await creeperClose()) await defend();
       if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot);
       await rt.body.lookAt(centerOf(cell));
       await rt.body.breakBlock(cell);
@@ -314,7 +315,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         await rt.body.navStop().catch(() => undefined);
         throw new JobFailure(`stopped for safety: health ${s.health.toFixed(0)}/20 (limit ${minHealth}) — retreat, eat or heal first; ${await summary("stopped")}`);
       }
-      if (poll % 4 === 3 && (await threatened())) {
+      // A creeper every poll (at 2x its 1.5 s fuse is 0.75 s), other mobs every fourth.
+      if ((await creeperClose()) || (poll % 4 === 3 && (await threatened()))) {
         await rt.body.navStop().catch(() => undefined);
         await defend();
         return at(cell);
@@ -335,6 +337,12 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   };
 
   /** A hostile mob close by, at about the tunnel's height (not a creeper: fighting it only sets it off). */
+  /**
+   * A creeper within 7 blocks. On 12-11 one blew up the staircase at y 41 and the player fell 27 blocks to its death:
+   * checked only between steps and every fourth poll, the job never saw it coming.
+   */
+  const creeperClose = async (): Promise<boolean> =>
+    (await rt.body.entities(8, ["hostile"]).catch(() => [])).some((m) => /creeper/.test(m.type) && m.distance <= 7);
   const threatened = async (): Promise<boolean> => {
     const mobs = await rt.body.entities(8, ["hostile"]).catch(() => []);
     return mobs.some((m) => m.distance <= (/creeper/.test(m.type) ? 5 : 6) && !PROVOKABLE.test(m.type));
@@ -347,7 +355,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    */
   const defend = async (): Promise<void> => {
     const mobs = await rt.body.entities(8, ["hostile"]).catch(() => []);
-    const creeper = mobs.find((m) => /creeper/.test(m.type) && m.distance <= 5);
+    const creeper = mobs.find((m) => /creeper/.test(m.type) && m.distance <= 7);
     if (creeper) {
       const me = await rt.body.self();
       const d = Math.max(0.5, Math.hypot(me.x - creeper.x, me.z - creeper.z));

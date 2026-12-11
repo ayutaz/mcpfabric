@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format is based on
 - `branch_mine` digs by hand for the next 12 steps after the walker misses two steps in a row, instead of waiting
   22 s for it on every step.
 - `branch_mine` fights hostile mobs within 6 blocks with the sword before digging on (radius 5, no long chases),
-  backs away from a creeper within 5 blocks, stops for safety when a fight leaves it at health 12 or less with food
+  backs away from a creeper within 7 blocks (looked for on every poll of a dig and before every hand break), stops for safety when a fight leaves it at health 12 or less with food
   below 18, and at `minHealth` while a dig is still running (it only checked between steps).
 - `branch_mine` `stopAtLava` option: ends as soon as a lava source is in sight, or lava behind a wall of the
   tunnel turns it, and says where (to pass to `cast_portal` as `lava`); digs with the best pickaxe meanwhile.
