@@ -672,6 +672,21 @@ test("a hunt for fish goes to one seen further off", async () => {
   }
 });
 
+test("a long hunt for meat turns to a shoal seen on the way after three empty legs", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:stone_sword", 1, 0);
+    for (const [i, dx] of [12, 16, 20].entries()) world.mobs.push({ uuid: `s${i}`, type: "minecraft:salmon", kind: "passive", x: dx + 0.5, y: 64, z: 0.5, health: 3 });
+    const out = await tool("fight", { types: ["cow", "pig"], radius: 8, seek: 8, maxSeconds: 120, waitSeconds: 50 });
+    assert.match(out, /no cow\/pig found: going after the 3 salmon\/cod seen on the way instead/);
+    assert.ok(!/leg 5/.test(out), "did not walk the other legs first");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a long walk started underground climbs out first", async () => {
   const h = setup();
   try {

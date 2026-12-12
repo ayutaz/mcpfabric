@@ -1579,6 +1579,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let legs = 0;
   let fishOnly = !!types && types.length > 0 && types.every((t) => FISH.test(t));
   let toFish = false;
+  /** A hunt for meat that finds none goes on after the fish seen on the way (not one for wool alone). */
+  const goFishing = (enough: number): boolean => {
+    if (toFish || fishSeen.size < enough || !types || !types.every((t) => ANIMAL.test(t)) || !types.some((t) => !/sheep/.test(t))) return false;
+    toFish = true;
+    fishOnly = true;
+    ctx.log(`no ${types.map(shortId).join("/")} found: going after the ${fishSeen.size} salmon/cod seen on the way instead`);
+    types = ["minecraft:salmon", "minecraft:cod"];
+    legs = 0;
+    quietSince = 0;
+    return true;
+  };
   /** Fish seen on the way while hunting land animals (the legs turn away from water, so look at every stop). */
   const fishSeen = new Map<string, { type: string; at: Pos }>();
   const lookForFish = async () => {
@@ -1655,6 +1666,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         if (Date.now() - quietSince > 1500 && types && !fishOnly && legs < (opts.seek ?? 0)) {
           legs++;
           if (types.every((t) => ANIMAL.test(t))) await lookForFish();
+          // Three empty legs and a shoal seen: do not walk the rest first (12-12: an 8-leg hunt was cut off by the
+          // night after four minutes, before it ever turned to the fish, night after night).
+          if (legs > FISH_AFTER_LEGS && goFishing(3)) continue;
           // Animals live on the surface: climb out first. On 12-11 a hunt started at y 26 walked its legs through
           // caves at y 16 to 21, fought skeletons and zombies there and the player died.
           let here = await rt.body.self();
@@ -1733,15 +1747,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             await lookForFish();
             // A hunt for meat that found none goes on after the fish instead (12-12: an hour on the food stage, the
             // model told of salmon after every hunt but only twice went after them).
-            if (!toFish && fishSeen.size > 0 && types.some((t) => !/sheep/.test(t))) {
-              toFish = true;
-              fishOnly = true;
-              types = ["minecraft:salmon", "minecraft:cod"];
-              legs = 0;
-              quietSince = 0;
-              ctx.log(`no ${(opts.types ?? []).map((t) => shortId(fullId(t))).join("/")} found: going after the ${fishSeen.size} salmon/cod seen on the way instead`);
-              continue;
-            }
+            if (goFishing(1)) continue;
             const fish = [...fishSeen.values()];
             if (fish.length > 0) {
               const kinds = [...new Set(fish.map((e) => shortId(e.type)))];
@@ -1788,6 +1794,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 const FISH = /^minecraft:(salmon|cod)$/;
 /** How many times a hunt for fish goes after one seen further off (or `seek`, if more). */
 const FISH_LEGS = 4;
+/** Empty legs of a hunt for meat after which a shoal seen on the way is worth more. */
+const FISH_AFTER_LEGS = 3;
 /** Mobs whose middle is well under a block up. */
 const SMALL_MOB = /^minecraft:(salmon|cod|tropical_fish|pufferfish|chicken|rabbit|silverfish|endermite)$/;
 
