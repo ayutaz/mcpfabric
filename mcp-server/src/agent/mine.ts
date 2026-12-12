@@ -486,6 +486,17 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    * jobs in twenty minutes ended "blocked on every side" that way, the stone next to the tunnel unreachable. Walk
    * back, else dig back, else go on from where the player stands.
    */
+  /**
+   * Where the player is when it is not on the tunnel: on 12-12 three jobs ended "blocked on every side" with every
+   * cell next to the tunnel "out_of_reach after 0 ticks", each after digging a whole stone pickaxe's worth of blocks.
+   */
+  const whereIs = async (): Promise<string> => {
+    const s = await rt.body.self();
+    if (await at(feet)) return "";
+    const cell = { x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) };
+    return ` (the player is at ${fmtPos(cell)}, ${s.inWater ? "in water" : s.onGround ? "on ground" : "in the air"}, not on the tunnel at ${fmtPos(feet)})`;
+  };
+
   const backOnFeet = async (): Promise<void> => {
     const s = await rt.body.self();
     if (!s.onGround || (await at(feet))) return;
@@ -618,7 +629,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
     if (opts.stopAtLava && lavaMet) return lavaAhead();
     dirIdx = (dirIdx + 1) % 4;
-    if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side on the way down"));
+    if (++blocked >= 4) throw new JobFailure(await summary(`blocked on every side on the way down${await whereIs()}`));
   }
   if (opts.descendOnly) return summary("down");
 
@@ -681,7 +692,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     // Blocked: start the next leg early, the other way round.
     stepsInLeg = legLength;
     sideSteps = -1;
-    if (++blocked >= 4) throw new JobFailure(await summary("blocked on every side"));
+    if (++blocked >= 4) throw new JobFailure(await summary(`blocked on every side${await whereIs()}`));
   }
   return summary("done");
 }
