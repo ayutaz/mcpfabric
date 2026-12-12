@@ -61,6 +61,8 @@ final class ShelterReflex {
 	private static final int SEARCH_RADIUS = 12;
 	/** Searched again when nothing within SEARCH_RADIUS will do. */
 	private static final int SEARCH_RADIUS_WIDE = 28;
+	/** Searched last when the player is in the water and nothing within SEARCH_RADIUS_WIDE will do. */
+	private static final int SEARCH_RADIUS_WATER = 56;
 	private static final int SEARCH_UP = 3;
 	/** Down to the ground from a tree canopy (the benchmark world spawns on a dark oak forest roof). */
 	private static final int SEARCH_DOWN = 14;
@@ -225,6 +227,12 @@ final class ShelterReflex {
 		// evening followed "no_site" a few blocks off a shore.
 		if (found.isEmpty()) {
 			found = ShelterSite.find(new LevelNavWorld(level, p), pos(p.blockPosition()), SEARCH_RADIUS_WIDE,
+					SEARCH_UP, SEARCH_DOWN, BotController.throwawaySlot(p) >= 0, q -> givesBlock(level, p, q));
+		}
+		// Out in open water nothing may be within 28 blocks: on 12-12 the player was killed by a drowned at night after
+		// four "no_site" 30 to 40 blocks off land. Swim to the nearest shore further off.
+		if (found.isEmpty() && p.isInWater()) {
+			found = ShelterSite.find(new LevelNavWorld(level, p), pos(p.blockPosition()), SEARCH_RADIUS_WATER,
 					SEARCH_UP, SEARCH_DOWN, BotController.throwawaySlot(p) >= 0, q -> givesBlock(level, p, q));
 		}
 		// Digging takes seconds: sites next to a monster (often waiting at the spawn) go last.

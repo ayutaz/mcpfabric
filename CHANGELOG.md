@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format is based on
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks
   away were forgotten by the next session, which set off to mine more.
+- In the water, the night shelter reflex looks for a shore up to 56 blocks off before it gives up: a drowned killed
+  the player after four "no_site" results 30 to 40 blocks off land.
 - The night shelter reflex searches again out to 28 blocks when nothing within 12 will do: out on the water or on
   a sand bar it ended `no_site` a few blocks off a shore, and the player died twice in one evening.
 - `craft_item` down a hole whose walls are sand puts the crafting table on the rim, one or two blocks up: three
