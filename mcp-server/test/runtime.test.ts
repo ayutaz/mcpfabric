@@ -163,6 +163,18 @@ test("craft_item crafts intermediates, makes and places a crafting table, and us
   assert.match(again, /\[done\]/, "2×2 recipes work with no screen open");
 });
 
+test("craft_item does not walk to a table far below: it makes its own", async () => {
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  world.set({ x: 3, y: 42, z: 1 }, "minecraft:crafting_table");
+  world.give("minecraft:oak_log", 3, 0);
+  const { tool } = setup(world);
+  const pick = await tool("craft_item", { item: "wooden_pickaxe", waitSeconds: 30 });
+  assert.match(pick, /\[done\]/);
+  assert.match(pick, /placed crafting_table at/, "a table was made and placed beside the player");
+  assert.ok(world.player.y > 60, "did not go down to the table below");
+});
+
 test("plan_craft points at remembered storage for missing items", async () => {
   const world = new FakeWorld();
   world.recipes = vanillaRecipes();

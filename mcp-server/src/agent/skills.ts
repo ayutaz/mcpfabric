@@ -863,11 +863,17 @@ export async function openContainerAt(rt: AgentRuntime, ctx: JobContext, pos: Po
 const isCraftingMenu = (st: ContainerState) => st.open && (st.type ?? "").endsWith("crafting");
 const TABLE = "minecraft:crafting_table";
 
+/**
+ * A table worth walking to: within 32 blocks and about level with the player. On 12-12 a craft walked to a table 22
+ * blocks below, down into a cave, and a skeleton shot the player dead on the way.
+ */
+const tableNearby = (b: Pos, at: Pos) => distance(b, at) <= 32 && Math.abs(b.y - at.y) <= 4;
+
 /** Is there a crafting table within 32 blocks, or one in the inventory to place? */
 async function tableAvailable(rt: AgentRuntime): Promise<boolean> {
   if (((await rt.body.itemCounts())[TABLE] ?? 0) > 0) return true;
   const { scan, at } = await rt.observe({ radius: 2, find: [TABLE], findLimit: 4 });
-  return (scan.found ?? []).some((b) => distance(b, at) <= 32);
+  return (scan.found ?? []).some((b) => tableNearby(b, at));
 }
 
 /** Put `item` into the selected hotbar slot, moving it from the main inventory if needed. */
@@ -947,11 +953,11 @@ async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<Pos
   if (isCraftingMenu(st)) return;
   if (st.open) await rt.body.containerClose();
   const { scan, at } = await rt.observe({ radius: 2, find: [TABLE], findLimit: 8 });
-  let table: Pos | undefined = (scan.found ?? []).sort((a, b) => distance(a, at) - distance(b, at))[0];
-  if (!table || distance(table, at) > 32) {
+  let table: Pos | undefined = (scan.found ?? []).filter((b) => tableNearby(b, at)).sort((a, b) => distance(a, at) - distance(b, at))[0];
+  if (!table) {
     const counts = await rt.body.itemCounts();
     if (!counts[TABLE]) {
-      throw new JobFailure("this recipe needs a crafting table: none within 32 blocks and none in the inventory (craft one from 4 planks)");
+      throw new JobFailure("this recipe needs a crafting table: none within 32 blocks at about your level and none in the inventory (craft one from 4 planks)");
     }
     table = await placeNextToPlayer(rt, ctx, TABLE);
     placed = table;
