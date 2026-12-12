@@ -960,6 +960,7 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
     .sort((a, b) => b.slot - a.slot)
     .filter((it) => JUNK.test(it.id) || (BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2));
   const thrown: Record<string, number> = {};
+  if (extra.length) await faceOpenSide(rt);
   for (const it of extra) {
     if (free >= want) break;
     await rt.body.dropSlot(it.slot);
@@ -967,6 +968,38 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
     free++;
   }
   if (Object.keys(thrown).length) ctx.log(`inventory full: threw away ${fmtItems(thrown)}`);
+}
+
+/**
+ * Look along the longest open run beside the player before throwing things away, slightly up. A stack thrown at a
+ * tunnel wall bounces back to the feet and is picked up again a second later: on 12-12 four furnace crafts in a
+ * branch-mine tunnel each threw 128 to 192 cobblestone and failed on a full inventory.
+ */
+async function faceOpenSide(rt: AgentRuntime): Promise<void> {
+  const self = await rt.body.self();
+  const feet = { x: Math.floor(self.x), y: Math.floor(self.y + 0.01), z: Math.floor(self.z) };
+  const dirs = [
+    { x: 1, z: 0 },
+    { x: -1, z: 0 },
+    { x: 0, z: 1 },
+    { x: 0, z: -1 },
+  ];
+  const cells = dirs.flatMap((d) => [1, 2, 3, 4].flatMap((k) => [0, 1].map((dy) => ({ x: feet.x + d.x * k, y: feet.y + dy, z: feet.z + d.z * k }))));
+  let probes: BlockProbe[];
+  try {
+    probes = await rt.body.blocks(cells);
+  } catch {
+    return;
+  }
+  const open = (b: BlockProbe | undefined) => !!b && b.loaded && (b.air === true || (b.height ?? 1) === 0);
+  let best = { run: 0, d: dirs[0]! };
+  dirs.forEach((d, i) => {
+    let run = 0;
+    for (let k = 0; k < 4 && open(probes[i * 8 + k * 2]) && open(probes[i * 8 + k * 2 + 1]); k++) run++;
+    if (run > best.run) best = { run, d };
+  });
+  if (best.run === 0) return;
+  await rt.body.lookAt({ x: feet.x + 0.5 + best.d.x * 6, y: feet.y + 2.5, z: feet.z + 0.5 + best.d.z * 6 }).catch(() => undefined);
 }
 
 /** Move whatever is left in the crafting grid back into the inventory. */

@@ -834,6 +834,24 @@ test("craft_item takes \"bed\" as the bed of the wool carried", async () => {
   }
 });
 
+test("a full inventory is thrown out along the open side of a tunnel", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    for (const y of [64, 65]) for (const p of [{ x: 1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]) world.set({ ...p, y }, "minecraft:stone");
+    world.set({ x: -3, y: 64, z: 0 }, "minecraft:gravel");
+    world.give("minecraft:gravel", 5, 0);
+    for (let slot = 1; slot < 36; slot++) world.give(slot % 2 ? "minecraft:diorite" : "minecraft:cobblestone", 64, slot);
+    world.looks.length = 0;
+    await tool("collect_blocks", { blocks: ["gravel"], count: 1, waitSeconds: 30 });
+    const first = world.looks[0];
+    assert.ok(first && first.x < -3 && Math.abs(first.z - 0.5) < 0.01 && first.y > 65, `looked toward -x and up first: ${JSON.stringify(first)}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect marks a remembered spot gone when none is left there", async () => {
   const h = setup();
   try {
