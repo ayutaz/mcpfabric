@@ -40,8 +40,8 @@ All notable changes to this project are documented here. The format is based on
   crafts failed in half an hour with "found no free spot" in night shelters dug into a beach.
 - `craft_item` only walks to a crafting table about level with the player (within 4 blocks up or down); otherwise it
   places or makes its own: a craft walked to a table 22 blocks below, down into a cave, and the player was shot dead.
-- `travel_to` climbs out first when a walk of more than 16 blocks to the surface starts underground in the
-  Overworld: four deaths came from walks of 25 to 820 blocks that went on through caves among zombies, skeletons
+- `travel_to` climbs out first when a walk of more than 16 blocks to the surface (or more than 96 blocks to a
+  target deep down, such as a portal cast at y -52) starts underground in the Overworld: four deaths came from walks of 25 to 820 blocks that went on through caves among zombies, skeletons
   and spiders.
 - A `fight` hunt for land animals that finds none names the salmon or cod it saw in the water on the way and the
   nearest spot, and

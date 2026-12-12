@@ -261,6 +261,8 @@ function noRouteHint(moves: Required<NavMoves>): string {
  * blocks from y 43 up to the surface went through a cave, past a zombie and a skeleton, and the player died.
  */
 const CLIMB_FIRST = 16;
+/** Beyond this (blocks, level) a walk that starts underground climbs out even toward a target deep down. */
+const CLIMB_FAR = 96;
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
@@ -284,7 +286,10 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     };
     const here = surfaceAt(first);
     const there = surfaceAt(target);
-    if (here != null && first.y < here - 8 && (there == null || target.y >= there - 8)) {
+    // Also toward a target deep down but far off (the portal R2 cast at y -52, 700 blocks away): walk the surface to
+    // above it, and the staircase near the end takes the player down.
+    const far = horizontalDistance(first, target) > CLIMB_FAR;
+    if (here != null && first.y < here - 8 && (far || there == null || target.y >= there - 8)) {
       ctx.log(`underground (y ${Math.floor(first.y)}, surface about y ${here}) with ${fmtDistance(horizontalDistance(first, target))} to go: climbing out first`);
       try {
         ctx.log(await digUp(rt, ctx, { minHealth }));

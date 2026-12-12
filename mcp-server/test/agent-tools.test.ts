@@ -690,6 +690,25 @@ test("a long hunt for meat turns to a shoal seen on the way after three empty le
   }
 });
 
+test("a far walk from underground to a target deep down climbs out first too", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    for (let y = 51; y <= 62; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    world.player.y = 50;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 0, cz: 0, y: 64 }, { cx: 12, cz: 0, y: 64 }]);
+    const out = await tool("travel_to", { x: 200, y: 20, z: 0, waitSeconds: 1 });
+    await new Promise((r) => setTimeout(r, 1500));
+    const st = await tool("job_status", { waitSeconds: 0 });
+    assert.match(out + st, /underground \(y 50, surface about y 64\) with \d+ ?m to go: climbing out first/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a long walk started underground climbs out first", async () => {
   const h = setup();
   try {
