@@ -29,6 +29,12 @@ export interface MineOptions {
   stopAtLava?: boolean;
   /** Only dig the staircase down to `y`, then return (travel_to uses it to reach a place far below). */
   descendOnly?: boolean;
+  /**
+   * Keep the staircase down within `radius` blocks (each axis) of this column, turning clockwise at its edge: a
+   * square spiral. 12-13: a staircase 79 blocks down to a furnace 6 blocks to the side ran 65 blocks past it, and
+   * the way back from there found no route.
+   */
+  around?: { x: number; z: number; radius: number };
 }
 
 const REACH = 4.5;
@@ -651,6 +657,14 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     await ensurePick();
     const wornDown = await wearStop();
     if (wornDown) throw new JobFailure(await summary(wornDown));
+    if (opts.around) {
+      const off = (p: Pos) => Math.max(Math.abs(p.x - opts.around!.x), Math.abs(p.z - opts.around!.z));
+      for (let k = 0; k < 3; k++) {
+        const next = add(feet, DIRS[ORDER[dirIdx]!]!);
+        if (off(next) <= opts.around.radius || off(next) < off(feet)) break;
+        dirIdx = (dirIdx + 1) % 4;
+      }
+    }
     ctx.progress(`staircase down: y ${feet.y} → ${level}, heading ${ORDER[dirIdx]}; ${ores}/${opts.count} ores`);
     if (await step(true)) {
       blocked = 0;

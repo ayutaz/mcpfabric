@@ -627,6 +627,29 @@ test("travel_to digs a staircase down when the walker finds no path down", async
   }
 });
 
+test("travel_to spirals its staircase down around the target instead of running past it", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.noPathDown = true;
+    for (let x = -30; x <= 30; x++) for (let z = -30; z <= 30; z++) for (let y = 30; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:stone_pickaxe", 1, 1).give("minecraft:cobblestone", 16, 2);
+    let out = await tool("travel_to", { x: 3, y: 36, z: 0, waitSeconds: 50 });
+    for (let k = 0; k < 10 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /digging a staircase down to y 36/);
+    let far = 0;
+    for (let x = -30; x <= 30; x++) for (let z = -30; z <= 30; z++) for (let y = 36; y <= 63; y++) {
+      if (world.blocks.get(`${x},${y},${z}`) !== "minecraft:stone") far = Math.max(far, Math.abs(x - 3), Math.abs(z));
+    }
+    assert.ok(far <= 5, `dug at most a few blocks to the side of the target (${far}): ${out}`);
+    assert.match(out, /\[done\][\s\S]*arrived near 3 36 0/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("travel_to says why the staircase down stopped", async () => {
   const h = setup();
   try {

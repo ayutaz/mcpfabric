@@ -263,6 +263,8 @@ function noRouteHint(moves: Required<NavMoves>): string {
 const CLIMB_FIRST = 16;
 /** Beyond this (blocks, level) a walk that starts underground climbs out even toward a target deep down. */
 const CLIMB_FAR = 96;
+/** How far to the side of the target travel_to's staircase down may wander (it spirals around the column). */
+const STAIR_RADIUS = 3;
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
@@ -333,7 +335,9 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
         ctx.log(`no path down to ${fmtPos(target)}: digging a staircase down to y ${target.y}, heading ${direction}`);
         try {
           const { branchMine } = await import("./mine.js");
-          ctx.log(await branchMine(rt, ctx, { ores: ["coal_ore"], count: 1, y: target.y, direction, descendOnly: true, maxSeconds: 600, minHealth }));
+          // A spiral around the target's column: a straight staircase ends as far to the side as it went down.
+          const around = { x: Math.floor(target.x), z: Math.floor(target.z), radius: STAIR_RADIUS };
+          ctx.log(await branchMine(rt, ctx, { ores: ["coal_ore"], count: 1, y: target.y, direction, descendOnly: true, around, maxSeconds: 600, minHealth }));
         } catch (err) {
           if (!(err instanceof JobFailure)) throw err;
           // Keep why each side was turned from (the notes after the first line): on 12-12 the log cut them off and

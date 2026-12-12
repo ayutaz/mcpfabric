@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format is based on
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks
   away were forgotten by the next session, which set off to mine more.
+- `travel_to`'s staircase down to a place far below spirals around the target's column (3 blocks to each side)
+  instead of running straight: one 79 blocks down to a furnace 6 blocks to the side ended 65 blocks past it, and
+  the way back from there found no route.
 - The path planner cuts a step into a bank from the surface of water, so a pool whose banks stand two blocks over
   the water is no longer a trap: the player sat in one for 12 minutes twice, and the shelter reflex found sites
   around it but no path to any.
