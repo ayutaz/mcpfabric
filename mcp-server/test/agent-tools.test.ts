@@ -655,6 +655,22 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a hunt for fish goes to one seen further off", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:stone_sword", 1, 0);
+    world.mobs.push({ uuid: "s1", type: "minecraft:salmon", kind: "passive", x: 30.5, y: 64, z: 0.5, health: 3 });
+    const out = await tool("fight", { types: ["salmon"], radius: 12, maxSeconds: 40, waitSeconds: 50 });
+    assert.match(out, /\[done\]/);
+    assert.ok(world.calls.includes("attack:s1"), "went over and hit the salmon");
+    assert.ok(!world.mobs.some((m) => m.uuid === "s1"), "the salmon was killed");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a long walk started underground climbs out first", async () => {
   const h = setup();
   try {

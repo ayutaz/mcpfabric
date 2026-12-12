@@ -1577,6 +1577,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let hits = 0;
   let gone = 0;
   let legs = 0;
+  const fishOnly = !!types && types.length > 0 && types.every((t) => FISH.test(t));
   /** Fish seen on the way while hunting land animals (the legs turn away from water, so look at every stop). */
   const fishSeen = new Map<string, { type: string; at: Pos }>();
   const lookForFish = async () => {
@@ -1614,7 +1615,28 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       }
       if (mobs.length === 0) {
         quietSince ||= Date.now();
-        if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
+        // Fish swim off: a hunt named for them that sees none in range goes to the nearest one within 48 (12-12: four
+        // hunts for salmon ended "no salmon within 16" in two seconds, with salmon seen 20 to 40 blocks away).
+        if (Date.now() - quietSince > 1500 && fishOnly && legs < Math.max(opts.seek ?? 0, FISH_LEGS)) {
+          legs++;
+          const fish = (await rt.body.entities(48, ["passive"]).catch(() => [] as NearbyEntity[]))
+            .filter((e) => types!.includes(e.type))
+            .sort((a, b) => a.distance - b.distance)[0];
+          if (fish) {
+            const to = { x: Math.round(fish.x), y: Math.round(fish.y), z: Math.round(fish.z) };
+            ctx.progress(`no ${types!.map(shortId).join("/")} within ${radius}: going to the ${shortId(fish.type)} at ${fmtPos(to)} (leg ${legs})`);
+            try {
+              await travel(rt, ctx, to, { reach: 3, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            } catch (err) {
+              if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+              ctx.log(`leg ${legs} toward the ${shortId(fish.type)} at ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+            }
+            quietSince = 0;
+            continue;
+          }
+          legs = Math.max(opts.seek ?? 0, FISH_LEGS);
+        }
+        if (Date.now() - quietSince > 1500 && types && !fishOnly && legs < (opts.seek ?? 0)) {
           legs++;
           if (types.every((t) => ANIMAL.test(t))) await lookForFish();
           // Animals live on the surface: climb out first. On 12-11 a hunt started at y 26 walked its legs through
@@ -1737,6 +1759,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 
 /** Fish that drop food. */
 const FISH = /^minecraft:(salmon|cod)$/;
+/** How many times a hunt for fish goes after one seen further off (or `seek`, if more). */
+const FISH_LEGS = 4;
 /** Mobs whose middle is well under a block up. */
 const SMALL_MOB = /^minecraft:(salmon|cod|tropical_fish|pufferfish|chicken|rabbit|silverfish|endermite)$/;
 

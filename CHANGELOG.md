@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- A `fight` for salmon or cod with none in range goes after the nearest one seen within 48 blocks (at least four
+  times): four hunts for salmon ended in two seconds with salmon 20 to 40 blocks away.
 - `craft_item` only walks to a crafting table about level with the player (within 4 blocks up or down); otherwise it
   places or makes its own: a craft walked to a table 22 blocks below, down into a cave, and the player was shot dead.
 - `travel_to` climbs out first when a walk of more than 64 blocks to the surface starts underground in the
