@@ -1546,6 +1546,13 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let hits = 0;
   let gone = 0;
   let legs = 0;
+  /** Fish seen on the way while hunting land animals (the legs turn away from water, so look at every stop). */
+  const fishSeen = new Map<string, { type: string; at: Pos }>();
+  const lookForFish = async () => {
+    for (const e of await rt.body.entities(32, ["passive"]).catch(() => [] as NearbyEntity[])) {
+      if (FISH.test(e.type)) fishSeen.set(e.uuid, { type: e.type, at: { x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z) } });
+    }
+  };
   // One heading kept across calls (per world): legs a different way each time circled around a spawn whose
   // animals were all eaten (12-11: three hunts of six legs, 0 animals). Straight on reaches new land.
   const world = opts.seek ? await rt.world() : "";
@@ -1578,6 +1585,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         quietSince ||= Date.now();
         if (Date.now() - quietSince > 1500 && types && legs < (opts.seek ?? 0)) {
           legs++;
+          if (types.every((t) => ANIMAL.test(t))) await lookForFish();
           // Animals live on the surface: climb out first. On 12-11 a hunt started at y 26 walked its legs through
           // caves at y 16 to 21, fought skeletons and zombies there and the player died.
           let here = await rt.body.self();
@@ -1653,10 +1661,13 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           // in the water beside the village): say so, so the next hunt can name them.
           let fishNote = "";
           if (types && types.every((t) => ANIMAL.test(t))) {
-            const fish = (await rt.body.entities(32, ["passive"]).catch(() => [])).filter((e) => FISH.test(e.type));
+            await lookForFish();
+            const fish = [...fishSeen.values()];
             if (fish.length > 0) {
-              const kinds = [...new Set(fish.map((e) => shortId(e.type)))].join("/");
-              fishNote = `; ${fish.length} ${kinds} in the water within 32 (fight types ${JSON.stringify([...new Set(fish.map((e) => shortId(e.type)))])} for raw fish to cook)`;
+              const kinds = [...new Set(fish.map((e) => shortId(e.type)))];
+              const here = await rt.body.self();
+              const near = fish.sort((a, b) => horizontalDistance(a.at, here) - horizontalDistance(b.at, here))[0]!;
+              fishNote = `; saw ${fish.length} ${kinds.join("/")} in the water on the way, nearest at ${fmtPos(near.at)} (a sword kills them: fight types ${JSON.stringify(kinds)} there, then cook the raw fish)`;
             }
           }
           return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}${fishNote}`);
