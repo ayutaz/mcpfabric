@@ -908,7 +908,7 @@ export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
 }
 
 /** Place a block from the inventory on free ground next to the player. */
-async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string): Promise<Pos> {
+async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false): Promise<Pos> {
   const self = await rt.body.self();
   const fx = Math.floor(self.x);
   const fy = Math.floor(self.y);
@@ -974,7 +974,42 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
     if (!at.loaded || !at.air || !ground(below)) continue;
     if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
   }
-  throw new JobFailure(`found no free spot next to you to place ${shortId(item)}`);
+  // Swimming: water all round and nothing to set it on. Step onto the nearest dry ground and try there (12-13: three
+  // crafts in a minute failed in a river, and the model swam about between them).
+  if (!ashore && self.inWater) {
+    const land = await dryGroundNear(rt, self, 6);
+    if (land) {
+      ctx.log(`in water: stepping onto land at ${fmtPos(land)} to place ${shortId(item)}`);
+      await travel(rt, ctx, land, { reach: 1 });
+      return placeNextToPlayer(rt, ctx, item, true);
+    }
+  }
+  const wet = self.inWater ? " (you are in water: get onto land first)" : "";
+  throw new JobFailure(`found no free spot next to you to place ${shortId(item)}${wet}`);
+}
+
+/** The nearest cell within `radius` blocks (and 1 up or down) a player can stand in on dry ground, or null. */
+async function dryGroundNear(rt: AgentRuntime, at: Pos, radius: number): Promise<Pos | null> {
+  const fx = Math.floor(at.x);
+  const fy = Math.floor(at.y);
+  const fz = Math.floor(at.z);
+  const cells: Pos[] = [];
+  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (const dy of [0, 1, -1]) {
+    if (dx === 0 && dz === 0) continue;
+    const x = fx + dx, y = fy + dy, z = fz + dz;
+    cells.push({ x, y: y - 1, z }, { x, y, z }, { x, y: y + 1, z });
+  }
+  const probes = await rt.body.blocks(cells);
+  let best: Pos | null = null;
+  let bestD = Infinity;
+  for (let i = 0; i < probes.length; i += 3) {
+    const [below, feet, head] = [probes[i]!, probes[i + 1]!, probes[i + 2]!];
+    if (!below.loaded || below.air || !below.id || /water|lava|magma|leaves/.test(below.id) || !feet.air || !head.air) continue;
+    const c = cells[i + 1]!;
+    const d = Math.hypot(c.x - fx, c.z - fz) + Math.abs(c.y - fy) * 0.5;
+    if (d < bestD) [best, bestD] = [c, d];
+  }
+  return best;
 }
 
 /** Make sure a crafting table menu is open, walking to (or placing) a table if needed. Returns the table it placed. */

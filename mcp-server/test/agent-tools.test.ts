@@ -501,6 +501,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const pick = await tool("craft_item", { item: "stone_pickaxe", waitSeconds: 30 });
     assert.match(pick, /\[done\][\s\S]*placed crafting_table at/);
     assert.equal(world.count("minecraft:stone_pickaxe"), 1);
+    // swimming in a pond: water all round, dry grass 4 blocks east; it steps ashore and places the table there
+    world.slots.clear();
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      world.set({ x: dx, y: 62, z: dz }, "minecraft:water").set({ x: dx, y: 63, z: dz }, "minecraft:water").set({ x: dx, y: 64, z: dz }, "minecraft:water");
+    }
+    world.give("minecraft:crafting_table", 1).give("minecraft:cobblestone", 3).give("minecraft:stick", 2);
+    const wet = await tool("craft_item", { item: "stone_pickaxe", waitSeconds: 30 });
+    assert.match(wet, /in water: stepping onto land at -?\d+ 64 -?\d+/);
+    assert.match(wet, /\[done\][\s\S]*placed crafting_table at/);
+    world.set({ x: 0, y: 64, z: 0 }, "minecraft:air");
     // a full inventory: junk goes until three slots are free, the rest stays
     world.slots.clear();
     world.slots.set(0, { id: "minecraft:oak_planks", count: 2 });

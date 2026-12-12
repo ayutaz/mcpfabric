@@ -151,7 +151,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected, sleeping: this.sleeping };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
