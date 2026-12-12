@@ -1597,7 +1597,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const fishSeen = new Map<string, { type: string; at: Pos }>();
   const lookForFish = async () => {
     for (const e of await rt.body.entities(32, ["passive"]).catch(() => [] as NearbyEntity[])) {
-      if (FISH.test(e.type)) fishSeen.set(e.uuid, { type: e.type, at: { x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z) } });
+      if (FISH.test(e.type) && e.y >= SHALLOW_Y) fishSeen.set(e.uuid, { type: e.type, at: { x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z) } });
     }
   };
   // One heading kept across calls (per world): legs a different way each time circled around a spawn whose
@@ -1635,16 +1635,21 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         if (Date.now() - quietSince > 1500 && fishOnly && legs < Math.max(opts.seek ?? 0, FISH_LEGS)) {
           legs++;
           const fish = (await rt.body.entities(48, ["passive"]).catch(() => [] as NearbyEntity[]))
-            .filter((e) => types!.includes(e.type))
+            .filter((e) => types!.includes(e.type) && e.y >= SHALLOW_Y)
             .sort((a, b) => a.distance - b.distance)[0];
           if (fish) {
+            // A short swim, not a travel: the fish moves on, and a travel to one 12 blocks down went on for three
+            // minutes at "15m to 305 50 -139" (12-12). Look again after 20 seconds.
             const to = { x: Math.round(fish.x), y: Math.round(fish.y), z: Math.round(fish.z) };
-            ctx.progress(`no ${types!.map(shortId).join("/")} within ${radius}: going to the ${shortId(fish.type)} at ${fmtPos(to)} (leg ${legs})`);
+            ctx.progress(`no ${types!.map(shortId).join("/")} within ${radius}: swimming to the ${shortId(fish.type)} at ${fmtPos(to)} (leg ${legs})`);
             try {
-              await travel(rt, ctx, to, { reach: 3, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+              await rt.body.pathTo(to, { reachRadius: 2, sprint: true, timeoutSeconds: 15, allowSwim: true, allowDig: false, allowPillar: false });
+              await waitNavigation(rt, ctx, 20_000);
             } catch (err) {
-              if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
-              ctx.log(`leg ${legs} toward the ${shortId(fish.type)} at ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+              if (err instanceof JobFailure && err.message.startsWith("stopped for safety")) throw err;
+              ctx.log(`leg ${legs} toward the ${shortId(fish.type)} at ${fmtPos(to)}: ${String((err as Error).message ?? err).slice(0, 120)}`);
+            } finally {
+              await rt.body.navStop().catch(() => undefined);
             }
             quietSince = 0;
             continue;
@@ -1796,7 +1801,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 /** Fish that drop food. */
 const FISH = /^minecraft:(salmon|cod)$/;
 /** How many times a hunt for fish goes after one seen further off (or `seek`, if more). */
-const FISH_LEGS = 4;
+const FISH_LEGS = 8;
+/** Fish below this are too deep to swim down to and hit (sea level is 62). */
+const SHALLOW_Y = 57;
 /** Empty legs of a hunt for meat after which a shoal seen on the way is worth more. */
 const FISH_AFTER_LEGS = 3;
 /** Mobs whose middle is well under a block up. */

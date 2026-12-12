@@ -30,8 +30,8 @@ All notable changes to this project are documented here. The format is based on
 - A `fight` hunt for meat that finds no animals goes on after the salmon and cod it saw on the way, in the same job
   (after three empty legs once it has seen three or more): the model was told of the fish after every empty hunt
   but went after them only twice in an hour, and an eight-leg hunt was cut off by the night before it got to them.
-- A `fight` for salmon or cod with none in range goes after the nearest one seen within 48 blocks (at least four
-  times): four hunts for salmon ended in two seconds with salmon 20 to 40 blocks away.
+- A `fight` for salmon or cod with none in range swims a short way toward the nearest one seen within 48 blocks and
+  no deeper than y 57 (at least eight times; a travel to a fish 12 blocks down went on for three minutes): four hunts for salmon ended in two seconds with salmon 20 to 40 blocks away.
 - `craft_item` only walks to a crafting table about level with the player (within 4 blocks up or down); otherwise it
   places or makes its own: a craft walked to a table 22 blocks below, down into a cave, and the player was shot dead.
 - `travel_to` climbs out first when a walk of more than 16 blocks to the surface starts underground in the
