@@ -651,6 +651,38 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("branch_mine starts its staircase under land, not under the sea", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    const w = await rt.world();
+    rt.map.upsert(w, "minecraft:overworld", [
+      { cx: 0, cz: 0, y: undefined, biome: "minecraft:cold_ocean" },
+      { cx: 1, cz: 0, y: undefined, biome: "minecraft:cold_ocean" },
+      { cx: 2, cz: 0, y: 64, biome: "minecraft:plains" },
+      { cx: 9, cz: 0, y: 64, biome: "minecraft:plains" },
+    ]);
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, maxSeconds: 30, waitSeconds: 40 });
+    const log = rt.jobs.get()!.log.join(" / ");
+    assert.match(log, /the cold_ocean is over this spot: going to land at 40 64 8 \(plains\)/, log);
+    assert.ok(world.player.x > 30, `went toward the land first (x ${world.player.x})`);
+    // nothing mapped but sea: it says so instead of digging
+    rt.map.upsert(w, "minecraft:overworld", [{ cx: 2, cz: 0, y: undefined, biome: "minecraft:ocean" }, { cx: 9, cz: 0, y: undefined, biome: "minecraft:ocean" }]);
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, maxSeconds: 30, waitSeconds: 40 });
+    assert.match(out, /\[failed\][\s\S]*no land is mapped within 128 blocks/);
+    // deep down (under the sea floor) it digs where it is
+    world.player.y = 20;
+    await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 12, maxSeconds: 30, waitSeconds: 20 });
+    assert.ok(!rt.jobs.get()!.log.some((l) => /over this spot/.test(l)));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine goes down for lava with pickaxes below the ore's tier", async () => {
   const h = setup();
   try {

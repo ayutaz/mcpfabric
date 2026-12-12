@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `branch_mine` started above y 30 on an ocean or river chunk travels to the nearest mapped land chunk (within 128
+  blocks) and digs down there, or says no land is mapped: four staircases started over the sea floor ended "blocked
+  on every side" within 15 steps, each wearing out a stone pickaxe.
 - `branch_mine` ending "blocked on every side" says where the player is when it is not on the tunnel (in water,
   on ground or in the air).
 - `branch_mine` with `stopAtLava` goes down for the lava when no pickaxe can take the ores (it skips them), instead of

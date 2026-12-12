@@ -8,7 +8,8 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, vitals, waitFor } from "./skills.js";
+import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor } from "./skills.js";
+import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 export interface MineOptions {
   ores: string[];
@@ -75,6 +76,33 @@ export function defaultLevel(ids: string[]): number {
 
 const solidFloor = (b: BlockProbe | undefined) => !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !HAZARD.test(b.id ?? "");
 
+/** Above this the staircase passes the sea floor (oceans are 30 to 50 deep, the floor around y 20 to 45). */
+const SEA_FLOOR_Y = 30;
+
+/**
+ * Start the staircase under land, not under the sea: on 12-12 four jobs in ten minutes started on cold_ocean chunks
+ * at y 36 to 51 and ended "blocked on every side" after 0 to 15 steps, each digging a stone pickaxe's worth of blocks,
+ * the player swept off the tunnel ("in the air" 8 blocks over it) and two dig_up runs stopped by water overhead.
+ */
+async function offTheSea(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+  const self = await rt.body.self();
+  if (self.y < SEA_FLOOR_Y || self.dimension !== "minecraft:overworld") return;
+  const world = await rt.world();
+  const { cx, cz } = chunkOf(self);
+  const biome = rt.map.get(world, self.dimension, cx, cz)?.biome;
+  if (!isWaterBiome(biome)) return;
+  const centre = (c: { cx: number; cz: number }) => ({ x: c.cx * 16 + 8, z: c.cz * 16 + 8 });
+  const land = [...rt.map.around(world, self.dimension, cx, cz, 8).values()]
+    .filter((c) => c.biome && !isWaterBiome(c.biome) && c.y !== null && c.y !== undefined)
+    .sort((a, b) => Math.hypot(centre(a).x - self.x, centre(a).z - self.z) - Math.hypot(centre(b).x - self.x, centre(b).z - self.z))[0];
+  if (!land) {
+    throw new JobFailure(`the ${shortId(biome!)} is over this spot and no land is mapped within 128 blocks: a staircase here opens into the sea floor; travel to land first`);
+  }
+  const to = { ...centre(land), y: land.y! };
+  ctx.log(`the ${shortId(biome!)} is over this spot: going to land at ${fmtPos(to)} (${shortId(land.biome!)}) to dig down there`);
+  await travel(rt, ctx, to, { reach: 3 });
+}
+
 export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOptions): Promise<string> {
   const ids = oreIds(opts.ores);
   const level = opts.y ?? defaultLevel(ids);
@@ -93,6 +121,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     throw new JobFailure(`your best pickaxe cannot mine ${ids.map(shortId).join("/")}: craft a ${needs >= 2 ? "iron" : "stone"}_pickaxe first`);
   }
   if (tier < needs) ctx.log(`the pickaxes cannot take ${ids.map(shortId).join("/")}: going down for the lava only`);
+  if (!opts.descendOnly) await offTheSea(rt, ctx);
   // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better
   // pickaxe" in a real game. Bring the best one into the hotbar first.
   const best = Object.keys(before).filter((id) => PICK_TIER[id] !== undefined).sort((a, b) => PICK_TIER[b]! - PICK_TIER[a]!)[0]!;
