@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `travel_to` climbs out first when a walk of more than 64 blocks to the surface starts underground in the
+  Overworld: three deaths in a row came from walks of 140 to 820 blocks that went on through caves among zombies
+  and spiders.
 - A `fight` hunt for land animals that finds none names the salmon or cod it saw in the water on the way and the
   nearest spot, and
   swings at fish, chickens and rabbits low instead of at chest height: on a coast five hunts came back empty with

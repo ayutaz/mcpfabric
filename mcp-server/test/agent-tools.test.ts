@@ -655,6 +655,24 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a long walk started underground climbs out first", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    for (let y = 51; y <= 62; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    world.player.y = 50;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 0, cz: 0, y: 64 }, { cx: 6, cz: 0, y: 64 }]);
+    const out = await tool("travel_to", { x: 100, y: 64, z: 0, waitSeconds: 50 });
+    assert.match(out, /underground \(y 50, surface about y 64\) with \d+ ?m to go: climbing out first/);
+    assert.ok(!world.paths.some((p) => (p.y as number) < 60 && (p.x as number) > 10), "walked on the surface, not through the ground");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine starts its staircase under land, not under the sea", async () => {
   const h = setup();
   try {

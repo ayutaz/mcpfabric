@@ -238,6 +238,8 @@ export interface TravelOptions extends NavMoves {
   reach?: number;
   sprint?: boolean;
   minHealth?: number;
+  /** A long walk to the surface that starts underground climbs out first (the travel_to tool; jobs moving about a mine do not). */
+  climbFirst?: boolean;
 }
 
 /** The walker's move flags, all on unless the caller turned one off. */
@@ -254,6 +256,9 @@ function noRouteHint(moves: Required<NavMoves>): string {
 }
 
 /** Walk to `target` in segments, re-planning around obstacles. */
+/** Walks longer than this (blocks, level) that start underground climb out first. */
+const CLIMB_FIRST = 64;
+
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
   const minHealth = opts.minHealth ?? 6;
@@ -266,6 +271,26 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let failures = 0;
   let segments = 0;
   let descended = false;
+  // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
+  // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
+  // zombies and spiders caught the player one after another.
+  if (opts.climbFirst && first.dimension === "minecraft:overworld" && moves.allowDig && horizontalDistance(first, target) > CLIMB_FIRST) {
+    const surfaceAt = (p: Pos) => {
+      const { cx, cz } = chunkOf(p);
+      return rt.map.get(world, first.dimension, cx, cz)?.y ?? undefined;
+    };
+    const here = surfaceAt(first);
+    const there = surfaceAt(target);
+    if (here != null && first.y < here - 8 && (there == null || target.y >= there - 8)) {
+      ctx.log(`underground (y ${Math.floor(first.y)}, surface about y ${here}) with ${fmtDistance(horizontalDistance(first, target))} to go: climbing out first`);
+      try {
+        ctx.log(await digUp(rt, ctx, { minHealth }));
+      } catch (err) {
+        if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+        ctx.log(`could not climb out (${err.message.slice(0, 100)}): going on underground`);
+      }
+    }
+  }
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);

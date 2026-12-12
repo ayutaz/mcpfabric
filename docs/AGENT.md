@@ -102,7 +102,8 @@ peaceful until provoked (zombified piglins, piglins, endermen): one hit turns a 
 on the player. `fight` leaves those alone too unless they are named in `types`. Without the reflex, mobs
 keep pushing the bot back until navigation gives up.
 
-- **travel_to**: walks in segments of about 40 blocks, since the A* walker has a node budget. It
+- **travel_to**: a walk of more than 64 blocks to the surface that starts underground in the Overworld
+  climbs out first (`dig_up`), so it does not go on through caves. It walks in segments of about 40 blocks, since the A* walker has a node budget. It
   fans out to the sides when the straight line is blocked and uses the mapped surface height of
   the chunks along the way. A target more than 8 blocks below and nearly underneath is reached
   down a staircase, 8 blocks down and across at a time; when the walker finds no path that way either, it
