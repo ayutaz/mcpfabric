@@ -272,10 +272,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const a2 = Math.atan2(world.player.z - p0.z, world.player.x - p0.x);
     const turn = Math.abs(((((a2 - a1) * 180) / Math.PI + 540) % 360) - 180);
     assert.ok(turn > 60, `the second search went another way (turned ${turn.toFixed(0)} degrees)`);
-    // on a coast with no land animals, the fish in the water are pointed out
-    world.mobs.push({ uuid: "f1", type: "minecraft:salmon", kind: "passive", x: world.player.x + 20, y: 60, z: world.player.z, health: 3 });
+    // on a coast with no land animals, the hunt goes on after the fish seen on the way
+    world.mobs.push({ uuid: "f1", type: "minecraft:salmon", kind: "passive", x: world.player.x + 20, y: 64, z: world.player.z, health: 3 });
     const coast = await tool("fight", { types: ["cow"], radius: 12, maxSeconds: 20, waitSeconds: 30 });
-    assert.match(coast, /no cow within 12; saw 1 salmon in the water on the way, nearest at -?\d+ 60 -?\d+ \(a sword kills them: fight types \["salmon"\] there/);
+    assert.match(coast, /no cow found: going after the 1 salmon\/cod seen on the way instead/);
+    assert.ok(world.calls.includes("attack:f1"), "the hunt went on after the salmon and hit it");
   },
   queue_next: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 4);

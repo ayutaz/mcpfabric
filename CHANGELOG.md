@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- A `fight` hunt for meat that finds no animals goes on after the salmon and cod it saw on the way, in the same job:
+  the model was told of the fish after every empty hunt but went after them only twice in an hour.
 - A `fight` for salmon or cod with none in range goes after the nearest one seen within 48 blocks (at least four
   times): four hunts for salmon ended in two seconds with salmon 20 to 40 blocks away.
 - `craft_item` only walks to a crafting table about level with the player (within 4 blocks up or down); otherwise it

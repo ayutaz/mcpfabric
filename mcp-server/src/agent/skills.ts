@@ -1562,7 +1562,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const radius = opts.radius ?? 12;
   const minHealth = opts.minHealth ?? 6;
   const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
-  const types = opts.types?.map(fullId);
+  let types = opts.types?.map(fullId);
   if (opts.hold) {
     try {
       return await holdGround(rt, ctx, opts, types);
@@ -1577,7 +1577,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let hits = 0;
   let gone = 0;
   let legs = 0;
-  const fishOnly = !!types && types.length > 0 && types.every((t) => FISH.test(t));
+  let fishOnly = !!types && types.length > 0 && types.every((t) => FISH.test(t));
+  let toFish = false;
   /** Fish seen on the way while hunting land animals (the legs turn away from water, so look at every stop). */
   const fishSeen = new Map<string, { type: string; at: Pos }>();
   const lookForFish = async () => {
@@ -1630,6 +1631,21 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             } catch (err) {
               if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
               ctx.log(`leg ${legs} toward the ${shortId(fish.type)} at ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+            }
+            quietSince = 0;
+            continue;
+          }
+          // None in sight now: back to where fish were seen on the way.
+          const here = await rt.body.self();
+          const seen = [...fishSeen.entries()].sort((a, b) => horizontalDistance(a[1].at, here) - horizontalDistance(b[1].at, here))[0];
+          if (seen) {
+            fishSeen.delete(seen[0]);
+            ctx.progress(`no ${types!.map(shortId).join("/")} in sight: back to where a ${shortId(seen[1].type)} was seen, ${fmtPos(seen[1].at)} (leg ${legs})`);
+            try {
+              await travel(rt, ctx, seen[1].at, { reach: 4, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            } catch (err) {
+              if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+              ctx.log(`leg ${legs} toward ${fmtPos(seen[1].at)}: ${err.message.slice(0, 120)}`);
             }
             quietSince = 0;
             continue;
@@ -1715,6 +1731,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           let fishNote = "";
           if (types && types.every((t) => ANIMAL.test(t))) {
             await lookForFish();
+            // A hunt for meat that found none goes on after the fish instead (12-12: an hour on the food stage, the
+            // model told of salmon after every hunt but only twice went after them).
+            if (!toFish && fishSeen.size > 0 && types.some((t) => !/sheep/.test(t))) {
+              toFish = true;
+              fishOnly = true;
+              types = ["minecraft:salmon", "minecraft:cod"];
+              legs = 0;
+              quietSince = 0;
+              ctx.log(`no ${(opts.types ?? []).map((t) => shortId(fullId(t))).join("/")} found: going after the ${fishSeen.size} salmon/cod seen on the way instead`);
+              continue;
+            }
             const fish = [...fishSeen.values()];
             if (fish.length > 0) {
               const kinds = [...new Set(fish.map((e) => shortId(e.type)))];
