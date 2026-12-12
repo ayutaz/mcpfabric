@@ -102,6 +102,9 @@ peaceful until provoked (zombified piglins, piglins, endermen): one hit turns a 
 on the player. `fight` leaves those alone too unless they are named in `types`. Without the reflex, mobs
 keep pushing the bot back until navigation gives up.
 
+`fight` with `hold` stays on its spot. It puts a carried shield in the off hand and holds it up toward a mob
+shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat or fetch a blaze rod.
+
 - **travel_to**: a walk of more than 16 blocks to the surface (or more than 96 blocks to anywhere) that starts
   underground in the Overworld
   climbs out first (`dig_up`), so it does not go on through caves. It walks in segments of about 40 blocks, since the A* walker has a node budget. It

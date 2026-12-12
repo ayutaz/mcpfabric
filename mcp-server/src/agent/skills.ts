@@ -1496,6 +1496,25 @@ const HOLD_TRY_REACH = 6.5;
 const holdReach = (type: string) => (/ender_dragon$/.test(type) ? 14 : HOLD_TRY_REACH);
 /** Where to aim a hit: a blaze's middle, an enderman's legs (it stands outside a 2-high roof), else the chest. */
 const holdAim = (type: string) => (/blaze$/.test(type) ? 0.9 : /enderman$/.test(type) ? 1.0 : 1.2);
+/** Mobs that shoot from afar: a shield held up toward them stops the shot (12-12: blaze fireballs, 20 to 1 health in 40 s). */
+const SHOOTER = /^minecraft:(blaze|skeleton|stray|bogged|ghast|pillager|piglin)$/;
+const SHIELD = "minecraft:shield";
+/** The player-inventory index of the off hand (inventory.swapSlots). */
+const OFFHAND_SLOT = 40;
+
+/** Put a carried shield in the off hand; whether one is there. */
+async function shieldToOffhand(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const inv = await rt.body.inventory();
+  const carried = [...inv.hotbar, ...inv.main].find((i) => i.id === SHIELD);
+  if (carried && carried.slot !== OFFHAND_SLOT) {
+    await rt.body.swapSlots(carried.slot, OFFHAND_SLOT);
+    ctx.log("shield in the off hand");
+    return true;
+  }
+  if (carried) return true;
+  const eq = (await rt.body.equipment().catch(() => undefined)) as { offHand?: { id?: string } } | undefined;
+  return eq?.offHand?.id === SHIELD;
+}
 
 async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions, types: string[] | undefined): Promise<string> {
   const radius = opts.radius ?? 12;
@@ -1503,6 +1522,14 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
   let { weapon, cooldown } = await equipWeapon(rt);
   ctx.log(`weapon: ${weapon}; holding this spot`);
+  const shield = await shieldToOffhand(rt, ctx).catch(() => false);
+  let blocking = false;
+  let raised = 0;
+  const lower = async () => {
+    if (!blocking) return;
+    blocking = false;
+    await rt.body.stopUsing().catch(() => undefined);
+  };
   const spot = await rt.body.self();
   let hits = 0;
   let kills = 0;
@@ -1514,7 +1541,8 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
+  try {
   for (;;) {
     ctx.checkpoint();
     if (Date.now() > deadline) return summary("time limit");
@@ -1530,6 +1558,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     }
     const hungry = self.food <= 14 || (self.health < 14 && self.food < 20);
     if (self.health <= minHealth || (hungry && near.length === 0)) {
+      await lower();
       const food = self.food < 20 ? await eatBest(rt, ctx) : undefined;
       if (food) {
         ate++;
@@ -1544,6 +1573,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed`);
     let swung = false;
     if (near.length && Date.now() - lastHit >= cooldown) {
+      await lower();
       for (const m of near.slice(0, 3)) {
         await rt.body.lookAt({ x: m.x, y: m.y + holdAim(m.type), z: m.z }).catch(() => undefined);
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
@@ -1559,18 +1589,34 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     if (!swung && near.length === 0) {
       // Knocked out of the spot (a fireball, a hit): back in before anything else.
       if (Math.hypot(self.x - spot.x, self.z - spot.z) > 1.2 || Math.abs(self.y - spot.y) > 1.5) {
+        await lower();
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         continue;
       }
       const drop = (await rt.body.entities(HOLD_PICKUP_RADIUS + 2, ["item"]))
         .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);
       if (drop && mobs.every((m) => m.distance > 8)) {
+        await lower();
         ctx.log(`fetching ${drop.item!.count}x ${shortId(drop.item!.id)} at ${fmtPos(drop)}`);
         await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         picked++;
         continue;
       }
+      // Something shooting from out of reach: hold the shield up toward it (the sword has no use, so the off hand
+      // shield rises); it comes down to hit, eat, step back into the spot or fetch a drop.
+      const shooter = shield ? mobs.find((m) => SHOOTER.test(m.type)) : undefined;
+      if (shooter) {
+        await rt.body.lookAt({ x: shooter.x, y: shooter.y + holdAim(shooter.type), z: shooter.z }).catch(() => undefined);
+        if (!blocking) {
+          await rt.body.startUsing().catch(() => undefined);
+          blocking = true;
+          raised++;
+        }
+        await ctx.sleep(150);
+        continue;
+      }
+      await lower();
       // Endermen only come when looked in the eyes: catch one's gaze, then wait for it at the shelter.
       const calm = mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > 6000);
       if (calm) {
@@ -1582,6 +1628,9 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       }
     }
     await ctx.sleep(150);
+  }
+  } finally {
+    await lower();
   }
 }
 

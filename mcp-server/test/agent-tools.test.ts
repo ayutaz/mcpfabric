@@ -242,7 +242,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.length = 0;
     world.player = { ...world.player, x: 0.5, y: 64, z: 0.5, food: 10 };
     world.reach = 4.5;
-    world.give("minecraft:cooked_beef", 3, 5);
+    world.give("minecraft:cooked_beef", 3, 5).give("minecraft:shield", 1, 7);
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 3.5, y: 65, z: 0.5, health: 20 });
     world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
     world.drops.push({ uuid: "rod1", id: "minecraft:blaze_rod", count: 1, x: 2.5, y: 64, z: 0.5 });
@@ -253,6 +253,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(world.paths.every((pt) => Math.abs(Number(pt.z) - 10.5) > 3), "no path towards it either");
     assert.equal(world.count("minecraft:blaze_rod"), 1);
     assert.ok(world.calls.includes("eat:minecraft:cooked_beef") && world.player.food > 10);
+    // the shield goes to the off hand and is held up toward the blaze that stays out of reach
+    assert.match(held, /shield raised [1-9]\d* time/);
+    assert.match(held, /log:[\s\S]*shield in the off hand/);
+    assert.ok(world.looks.some((l) => l.x === 0.5 && l.z === 10.5), "faced the far blaze");
+    assert.equal(world.using, false, "the shield is lowered when the job ends");
     // hold against endermen: one out of reach is looked in the eyes (that draws it), not chased.
     world.mobs.length = 0;
     world.mobs.push({ uuid: "e9", type: "minecraft:enderman", kind: "hostile", x: 10.5, y: 64, z: 0.5, health: 40 });

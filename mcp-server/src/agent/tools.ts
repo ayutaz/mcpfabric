@@ -857,7 +857,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       maxSeconds: z.number().int().min(5).max(900).optional().default(60),
       minHealth: z.number().min(1).max(19).optional().default(6),
       creepers: z.boolean().optional().default(false),
-      hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter)."),
+      hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter). A carried shield goes to the off hand and is held up toward blazes, skeletons or ghasts shooting from out of reach."),
       seek: z.number().int().min(0).max(12).optional().default(0).describe("With `types`: when none are in range, explore up to this many legs to find them (hunting for food). Animals only: started underground, it climbs out first. Legs avoid headings the map shows over ocean or river, and ground a search found empty in the last two hours. Fish (salmon, cod): swims a short way toward the nearest one seen within 48 blocks and no deeper than y 57, at least 8 times. A hunt for meat that finds none goes on after the salmon and cod it saw on the way (after three empty legs if it saw three or more)."),
       waitSeconds,
     },

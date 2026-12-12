@@ -32,6 +32,9 @@ All notable changes to this project are documented here. The format is based on
   but went after them only twice in an hour, and an eight-leg hunt was cut off by the night before it got to them.
 - A `fight` for salmon or cod with none in range swims a short way toward the nearest one seen within 48 blocks and
   no deeper than y 57 (at least eight times; a travel to a fish 12 blocks down went on for three minutes): four hunts for salmon ended in two seconds with salmon 20 to 40 blocks away.
+- `fight` with `hold` puts a carried shield in the off hand and holds it up toward a blaze, skeleton or ghast
+  shooting from out of reach, lowering it to hit, eat or fetch a drop: blaze fireballs took a player from 20 to 1
+  health in 40 seconds.
 - `travel_to` says why its staircase down stopped (the side each turn was taken from), in the log and in the
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks

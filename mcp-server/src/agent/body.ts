@@ -177,6 +177,11 @@ export class Body {
     return this.bridge.call("player.getInventory");
   }
 
+  /** What is worn and held: mainHand, offHand, helmet, chest, legs, boots (each `{ empty: true }` or `{ id, count }`). */
+  equipment(): Promise<unknown> {
+    return this.bridge.call("player.getEquipment");
+  }
+
   /** Item id → total count over hotbar and main inventory. */
   async itemCounts(): Promise<Record<string, number>> {
     const inv = await this.inventory();
