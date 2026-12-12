@@ -562,6 +562,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const out = await tool("open_container", { x: 2, y: 64, z: 1 });
     assert.match(out, /^opened chest @ 2 64 1 \(generic_9x3, 27 slots\) · memory #1\ncontents: raw_iron×5$/);
     assert.deepEqual(rt.openContainer, { pos: { dim: "minecraft:overworld", x: 2, y: 64, z: 1 }, blockId: "minecraft:chest" });
+    // the next session is told what was left in it
+    await tool("close_container");
+    assert.match(await tool("agent_brief"), /left in containers near you: chest @ 2 64 1 \(\d+(\.\d+)? ?m\): raw_iron×5/);
   },
   container_transfer: async ({ world, rt, tool }) => {
     withChest(world);

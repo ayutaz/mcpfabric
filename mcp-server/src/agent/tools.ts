@@ -183,7 +183,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "agent_brief",
     title: "Agent brief (resume here)",
     description:
-      "One-call situation report for resuming work after a restart or context loss: world id, your position/vitals/inventory, the active goal path, the running job, saved script skills, remembered places nearby, a bed left standing within 24 blocks while you carry none, basic tools you lack (pickaxe, bed) or a pickaxe nearly worn out, and a small map. Call this first in a new session.",
+      "One-call situation report for resuming work after a restart or context loss: world id, your position/vitals/inventory, the active goal path, the running job, saved script skills, what was last seen in containers within 48 blocks (a furnace left smelting), remembered places nearby, a bed left standing within 24 blocks while you carry none, basic tools you lack (pickaxe, bed) or a pickaxe nearly worn out, and a small map. Call this first in a new session.",
     inputSchema: {},
     annotations: READ,
     run: async (rt, session) => {
@@ -215,6 +215,15 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       if (job) lines.push(job.owner === undefined || job.owner === session.id ? formatJob(job) : "job: another MCP session is running one");
       const skills = rt.scripts ? briefSkills(rt.skills.list(world)) : undefined;
       if (skills) lines.push(skills);
+      // What was left cooking or stored close by, always (12-12: four raw gold sat in a furnace 17 blocks away and the
+      // next session, not told, said "no gold and no furnace" and set off to mine more).
+      const stocked = rt.memory
+        .recall(world, { near: at, radius: 48, limit: 12, kinds: ["container"] })
+        .filter((s) => !!s.memory.body && !/^\s*empty\s*$/.test(s.memory.body))
+        .slice(0, 4);
+      if (stocked.length > 0) {
+        lines.push(`left in containers near you: ${stocked.map((s) => `${s.memory.title}${s.memory.pos ? ` @ ${fmtPos(s.memory.pos)}` : ""}${s.distance !== undefined ? ` (${fmtDistance(s.distance)})` : ""}: ${s.memory.body!.replace(/\s+/g, " ").slice(0, 80)}`).join(" · ")}`);
+      }
       const nearby = rt.memory.recall(world, { near: at, radius: 160, limit: 8, kinds: ["place", "container", "note", "skill"] });
       if (nearby.length > 0) {
         lines.push("nearby memory:");
