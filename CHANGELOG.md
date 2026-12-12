@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format is based on
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks
   away were forgotten by the next session, which set off to mine more.
+- `collect_blocks` leaves a block with lava beside, over or under it (the hole lets the lava out onto the
+  player; a stone dug that way burned the player to death in four seconds).
 - A craft that needs a crafting table placed, done while swimming, steps onto the nearest dry ground within 6
   blocks first instead of failing "found no free spot" (three crafts in a minute failed in a river).
 - `travel_to`'s staircase down to a place far below spirals around the target's column (3 blocks to each side)

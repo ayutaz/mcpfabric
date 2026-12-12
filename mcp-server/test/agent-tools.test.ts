@@ -208,6 +208,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 30 });
     assert.match(out, /\[done\][\s\S]*broke 1\/1 oak_log; inventory \+oak_log×1/);
     assert.equal(world.count("minecraft:oak_log"), 1);
+    // A log with lava behind it is left: the hole would let the lava out onto the player.
+    world.set({ x: 3, y: 64, z: 2 }, "minecraft:oak_log").set({ x: 3, y: 64, z: 3 }, "minecraft:lava");
+    world.set({ x: 5, y: 64, z: -3 }, "minecraft:oak_log");
+    const lava = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 30 });
+    assert.match(lava, /left oak_log @ 3 64 2: lava next to it/);
+    assert.match(lava, /\[done\][\s\S]*broke 1\/1 oak_log/);
+    assert.equal(world.blocks.get("3,64,2"), "minecraft:oak_log", "the log by the lava is still there");
+    world.set({ x: 3, y: 64, z: 2 }, "minecraft:air").set({ x: 3, y: 64, z: 3 }, "minecraft:air");
     // Line of sight: a buried ore is not offered, and the failure says how to find one fairly.
     world.lineOfSight = true;
     world.set({ x: 6, y: 59, z: 6 }, "minecraft:iron_ore");

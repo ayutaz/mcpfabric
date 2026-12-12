@@ -706,6 +706,14 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     if (probe.canHarvest === false) {
       throw new JobFailure(await done(`${shortId(probe.id)} drops nothing without the right tool, and no hotbar item can harvest it`));
     }
+    // Lava beside or over the block pours out through the hole onto the player: on 12-13 a stone dug at 1186 62 615
+    // let lava out and the player burned to death in four seconds, 70 blocks from the nearest bed.
+    const sides = await rt.body.blocks([{ ...block, y: block.y + 1 }, { ...block, y: block.y - 1 }, { ...block, x: block.x + 1 }, { ...block, x: block.x - 1 }, { ...block, z: block.z + 1 }, { ...block, z: block.z - 1 }]);
+    if (sides.some((b) => /lava/.test(b.id ?? ""))) {
+      skip.add(posKey(block));
+      ctx.log(`left ${shortId(probe.id)} @ ${fmtPos(block)}: lava next to it`);
+      continue;
+    }
     if (probe.bestSlot !== undefined && probe.bestSlot !== self.selectedSlot) await rt.body.selectHotbar(probe.bestSlot);
 
     const centre = centerOf(block);
