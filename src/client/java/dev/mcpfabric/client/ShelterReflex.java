@@ -59,6 +59,8 @@ final class ShelterReflex {
 	/** Gives up waiting for the ground after the respawn (and tries anyway) after this long. */
 	private static final int ARM_MAX_TICKS = 200;
 	private static final int SEARCH_RADIUS = 12;
+	/** Searched again when nothing within SEARCH_RADIUS will do. */
+	private static final int SEARCH_RADIUS_WIDE = 28;
 	private static final int SEARCH_UP = 3;
 	/** Down to the ground from a tree canopy (the benchmark world spawns on a dark oak forest roof). */
 	private static final int SEARCH_DOWN = 14;
@@ -219,6 +221,12 @@ final class ShelterReflex {
 	private void search(ClientLevel level, LocalPlayer p) {
 		List<ShelterSite.Site> found = ShelterSite.find(new LevelNavWorld(level, p), pos(p.blockPosition()), SEARCH_RADIUS,
 				SEARCH_UP, SEARCH_DOWN, BotController.throwawaySlot(p) >= 0, q -> givesBlock(level, p, q));
+		// Out on the water or on a sand bar the nearest ground to dig into can be further off: two deaths in one
+		// evening followed "no_site" a few blocks off a shore.
+		if (found.isEmpty()) {
+			found = ShelterSite.find(new LevelNavWorld(level, p), pos(p.blockPosition()), SEARCH_RADIUS_WIDE,
+					SEARCH_UP, SEARCH_DOWN, BotController.throwawaySlot(p) >= 0, q -> givesBlock(level, p, q));
+		}
 		// Digging takes seconds: sites next to a monster (often waiting at the spawn) go last.
 		List<ShelterSite.Site> sorted = new ArrayList<>(found);
 		sorted.sort(Comparator.comparing((ShelterSite.Site s) -> enemyNear(level, s.feet().x() + 0.5, s.feet().y(),
