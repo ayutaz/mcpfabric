@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format is based on
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks
   away were forgotten by the next session, which set off to mine more.
+- Out in open water with nothing to dig within 56 blocks, the night shelter reflex swims toward the nearest dry
+  land in the loaded chunks (up to 128 blocks off) and looks again there; three nights ended "no_site" at sea.
 - In the water, the night shelter reflex looks for a shore up to 56 blocks off before it gives up: a drowned killed
   the player after four "no_site" results 30 to 40 blocks off land.
 - The night shelter reflex searches again out to 28 blocks when nothing within 12 will do: out on the water or on

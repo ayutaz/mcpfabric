@@ -25,6 +25,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.EmptyLevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -52,7 +53,7 @@ import java.util.function.Predicate;
  * Driven by {@link BotController} on the client tick, under its lock.
  */
 final class ShelterReflex {
-	enum Phase { IDLE, ARMED, DRY, DIG, SEAL, HOLD }
+	enum Phase { IDLE, ARMED, SWIM, DRY, DIG, SEAL, HOLD }
 
 	/** Ticks to wait after the respawn for the world to load around the player. */
 	private static final int ARM_TICKS = 20;
@@ -63,6 +64,10 @@ final class ShelterReflex {
 	private static final int SEARCH_RADIUS_WIDE = 28;
 	/** Searched last when the player is in the water and nothing within SEARCH_RADIUS_WIDE will do. */
 	private static final int SEARCH_RADIUS_WATER = 56;
+	/** Out in the water with no site found: how far to look for land to swim to (loaded chunks only). */
+	private static final int SHORE_RADIUS = 128;
+	/** Swimming toward that land gives up after this. */
+	private static final int SWIM_TICKS = 90 * 20;
 	private static final int SEARCH_UP = 3;
 	/** Down to the ground from a tree canopy (the benchmark world spawns on a dark oak forest roof). */
 	private static final int SEARCH_DOWN = 14;
@@ -92,6 +97,8 @@ final class ShelterReflex {
 	private List<ShelterSite.Site> candidates = List.of();
 	private int candidate;
 	private BlockPos site;
+	/** The land the SWIM phase heads for. */
+	private BlockPos shore;
 	private int digFailures;
 	private int bottomTicks;
 	private int placeAttempts;
@@ -186,6 +193,7 @@ final class ShelterReflex {
 		phaseTicks++;
 		switch (phase) {
 			case ARMED -> armed(mc, level, p);
+			case SWIM -> swim(level, p);
 			case DRY -> dry(level, p);
 			case DIG -> dig(mc, level, p);
 			case SEAL -> seal(mc, level, p);
@@ -215,8 +223,63 @@ final class ShelterReflex {
 		planned = 0;
 		search(level, p);
 		here = diagnose(level, p);
+		// Out in open water with nothing to dig within 56 blocks (three nights on 12-12 and 12-13 ended "no_site" in
+		// the sea, one in a death): swim toward the nearest land first and look again there.
+		if (candidates.isEmpty() && p.isInWater()) {
+			shore = nearestShore(level, p);
+			if (shore != null) {
+				emit("swim_to_shore", shore);
+				enter(Phase.SWIM);
+				return;
+			}
+		}
 		enter(Phase.DRY);
 		if (!planNext(level, p)) finish("no_site");
+	}
+
+	private void swim(ClientLevel level, LocalPlayer p) {
+		if (phaseTicks > SWIM_TICKS) {
+			finish("no_site");
+			return;
+		}
+		double dx = shore.getX() + 0.5 - p.getX();
+		double dz = shore.getZ() + 0.5 - p.getZ();
+		double dist = Math.hypot(dx, dz);
+		boolean ashore = p.onGround() && !p.isInWater();
+		if (phaseTicks % 20 == 0 && (ashore || dist <= SEARCH_RADIUS_WIDE - 4)) {
+			bot.reflexHold(p);
+			search(level, p);
+			if (!candidates.isEmpty()) {
+				enter(Phase.DRY);
+				if (!planNext(level, p)) finish("no_site");
+				return;
+			}
+			if (dist < 2) {
+				finish("no_site");
+				return;
+			}
+		}
+		bot.reflexSwim(p, dx, dz);
+	}
+
+	/** The nearest loaded column whose top is dry solid ground at about the water's level, or null. */
+	private static BlockPos nearestShore(ClientLevel level, LocalPlayer p) {
+		int px = p.getBlockX(), py = p.getBlockY(), pz = p.getBlockZ();
+		BlockPos best = null;
+		double bestD = Double.MAX_VALUE;
+		for (int x = px - SHORE_RADIUS; x <= px + SHORE_RADIUS; x += 2) {
+			for (int z = pz - SHORE_RADIUS; z <= pz + SHORE_RADIUS; z += 2) {
+				double d = Math.hypot(x - px, z - pz);
+				if (d > SHORE_RADIUS || d >= bestD || !level.hasChunk(x >> 4, z >> 4)) continue;
+				int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1;
+				if (top + 1 - py > 4 || py - (top + 1) > 4) continue; // a cliff or a hole, not a beach
+				BlockState s = level.getBlockState(new BlockPos(x, top, z));
+				if (!s.getFluidState().isEmpty() || !s.isSolid() || s.is(BlockTags.LEAVES)) continue;
+				best = new BlockPos(x, top + 1, z);
+				bestD = d;
+			}
+		}
+		return best;
 	}
 
 	/** Candidate sites around where the player is now, cheapest first (its own column if that will do). */

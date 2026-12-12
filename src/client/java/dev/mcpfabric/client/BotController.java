@@ -749,6 +749,14 @@ public final class BotController {
 		sneak = true;
 	}
 
+	/** Swims along (dx, dz), holding jump to keep the head above the water. */
+	void reflexSwim(LocalPlayer p, double dx, double dz) {
+		reflexHold(p);
+		face(p, dx, dz);
+		fwd = true;
+		jumpHeld = true;
+	}
+
 	/** The shelter reflex ended: stop what it was driving. */
 	void reflexRelease() {
 		if (reflexNav && path != null) stopNavigationInternal("reflex_ended");
