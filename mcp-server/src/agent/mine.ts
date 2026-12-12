@@ -87,9 +87,12 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   // A pickaxe below the ore's tier digs all the way down and then cannot take the ore (12-11: ten minutes lost).
   const tier = Math.max(...Object.keys(before).map((id) => PICK_TIER[id] ?? -1));
   const needs = Math.max(...ids.map((id) => ORE_TIER.find(([re]) => re.test(id))?.[1] ?? 0));
-  if (tier < needs) {
+  // Going down for lava (stopAtLava) needs no ore tier: on 12-12 an iron pickaxe wore out, the dig to the lava lakes
+  // was refused for diamond_ore, and the model went back up to y 16 for iron first (12 minutes).
+  if (tier < needs && !opts.stopAtLava) {
     throw new JobFailure(`your best pickaxe cannot mine ${ids.map(shortId).join("/")}: craft a ${needs >= 2 ? "iron" : "stone"}_pickaxe first`);
   }
+  if (tier < needs) ctx.log(`the pickaxes cannot take ${ids.map(shortId).join("/")}: going down for the lava only`);
   // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better
   // pickaxe" in a real game. Bring the best one into the hotbar first.
   const best = Object.keys(before).filter((id) => PICK_TIER[id] !== undefined).sort((a, b) => PICK_TIER[b]! - PICK_TIER[a]!)[0]!;
@@ -155,7 +158,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     const inv = await rt.body.inventory();
     const picks = [...inv.hotbar, ...inv.main].filter((s) => PICK_TIER[s.id] !== undefined);
     const left = (s: { damage?: number; maxDamage?: number }) => (s.maxDamage ? s.maxDamage - (s.damage ?? 0) : Infinity);
-    const forOre = picks.filter((s) => PICK_TIER[s.id]! >= needs).reduce((n, s) => n + left(s), 0);
+    // Going down for the lava only (no pickaxe of the ore's tier), any pickaxe digs on.
+    const forOre = picks.filter((s) => PICK_TIER[s.id]! >= (tier < needs ? 0 : needs)).reduce((n, s) => n + left(s), 0);
     const all = picks.reduce((n, s) => n + left(s), 0);
     const climb = Math.max(0, surfaceY - feet.y) + 10;
     const why =

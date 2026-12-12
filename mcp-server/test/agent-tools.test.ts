@@ -651,6 +651,25 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("branch_mine goes down for lava with pickaxes below the ore's tier", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    for (let x = -10; x <= 20; x++) for (let z = -4; z <= 20; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 12, y: 56, z: 0 }, "minecraft:lava[level=0]");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 2);
+    assert.match(await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 56, waitSeconds: 30 }), /\[failed\][\s\S]*cannot mine diamond_ore/);
+    let out = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 56, stopAtLava: true, waitSeconds: 50 });
+    for (let k = 0; k < 2 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /going down for the lava only/);
+    assert.match(out, /\[done\][\s\S]*lava in sight at 12 56 0/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine ends when the staircase down already gave the ore", async () => {
   const h = setup();
   try {
