@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- The shelter reflex gives up (`low_air`) when the player is under water with less than half its air, so the air
+  reflex (off while the shelter runs) brings it up: it armed over a gravel bed and the player drowned at full health.
 - `collect_blocks` makes room in a full inventory before it starts and when a drop stays on the ground (the
   junk and extra bulk stacks `craft_item` already throws), never throwing what it collects or flint: a full
   inventory picks nothing up, and four jobs broke 49 gravel for nothing.

@@ -172,6 +172,13 @@ final class ShelterReflex {
 			finish("not_survival");
 			return;
 		}
+		// The air reflex and the low-air stop are off while this runs. On 12-12 it armed with the player
+		// swimming over a gravel bed, walked it toward a dry site under the water and the player drowned at
+		// full health 15 seconds later: give up at half the air and let the air reflex bring it up.
+		if (p.isUnderWater() && p.getAirSupply() < p.getMaxAirSupply() / 2) {
+			finish("low_air");
+			return;
+		}
 		phaseTicks++;
 		switch (phase) {
 			case ARMED -> armed(mc, level, p);
