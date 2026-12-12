@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `collect_blocks` marks remembered spots of the blocks within 24 blocks `gone` when it finds none left in sight,
+  so recall stops sending the model back to a dug-out patch (three trips in 20 minutes).
 - The shelter reflex gives up (`low_air`) when the player is under water with less than half its air, so the air
   reflex (off while the shelter runs) brings it up: it armed over a gravel bed and the player drowned at full health.
 - `collect_blocks` makes room in a full inventory before it starts and when a drop stays on the ground (the

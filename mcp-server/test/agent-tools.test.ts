@@ -834,6 +834,27 @@ test("craft_item takes \"bed\" as the bed of the wool carried", async () => {
   }
 });
 
+test("collect marks a remembered spot gone when none is left there", async () => {
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.lineOfSight = true;
+    const w = await rt.world();
+    rt.map.upsert(w, "minecraft:overworld", [{ cx: 0, cz: 0, y: 63, biome: "minecraft:plains" }]);
+    const here = rt.memory.add(w, { kind: "place", title: "gravel patch underground", pos: { dim: "minecraft:overworld", x: 4, y: 60, z: 3 } });
+    const far = rt.memory.add(w, { kind: "place", title: "gravel by the river", pos: { dim: "minecraft:overworld", x: 200, y: 60, z: 3 } });
+    const coal = rt.memory.add(w, { kind: "place", title: "coal seam", pos: { dim: "minecraft:overworld", x: 2, y: 60, z: 2 } });
+    const out = await tool("collect_blocks", { blocks: ["gravel"], count: 4, waitSeconds: 30 });
+    assert.match(out, /\[failed\][\s\S]*no gravel in sight/);
+    assert.equal(rt.memory.get(w, here.id)!.status, "gone");
+    assert.equal(rt.memory.get(w, far.id)!.status, "valid", "a spot far away stays");
+    assert.equal(rt.memory.get(w, coal.id)!.status, "valid", "another block's spot stays");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect makes room in a full inventory first, keeping what it collects", async () => {
   const h = setup();
   try {

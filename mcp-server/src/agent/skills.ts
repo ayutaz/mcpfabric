@@ -639,6 +639,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     if (!block) {
       const far = candidates[0];
       if (!far && (await toMapped(self))) continue;
+      if (!far && scan.lineOfSight) await retireSpots(rt, ctx, self, ids);
       throw new JobFailure(
         far
           ? await done(
@@ -712,6 +713,27 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
   // Anything that bounced away or fell while other blocks were mined.
   await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), 8);
   return done("done");
+}
+
+/**
+ * Mark remembered spots of these blocks near `self` gone once a collect finds none left there. On 12-12 a gravel
+ * patch the model remembered was dug out, and it went back to it three times in 20 minutes ("no gravel in sight"),
+ * the memory still first in recall.
+ */
+async function retireSpots(rt: AgentRuntime, ctx: JobContext, self: SelfState, ids: string[]): Promise<void> {
+  const world = await rt.world();
+  const names = ids.map(shortId).map((n) => n.replace(/_/g, " "));
+  const near = rt.memory
+    .inBox(world, self.dimension, Math.floor(self.x) - 24, Math.floor(self.x) + 24, Math.floor(self.z) - 24, Math.floor(self.z) + 24)
+    .filter((m) => m.status !== "gone" && m.kind !== "container")
+    .filter((m) => {
+      const text = `${m.title} ${m.body} ${m.tags.join(" ")}`.toLowerCase().replace(/_/g, " ");
+      return names.some((n) => text.includes(n));
+    });
+  for (const m of near) {
+    rt.memory.update(world, m.id, { status: "gone", body: `${m.body}${m.body ? " " : ""}(collect found none left here)` });
+    ctx.log(`memory #${m.id} "${m.title}": none left there, marked gone`);
+  }
 }
 
 /**
