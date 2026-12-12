@@ -115,6 +115,8 @@ public final class NavPlanner {
 		boolean grounded = c(p.below()).ground() || cur.move == Move.PILLAR;
 		boolean canJump = grounded || feet.kind() == NavCell.Kind.WATER || feet.kind() == NavCell.Kind.CLIMB;
 		boolean headroom = open(p.above(2));
+		// Swimming at the top of the water, head in the air: it can jump onto a step cut in the bank.
+		boolean surface = feet.kind() == NavCell.Kind.WATER && open(p.above());
 
 		for (int[] d : DIRS) {
 			NavPos h = p.offset(d[0], 0, d[1]);
@@ -139,8 +141,10 @@ public final class NavPlanner {
 				double cost = digCost(cells, null);
 				if (cost > 0) out.add(node(cur, h, Move.DIG, cells, WALK + cost, goal, 0));
 			}
-			// Dig a step up: headroom above the player, then the two cells on top of the block ahead.
-			if (grounded && hc.ground()) {
+			// Dig a step up: headroom above the player, then the two cells on top of the block ahead. Also from the
+			// surface of water (12-12/13: twice the player sat 12 minutes in a pool whose banks stood two blocks over
+			// the water; nothing could climb out, and every shelter site around was out of reach).
+			if ((grounded || surface) && hc.ground()) {
 				List<NavPos> cells = List.of(p.above(2), up.above(), up);
 				double cost = digCost(cells, p.above(2));
 				if (cost > 0) out.add(node(cur, up, Move.DIG, cells, JUMP + cost, goal, 0));

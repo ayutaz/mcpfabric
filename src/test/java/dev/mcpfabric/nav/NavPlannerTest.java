@@ -173,6 +173,25 @@ class NavPlannerTest {
 	}
 
 	@Test
+	void climbsOutOfAPoolWithHighBanksByCuttingSteps() {
+		// A pool two blocks deep whose banks stand two blocks over the water: the top water cell is y=-1,
+		// the air over it y=0, and the land is walked at y=1. Swimming alone cannot get out.
+		Grid g = new Grid();
+		for (int x = -2; x <= 2; x++) {
+			for (int z = -2; z <= 2; z++) {
+				g.set(x, -2, z, NavCell.WATER).set(x, -1, z, NavCell.WATER).set(x, 0, z, NavCell.AIR);
+			}
+		}
+		NavPos from = new NavPos(0, -2, 0);
+		NavPos to = new NavPos(6, 1, 0);
+		assertNull(path(g, opts(false, false, true, 0), from, to), "no step out without digging");
+		List<NavPlanner.Step> p = path(g, opts(true, false, true, 0), from, to);
+		assertNotNull(p, "a step is cut into the bank from the surface");
+		assertTrue(uses(p, NavPlanner.Move.DIG));
+		assertEquals(to, p.get(p.size() - 1).pos());
+	}
+
+	@Test
 	void wadesThroughShallowWaterWithoutSwimming() {
 		Grid g = new Grid().river(3, 6, 1);
 		assertNotNull(path(g, WALK_ONLY, new NavPos(0, 1, 0), new NavPos(0, 1, 9)));

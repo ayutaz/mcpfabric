@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format is based on
   "no route" result: the log used to cut it off.
 - `agent_brief` lists what was last seen in containers within 48 blocks: four raw gold left in a furnace 17 blocks
   away were forgotten by the next session, which set off to mine more.
+- The path planner cuts a step into a bank from the surface of water, so a pool whose banks stand two blocks over
+  the water is no longer a trap: the player sat in one for 12 minutes twice, and the shelter reflex found sites
+  around it but no path to any.
 - `get_self` reports `reflexShelterDetail`: how the last shelter reflex ended (phase, candidate sites, paths
   planned, the land it swam to), so a "no_site" can be told apart from a site with no path.
 - Out in open water with nothing to dig within 56 blocks, the night shelter reflex swims toward the nearest dry
