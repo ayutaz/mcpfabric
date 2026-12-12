@@ -976,15 +976,19 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
   }
   // Swimming: water all round and nothing to set it on. Step onto the nearest dry ground and try there (12-13: three
   // crafts in a minute failed in a river, and the model swam about between them).
-  if (!ashore && self.inWater) {
-    const land = await dryGroundNear(rt, self, 6);
+  // Read again: bobbing at the surface reads "in water" one moment and not the next (12-13 04:44: the first read said
+  // dry, the one after the failure said in water, so it never went ashore).
+  const now = await rt.body.self();
+  const afloat = now.inWater || self.inWater || !now.onGround;
+  if (!ashore && afloat) {
+    const land = await dryGroundNear(rt, now, 6);
     if (land) {
       ctx.log(`in water: stepping onto land at ${fmtPos(land)} to place ${shortId(item)}`);
       await travel(rt, ctx, land, { reach: 1 });
       return placeNextToPlayer(rt, ctx, item, true);
     }
   }
-  const wet = self.inWater ? " (you are in water: get onto land first)" : "";
+  const wet = afloat ? " (you are in water: get onto land first)" : "";
   throw new JobFailure(`found no free spot next to you to place ${shortId(item)}${wet}`);
 }
 
@@ -994,7 +998,7 @@ async function dryGroundNear(rt: AgentRuntime, at: Pos, radius: number): Promise
   const fy = Math.floor(at.y);
   const fz = Math.floor(at.z);
   const cells: Pos[] = [];
-  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (const dy of [0, 1, -1]) {
+  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (const dy of [0, 1, 2, -1]) {
     if (dx === 0 && dz === 0) continue;
     const x = fx + dx, y = fy + dy, z = fz + dz;
     cells.push({ x, y: y - 1, z }, { x, y, z }, { x, y: y + 1, z });
