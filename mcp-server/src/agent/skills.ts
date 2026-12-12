@@ -1649,7 +1649,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         if (Date.now() - quietSince > 1500) {
           // A whole search that way found nothing: the next one tries another way.
           if (legs > 0 && gone === 0) rt.kv.set(world, SEEK_KEY, (heading + 137.5) % 360);
-          return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}`);
+          // On a coast fish are often all there is (12-12: five hunts for land animals came back empty with salmon
+          // in the water beside the village): say so, so the next hunt can name them.
+          let fishNote = "";
+          if (types && types.every((t) => ANIMAL.test(t))) {
+            const fish = (await rt.body.entities(32, ["passive"]).catch(() => [])).filter((e) => FISH.test(e.type));
+            if (fish.length > 0) {
+              const kinds = [...new Set(fish.map((e) => shortId(e.type)))].join("/");
+              fishNote = `; ${fish.length} ${kinds} in the water within 32 (fight types ${JSON.stringify([...new Set(fish.map((e) => shortId(e.type)))])} for raw fish to cook)`;
+            }
+          }
+          return summary(`no ${types ? types.map(shortId).join("/") : "hostile mobs"} within ${radius}${fishNote}`);
         }
         await ctx.sleep(250);
         continue;
@@ -1666,7 +1676,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         await ctx.sleep(150);
         continue;
       }
-      await rt.body.lookAt({ x: m.x, y: m.y + 1.2, z: m.z }).catch(() => undefined);
+      // Fish are a quarter of a block tall: aimed at chest height the swing goes over them (12-12: salmon all along the
+      // coast while every hunt for land animals came back empty).
+      await rt.body.lookAt({ x: m.x, y: m.y + (SMALL_MOB.test(m.type) ? 0.2 : 1.2), z: m.z }).catch(() => undefined);
       if (Date.now() - lastHit >= cooldown) {
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
         if (r.ok !== false) {
@@ -1680,6 +1692,11 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
     await rt.body.navStop().catch(() => undefined);
   }
 }
+
+/** Fish that drop food. */
+const FISH = /^minecraft:(salmon|cod)$/;
+/** Mobs whose middle is well under a block up. */
+const SMALL_MOB = /^minecraft:(salmon|cod|tropical_fish|pufferfish|chicken|rabbit|silverfish|endermite)$/;
 
 // ----- sleep ------------------------------------------------------------------------------------
 

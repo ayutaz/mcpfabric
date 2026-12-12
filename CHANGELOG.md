@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- A `fight` hunt for land animals that finds none names the salmon or cod in the water within 32 blocks, and
+  swings at fish, chickens and rabbits low instead of at chest height: on a coast five hunts came back empty with
+  salmon beside the village.
 - `craft_item` breaks the crafting table it placed and picks it up again after crafting, so the next craft
   anywhere has one: a run deep in a mine with gold for boots and no wood set off for a table it had left 141 blocks
   away and was killed on the way.

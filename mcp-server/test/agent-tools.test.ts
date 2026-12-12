@@ -272,6 +272,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const a2 = Math.atan2(world.player.z - p0.z, world.player.x - p0.x);
     const turn = Math.abs(((((a2 - a1) * 180) / Math.PI + 540) % 360) - 180);
     assert.ok(turn > 60, `the second search went another way (turned ${turn.toFixed(0)} degrees)`);
+    // on a coast with no land animals, the fish in the water are pointed out
+    world.mobs.push({ uuid: "f1", type: "minecraft:salmon", kind: "passive", x: world.player.x + 20, y: 60, z: world.player.z, health: 3 });
+    const coast = await tool("fight", { types: ["cow"], radius: 12, maxSeconds: 20, waitSeconds: 30 });
+    assert.match(coast, /no cow within 12; 1 salmon in the water within 32 \(fight types \["salmon"\]/);
   },
   queue_next: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 4);
