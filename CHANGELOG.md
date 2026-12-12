@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format is based on
   within 24 blocks across, where the walker found no path straight down.
 - `travel_to` digs a staircase down to the target's level (`branch_mine`'s digger, new `descendOnly` option) when
   the walker finds no path down to a target far below and nearly underneath.
+- `craft_item` breaks the crafting table it placed and picks it up again after crafting, so the next craft
+  anywhere has one: a run deep in a mine with gold for boots and no wood set off for a table it had left 141 blocks
+  away and was killed on the way.
 - `branch_mine` started above y 30 on an ocean or river chunk travels to the nearest mapped land chunk (within 128
   blocks) and digs down there, or says no land is mapped: four staircases started over the sea floor ended "blocked
   on every side" within 15 steps, each wearing out a stone pickaxe.

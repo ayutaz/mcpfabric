@@ -915,8 +915,9 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
   throw new JobFailure(`found no free spot next to you to place ${shortId(item)}`);
 }
 
-/** Make sure a crafting table menu is open, walking to (or placing) a table if needed. */
-async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+/** Make sure a crafting table menu is open, walking to (or placing) a table if needed. Returns the table it placed. */
+async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<Pos | undefined> {
+  let placed: Pos | undefined;
   const st = await rt.body.containerState();
   if (isCraftingMenu(st)) return;
   if (st.open) await rt.body.containerClose();
@@ -928,11 +929,37 @@ async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<voi
       throw new JobFailure("this recipe needs a crafting table: none within 32 blocks and none in the inventory (craft one from 4 planks)");
     }
     table = await placeNextToPlayer(rt, ctx, TABLE);
+    placed = table;
   }
   const self = await rt.body.self();
   if (distance(eyeOf(self), centerOf(table)) > REACH - 0.3) await travel(rt, ctx, table, { reach: 3 });
   const { state } = await openContainerAt(rt, ctx, table);
   if (!isCraftingMenu(state)) throw new JobFailure(`the block at ${fmtPos(table)} did not open a crafting menu`);
+  return placed;
+}
+
+/**
+ * Break the crafting table a craft placed and pick it up again, so the next craft anywhere has one. On 12-12 a run
+ * left its tables behind; deep in a mine with four gold ingots for boots and no wood, it set off for a table it
+ * remembered 141 blocks away and was killed by zombies on the way.
+ */
+async function takeTableBack(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<void> {
+  try {
+    const carried = totalItems(await rt.body.itemCounts());
+    const [b] = await rt.body.blocks([at], { tool: true });
+    if (b?.id !== TABLE) return;
+    if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot);
+    await rt.body.lookAt(centerOf(at));
+    await rt.body.breakBlock(at);
+    const gone = await waitFor(ctx, async () => (await rt.body.blocks([at]))[0]?.air === true, 8000);
+    if (!gone) {
+      await rt.body.stopBreaking().catch(() => undefined);
+      return;
+    }
+    if (await pickUpDrops(rt, ctx, [at], carried)) ctx.log(`took the crafting_table back from ${fmtPos(at)}`);
+  } catch {
+    // left where it stands
+  }
 }
 
 /** Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters). */
@@ -1094,17 +1121,19 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
   const st = await rt.body.containerState();
   if (st.open && !isCraftingMenu(st)) await rt.body.containerClose();
   let table = isCraftingMenu(st);
+  let placed: Pos | undefined;
   try {
     for (const [i, step] of steps.entries()) {
       ctx.progress(`step ${i + 1}/${steps.length}: ${shortId(step.output.id)} ×${step.output.count}`);
       if (step.needsTable && !table) {
-        await openCraftingTable(rt, ctx);
+        placed = await openCraftingTable(rt, ctx);
         table = true;
       }
       await runCraftStep(rt, ctx, step);
     }
   } finally {
     if (table) await rt.body.containerClose().catch(() => undefined);
+    if (placed) await takeTableBack(rt, ctx, placed);
   }
   const now = (await rt.body.itemCounts())[item] ?? 0;
   return `crafted ${shortId(item)} in ${steps.length} step${steps.length === 1 ? "" : "s"}; you now have ${now}`;

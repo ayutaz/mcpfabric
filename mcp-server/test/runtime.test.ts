@@ -153,7 +153,10 @@ test("craft_item crafts intermediates, makes and places a crafting table, and us
   assert.match(pick, /\[done\]/);
   assert.equal(world.count("minecraft:wooden_pickaxe"), 1);
   assert.equal(world.count("minecraft:oak_log"), 0);
-  assert.ok([...world.blocks.values()].includes("minecraft:crafting_table"), "the table was crafted and placed");
+  assert.match(pick, /placed crafting_table at/, "the table was crafted and placed");
+  // and taken back afterwards, so the next craft anywhere has one (12-12: a run left its tables behind)
+  assert.ok(![...world.blocks.values()].includes("minecraft:crafting_table"), "the placed table was broken again");
+  assert.equal(world.count("minecraft:crafting_table"), 1, "the table is back in the inventory");
   assert.equal(world.open, null, "the crafting screen was closed");
 
   const again = await tool("craft_item", { item: "stick", count: 4, waitSeconds: 30 });
