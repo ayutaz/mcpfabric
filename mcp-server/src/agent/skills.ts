@@ -1011,7 +1011,9 @@ async function dryGroundNear(rt: AgentRuntime, at: Pos, radius: number): Promise
     const x = fx + dx, y = fy + dy, z = fz + dz;
     cells.push({ x, y: y - 1, z }, { x, y, z }, { x, y: y + 1, z });
   }
-  const probes = await rt.body.blocks(cells);
+  // The bridge takes at most 512 positions a call (12-13: 2016 in one call failed every furnace craft).
+  const probes: BlockProbe[] = [];
+  for (let i = 0; i < cells.length; i += 510) probes.push(...(await rt.body.blocks(cells.slice(i, i + 510))));
   let best: Pos | null = null;
   let bestD = Infinity;
   for (let i = 0; i < probes.length; i += 3) {

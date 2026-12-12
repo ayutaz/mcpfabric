@@ -185,6 +185,8 @@ export class FakeWorld implements Bridge {
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found, ...(this.lineOfSight ? { lineOfSight: true, sightRange: 48 } : {}) };
       }
       case "perception.blocks": {
+        // As in the mod: one call takes at most 512 positions.
+        if ((a.positions as P[]).length > 512) throw new Error("Param 'positions' takes at most 512 positions.");
         const blocks = (a.positions as P[]).map((pos) => {
           const state = this.blockAt(pos);
           const id = state?.replace(/\[.*$/, "");
