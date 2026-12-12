@@ -163,6 +163,23 @@ test("craft_item crafts intermediates, makes and places a crafting table, and us
   assert.match(again, /\[done\]/, "2×2 recipes work with no screen open");
 });
 
+test("craft_item puts its table on the rim of a hole dug into sand", async () => {
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  const p = world.player;
+  const fx = Math.floor(p.x), fy = Math.floor(p.y), fz = Math.floor(p.z);
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [0, 2], [-2, 0], [0, -2]]) {
+    world.set({ x: fx + dx!, y: fy, z: fz + dz! }, "minecraft:sand");
+    world.set({ x: fx + dx!, y: fy - 1, z: fz + dz! }, "minecraft:sand");
+  }
+  world.give("minecraft:oak_log", 3, 0);
+  const { tool } = setup(world);
+  const pick = await tool("craft_item", { item: "wooden_pickaxe", waitSeconds: 30 });
+  assert.match(pick, /\[done\]/);
+  const at = /placed crafting_table at (-?\d+) (-?\d+) (-?\d+)/.exec(pick);
+  assert.equal(Number(at?.[2]), fy + 1, "on top of the sand wall");
+});
+
 test("craft_item does not walk to a table far below: it makes its own", async () => {
   const world = new FakeWorld();
   world.recipes = vanillaRecipes();

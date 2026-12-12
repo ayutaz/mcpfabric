@@ -946,6 +946,19 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
       if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
     }
   }
+  // Down a hole whose walls are sand (a night shelter dug into a beach, 12-12: three crafts failed here in half an
+  // hour): on top of the wall, at the rim, one or two blocks up.
+  const rim: Pos[] = [];
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    for (const up of [1, 2]) rim.push({ x: fx + dx, y: fy + up, z: fz + dz }, { x: fx + dx, y: fy + up - 1, z: fz + dz });
+  }
+  const rims = await rt.body.blocks(rim);
+  for (let i = 0; i < rims.length; i += 2) {
+    const at = rims[i]!;
+    const below = rims[i + 1]!;
+    if (!at.loaded || !at.air || !ground(below)) continue;
+    if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
+  }
   throw new JobFailure(`found no free spot next to you to place ${shortId(item)}`);
 }
 
