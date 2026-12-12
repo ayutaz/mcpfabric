@@ -745,7 +745,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "travel_to",
     title: "Travel to a position (job)",
     description:
-      "Background job: go to a position (or a remembered place by id) in path-finding segments, routing around obstacles and stopping if health gets low. Walks, swims, climbs ladders, opens doors, and where needed digs through blocks and pillars up on cobblestone/dirt from the hotbar. Longer range than navigate_to. A walk of more than 64 blocks to somewhere on the surface that starts underground in the Overworld climbs out first, rather than going on through caves. Returns a job id at once.",
+      "Background job: go to a position (or a remembered place by id) in path-finding segments, routing around obstacles and stopping if health gets low. Walks, swims, climbs ladders, opens doors, and where needed digs through blocks and pillars up on cobblestone/dirt from the hotbar. Longer range than navigate_to. A walk of more than 16 blocks to somewhere on the surface that starts underground in the Overworld climbs out first, rather than going on through caves. Returns a job id at once.",
     inputSchema: {
       x: z.number().optional(),
       y: z.number().optional().describe("Defaults to the mapped surface height there, else your height."),

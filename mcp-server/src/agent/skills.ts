@@ -256,8 +256,11 @@ function noRouteHint(moves: Required<NavMoves>): string {
 }
 
 /** Walk to `target` in segments, re-planning around obstacles. */
-/** Walks longer than this (blocks, level) that start underground climb out first. */
-const CLIMB_FIRST = 64;
+/**
+ * Walks longer than this (blocks, level) that start underground climb out first. 64 at first; on 12-12 a walk of 25
+ * blocks from y 43 up to the surface went through a cave, past a zombie and a skeleton, and the player died.
+ */
+const CLIMB_FIRST = 16;
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
