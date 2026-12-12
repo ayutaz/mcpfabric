@@ -622,6 +622,23 @@ test("travel_to digs a staircase down when the walker finds no path down", async
   }
 });
 
+test("travel_to says why the staircase down stopped", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.noPathDown = true;
+    for (let x = -4; x <= 30; x++) for (let z = -3; z <= 3; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, y === 61 ? "minecraft:lava" : "minecraft:stone");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 2);
+    let out = await tool("travel_to", { x: 3, y: 50, z: 0, waitSeconds: 50 });
+    for (let k = 0; k < 6 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[failed\][\s\S]*the staircase down stopped: blocked on every side on the way down \(.*turned from lava/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("dig_up climbs a staircase when no hop up works", async () => {
   const h = setup();
   try {

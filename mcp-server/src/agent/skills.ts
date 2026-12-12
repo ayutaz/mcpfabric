@@ -276,6 +276,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let failures = 0;
   let segments = 0;
   let descended = false;
+  let stairNote: string | undefined;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
   // zombies and spiders caught the player one after another.
@@ -335,13 +336,18 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
           ctx.log(await branchMine(rt, ctx, { ores: ["coal_ore"], count: 1, y: target.y, direction, descendOnly: true, maxSeconds: 600, minHealth }));
         } catch (err) {
           if (!(err instanceof JobFailure)) throw err;
-          ctx.log(`staircase: ${err.message.slice(0, 160)}`);
+          // Keep why each side was turned from (the notes after the first line): on 12-12 the log cut them off and
+          // nobody could tell why the way down to the portal at y -52 ended 4 blocks under the surface.
+          const [head, ...rest] = err.message.split("\n");
+          stairNote = `${head!.replace(/:.*$/, "")}${rest.length ? ` (${rest.join("; ").slice(0, 300)})` : ""}`;
+          ctx.log(`staircase: ${head!.slice(0, 160)}${rest.length ? `\n  ${rest.join("; ").slice(0, 300)}` : ""}`);
         }
         continue;
       }
       if (failures >= 3) {
         const up = target.y - self.y > 6 ? " (to climb out from underground, dig_up goes straight up)" : "";
-        throw new JobFailure(`no route toward ${fmtPos(target)} from ${fmtPos(self)}: ${noRouteHint(moves)}${up}`);
+        const stair = stairNote ? `; the staircase down stopped: ${stairNote}` : "";
+        throw new JobFailure(`no route toward ${fmtPos(target)} from ${fmtPos(self)}: ${noRouteHint(moves)}${up}${stair}`);
       }
       await ctx.sleep(400);
       continue;
