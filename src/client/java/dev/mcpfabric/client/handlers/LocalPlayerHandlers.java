@@ -50,6 +50,7 @@ public final class LocalPlayerHandlers {
 			o.addProperty("reflexHits", dev.mcpfabric.client.BotController.get().reflexHits());
 			o.addProperty("reflexDayShelters", dev.mcpfabric.client.BotController.get().reflexDayShelters());
 			o.addProperty("reflexShelterResult", dev.mcpfabric.client.BotController.get().reflexShelterResult());
+			o.addProperty("reflexShelterDetail", dev.mcpfabric.client.BotController.get().reflexShelterDetail());
 			o.addProperty("selectedSlot", selectedSlot(p.getInventory()));
 			//? if <1.21.11 {
 				o.addProperty("dimension", p.level().dimension().location().toString());

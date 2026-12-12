@@ -108,6 +108,8 @@ final class ShelterReflex {
 	private long sealed;
 	private long dayStarts;
 	private String lastResult;
+	/** How the last run ended, in a few words (phase, candidates, paths tried, the land swum to). */
+	private String lastDetail;
 	/** Diagnostics for the end event: why the spot under the feet did not do, and paths planned. */
 	private String here;
 	private int planned;
@@ -152,6 +154,10 @@ final class ShelterReflex {
 
 	String lastResult() {
 		return lastResult;
+	}
+
+	String lastDetail() {
+		return lastDetail;
 	}
 
 	String refusal() {
@@ -493,6 +499,10 @@ final class ShelterReflex {
 		Phase was = phase;
 		phase = Phase.IDLE;
 		lastResult = result;
+		lastDetail = was.name().toLowerCase(Locale.ROOT) + " candidates=" + candidates.size() + " planned=" + planned
+				+ " relocations=" + relocations + (shore != null ? " shore=" + shore.getX() + "," + shore.getY() + "," + shore.getZ() : "")
+				+ (here != null ? " here=" + here : "");
+		shore = null;
 		bot.reflexRelease();
 		JsonObject d = new JsonObject();
 		d.addProperty("result", result);

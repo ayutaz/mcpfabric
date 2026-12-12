@@ -683,6 +683,11 @@ public final class BotController {
 		return shelter.lastResult();
 	}
 
+	/** The last shelter reflex's end in a few words (phase, candidate sites, paths tried, land swum to), or null. */
+	public synchronized String reflexShelterDetail() {
+		return shelter.lastDetail();
+	}
+
 	/**
 	 * Starts the shelter reflex from where the player stands ({@code control.shelter}), with the same
 	 * steps as after a respawn: from shortly before dusk it digs in for the night, by day only with a
