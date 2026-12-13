@@ -229,23 +229,53 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
   }
 
-  // Walls and roof: the roof first (fireballs from above), then the sides.
+  // Walls and roof, from the bottom up so that each block rests on one placed before it. On the open fortress
+  // bridges a cell with nothing beside it fails NO_SUPPORT: D1 burned to death three times on 12-13/12-14 in
+  // pockets whose roof (and a side or two) could not be placed. A block under such a side, or one above a side
+  // for the roof, gives it something to rest on; a second pass catches cells that a later block supports.
   let placed = 0;
-  const missed: string[] = [];
-  for (const cell of stand.fill) {
-    ctx.checkpoint();
+  let missed: string[] = [];
+  const place = async (cell: Pos): Promise<string> => {
     const now = (await rt.body.blocks([cell]))[0];
-    if (solidProbe(now)) continue;
+    if (solidProbe(now)) return "ok";
     const inv2 = await rt.body.inventory();
     const item = [...inv2.hotbar, ...inv2.main].find((s) => WALL_BLOCK.test(s.id));
-    if (!item) {
-      missed.push(`${fmtPos(cell)} (no blocks left)`);
-      continue;
-    }
+    if (!item) return "no blocks left";
     await holdItem(rt, item.id);
     const r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
-    if (/success|consume/i.test(r.result) || r.placed) placed++;
-    else missed.push(`${fmtPos(cell)} (${r.result})`);
+    if (/success|consume/i.test(r.result) || r.placed) {
+      placed++;
+      return "ok";
+    }
+    return r.result;
+  };
+  const feetY = stand.feet.y;
+  const sides = SIDES.filter(([sx, sz]) => !(sx === stand.face[0] && sz === stand.face[1]));
+  const supports = (cell: Pos): Pos[] =>
+    cell.y >= feetY + 2 && cell.x === stand.feet.x && cell.z === stand.feet.z
+      ? sides.map(([sx, sz]) => ({ x: stand.feet.x + sx, y: feetY + 2, z: stand.feet.z + sz }))
+      : [{ ...cell, y: cell.y - 1 }];
+  let todo = [...stand.fill].sort((a, b) => a.y - b.y);
+  for (let pass = 0; pass < 2 && todo.length; pass++) {
+    const left: Pos[] = [];
+    missed = [];
+    for (const cell of todo) {
+      ctx.checkpoint();
+      let r = await place(cell);
+      if (/NO_SUPPORT|NO_FACE/i.test(r)) {
+        for (const under of supports(cell)) {
+          if ((await place(under)) === "ok") {
+            r = await place(cell);
+            if (r === "ok") break;
+          }
+        }
+      }
+      if (r !== "ok") {
+        left.push(cell);
+        missed.push(`${fmtPos(cell)} (${r})`);
+      }
+    }
+    todo = left;
   }
   if (placed) ctx.log(`placed ${placed} block${placed === 1 ? "" : "s"} round the stand`);
   if (missed.length) ctx.log(`could not fill ${missed.length}: ${missed.slice(0, 3).join(", ")}`);

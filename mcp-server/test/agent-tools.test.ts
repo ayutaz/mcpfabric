@@ -758,6 +758,28 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
   }
 });
 
+test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.needsSupport = true;
+    // a bridge one block wide running east-west, the blaze to the east
+    for (let x = -6; x <= 6; x++) world.set({ x, y: 63, z: 0 }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 20 });
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    assert.doesNotMatch(out, /could not fill/);
+    for (const c of [{ x: 0, y: 66, z: 0 }, { x: -1, y: 64, z: 0 }, { x: 0, y: 64, z: 1 }, { x: 0, y: 65, z: -1 }]) {
+      assert.ok(/netherrack/.test(world.blocks.get(`${c.x},${c.y},${c.z}`) ?? ""), `filled ${c.x} ${c.y} ${c.z}`);
+    }
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {
