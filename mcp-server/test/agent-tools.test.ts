@@ -764,6 +764,11 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
     world.give("minecraft:oak_planks", 8, 2);
     world.give("minecraft:stick", 4, 3);
     world.give("minecraft:crafting_table", 1, 4);
+    world.slots.delete(2);
+    world.slots.delete(3);
+    assert.match(await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 60, maxSeconds: 30, waitSeconds: 20 }), /\[failed\][\s\S]*only iron pickaxes and nothing to craft a stone one/);
+    world.give("minecraft:oak_planks", 8, 2);
+    world.give("minecraft:stick", 4, 3);
     const out = await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 60, maxSeconds: 30, waitSeconds: 20 });
     assert.match(out, /only iron pickaxes: crafted a stone_pickaxe for the tunnel/);
   } finally {
@@ -1428,7 +1433,7 @@ test("branch_mine walls itself in to heal when a fight leaves it hurt", async ()
     const { world, tool } = h;
     world.followY = true;
     for (let x = -3; x <= 12; x++) for (let z = -3; z <= 3; z++) for (let y = 55; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
-    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1).give("minecraft:stone_sword", 1, 2);
+    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1).give("minecraft:stone_sword", 1, 2).give("minecraft:stick", 4, 3);
     world.player.health = 10;
     world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 2.5, y: 64, z: 0.5, health: 20 });
     // the health comes back while it waits walled in
@@ -1456,7 +1461,7 @@ test("branch_mine drops into a cave just under a step", async () => {
     // a cave two blocks high under the first step, its floor at y 60: nothing to set a block against at 1 62 0
     for (let x = 0; x <= 2; x++) for (let z = -1; z <= 1; z++) for (const y of [61, 62]) world.blocks.delete(`${x},${y},${z}`);
     world.set({ x: 4, y: 61, z: 0 }, "minecraft:diamond_ore");
-    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1);
+    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1).give("minecraft:stick", 4, 2);
     const out = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 61, direction: "east", maxSeconds: 40, waitSeconds: 50 });
     assert.match(out, /a cave under 1 63 0: dropped 2 to 1 61 0/);
     assert.match(out, /\[done\][\s\S]*broke 1\/1 diamond_ore/);

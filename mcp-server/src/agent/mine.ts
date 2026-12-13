@@ -141,6 +141,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   // 12-14: three iron pickaxes, nine ingots, gone in an hour of tunnels for gold, 0 gold found). A stone pickaxe from
   // the cobblestone carried digs the tunnel; the iron one is kept for the ore.
   const stoneCarried = (before["minecraft:cobblestone"] ?? 0) + (before["minecraft:cobbled_deepslate"] ?? 0) + (before["minecraft:blackstone"] ?? 0);
+  // Nothing to make a stone one from: the iron one would dig the whole tunnel (R2 12-14 07:26: no wood, 107 blocks
+  // of tunnel, the iron pickaxe down to 8 uses and 0 gold). Get the wood first.
+  if (needs >= 2 && !opts.stopAtLava && !Object.keys(before).some((id) => PICK_TIER[id] === 1) && (stoneCarried < 3 || !(sticks >= 2 || planks >= 2 || logs >= 1))) {
+    throw new JobFailure(`only iron pickaxes and nothing to craft a stone one for the tunnel (cobblestone ${stoneCarried}, sticks ${sticks}, planks ${planks}, logs ${logs}): the tunnel would wear the iron one out before any ${ids.map(shortId)[0]} — get 2 logs and 3 cobblestone (or craft 2 stone_pickaxes) first`);
+  }
   if (needs >= 2 && !opts.stopAtLava && !Object.keys(before).some((id) => PICK_TIER[id] === 1) && stoneCarried >= 3 && (sticks >= 2 || planks >= 2 || logs >= 1)) {
     try {
       await craft(rt, ctx, { item: "minecraft:stone_pickaxe", count: 1 });
