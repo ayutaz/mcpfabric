@@ -57,6 +57,8 @@ public final class BotController {
 	private final AirReflex air = new AirReflex(this);
 	/** Reflex: hits a hostile mob in melee reach (see {@link GuardReflex}). */
 	private final GuardReflex guard = new GuardReflex();
+	/** Reflex: eats, flees creepers and low-health fights, raises the shield (see {@link SurvivalReflex}). */
+	private final SurvivalReflex survival = new SurvivalReflex();
 	/** The air reflex sinks toward its way out: sneak instead of the swim reflex's jump. */
 	private boolean airSink;
 	private LocalPlayer lastPlayer;
@@ -231,9 +233,15 @@ public final class BotController {
 				air.cancel();
 			}
 			if (air.active() && path != null && !reflexNav) stopNavigationInternal("low_air");
-			if (reflexes) guard.tick(mc, p); // in the shelter hole too: a hit does not move the player
-			if (path != null) {
-				steer(mc, p);
+			if (reflexes && !shelter.active() && !air.active()) {
+				survival.tick(mc, p);
+			} else {
+				survival.cancel(mc, p);
+			}
+			// In the shelter hole too: a hit does not move the player. Not while eating or blocking (a hit stops both).
+			if (reflexes && !survival.eating() && !survival.ownsMovement()) guard.tick(mc, p);
+			if (path != null && !survival.ownsMovement()) {
+				steer(mc, p); // while the survival reflex flees or blocks, the path waits
 			}
 			if (path == null && navMining) {
 				// Navigation ended (stopped, timed out) while it was digging.
@@ -243,7 +251,10 @@ public final class BotController {
 			}
 			boolean driving = fwd || back || left || right || jumpHeld || navJump || sneak || sprint || jumpOnceTicks > 0 || path != null
 					|| reflexSwim || air.active();
-			if (driving) {
+			if (survival.ownsMovement()) {
+				survival.applyKeys(mc.options);
+				drivingKeys = true;
+			} else if (driving) {
 				applyKeys(mc.options);
 				drivingKeys = true;
 			} else if (drivingKeys) {
@@ -254,7 +265,7 @@ public final class BotController {
 				drivingKeys = false;
 			}
 			if (jumpOnceTicks > 0) jumpOnceTicks--;
-			tickMining(mc);
+			if (!survival.eating()) tickMining(mc); // mining waits while the survival reflex eats
 		}
 	}
 
@@ -665,7 +676,13 @@ public final class BotController {
 	 */
 	public synchronized String reflexState() {
 		String s = shelter.state();
+		if (s == null) s = survival.state();
 		return s != null ? s : air.active() ? "air_escape" : reflexSwim ? "swim_up" : null;
+	}
+
+	/** What the survival reflex did since the client started: eats, flees and shield raises. */
+	public synchronized String reflexSurvival() {
+		return "eats=" + survival.eats() + " flees=" + survival.flees() + " shields=" + survival.shields();
 	}
 
 	/** Times the shelter reflex sealed the player in since the client started. */

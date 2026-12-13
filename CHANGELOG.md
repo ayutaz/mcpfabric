@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Survival reflex (client, config `reflexes`): between model turns and inside jobs it eats the best safe food in
+  the hotbar when hurt or hungry, runs from a swelling creeper (or from a monster at low health) on the safest
+  of eight directions, and raises an off-hand shield toward incoming arrows and fireballs, drawing skeletons and
+  pillagers, or a creeper too close to outrun. The navigation waits while it flees or blocks; mining and the
+  guard reflex wait while it eats. Reported as `reflex` = `survival_eat` / `survival_flee` / `survival_shield`,
+  `reflexSurvival` counts in `player.getState`, and `reflex_survival` events. Compiled on 1.21.6 only.
 - `queue_next` agent tool and `JobManager.queue`: one job can wait behind the running one and starts the
   moment it ends done, with an `after` line saying how the previous job ended; it is dropped when the
   running job fails or is cancelled.

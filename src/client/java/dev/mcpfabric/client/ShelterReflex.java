@@ -554,7 +554,7 @@ final class ShelterReflex {
 	 * (the fastest pickaxe on stone, else the biggest stack) into an empty hotbar slot, else into one that
 	 * holds nothing the bot keeps at hand (tools, weapons, blocks, food, a bed). True when it moved one.
 	 */
-	private static boolean toHotbar(Minecraft mc, LocalPlayer p, Predicate<ItemStack> want) {
+	static boolean toHotbar(Minecraft mc, LocalPlayer p, Predicate<ItemStack> want) {
 		if (mc.gameMode == null || mc.screen != null) return false;
 		Inventory inv = p.getInventory();
 		for (int slot = 0; slot < 9; slot++) {
