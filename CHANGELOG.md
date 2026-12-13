@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format is based on
   ingots read as empty because its contents had not arrived yet.
 - `fight` with `hold` waits for the walk to a blaze rod or pearl before turning back (the walk back used to replace
   it at once, so nothing was fetched), counts only what it picked up, and does not try a drop it could not reach again.
+- `blaze_stand` without a spawner builds its pocket where the player ends up when knocked or walked a few blocks off
+  the planned cell, instead of failing "did not reach the stand".
 - `fight` for animals or fish stops when raid mobs (pillagers, vindicators, ...) are within 24 blocks and says to
   go well away from them first.
 - `surroundings` in the Nether with a blaze in sight ends with a line saying to start `blaze_stand` there rather than

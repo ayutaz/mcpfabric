@@ -213,7 +213,18 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     throw new JobFailure(`no way to the stand at ${fmtPos(stand.feet)} beside the spawner at ${fmtPos(cage)}: come closer along the fortress walls and start blaze_stand again`);
   }
   if (!onIt) await waitNavigation(rt, ctx, 50_000);
-  const at = await rt.body.self();
+  let at = await rt.body.self();
+  // A pocket is only "where I stand": knocked a block off it (a fireball, a step on the walk up), build it where
+  // the player is now. D1 (12-14 00:45) failed "did not reach the stand at 171 61 -124 (at 172 61 -123)", held the
+  // bare spot instead and burned to death.
+  const off = { x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) };
+  if (pocket && cage && (off.x !== stand.feet.x || off.z !== stand.feet.z || off.y !== stand.feet.y) && Math.abs(off.x - stand.feet.x) <= 3 && Math.abs(off.z - stand.feet.z) <= 3 && Math.abs(off.y - stand.feet.y) <= 2) {
+    const near = [{ ...off, y: off.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: off.x + sx, y: off.y + h, z: off.z + sz })))];
+    const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
+    stand = pocketAt(off, cage, (p) => probes.get(key(p)));
+    ctx.log(`off the pocket by a step: building it here at ${fmtPos(off)} instead`);
+    at = await rt.body.self();
+  }
   if (Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.abs(Math.floor(at.y) - stand.feet.y) > 0) {
     throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
   }

@@ -46,6 +46,10 @@ export class FakeWorld implements Bridge {
   containerLag = 0;
   /** Every navigation ends with this state without moving the player (e.g. "pillar_failed"). */
   navFail: string | undefined;
+  /** Called on each block read (e.g. to knock the player off a cell between reads). */
+  onBlocks: (() => void) | undefined;
+  /** Added to where a walk to stand on a cell ends (a step short or past it). */
+  navNudge: { dx: number; dz: number } | undefined;
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
   /** Hostile mobs around the player. */
@@ -189,6 +193,7 @@ export class FakeWorld implements Bridge {
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found, ...(this.lineOfSight ? { lineOfSight: true, sightRange: 48 } : {}) };
       }
       case "perception.blocks": {
+        this.onBlocks?.();
         // As in the mod: one call takes at most 512 positions.
         if ((a.positions as P[]).length > 512) throw new Error("Param 'positions' takes at most 512 positions.");
         const blocks = (a.positions as P[]).map((pos) => {
@@ -227,6 +232,10 @@ export class FakeWorld implements Bridge {
         p.z = Math.floor(a.z) + 0.5;
         p.y = this.followY ? Math.floor(a.y) : 64;
         this.navState = "reached";
+        if (onTop && this.navNudge) {
+          p.x += this.navNudge.dx;
+          p.z += this.navNudge.dz;
+        }
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {
           if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8) {

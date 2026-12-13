@@ -190,6 +190,25 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /no spawner in sight; a pocket here at 0 64 0 open toward the blaze/);
     assert.equal(world.paths.length, paths, "no walk to the cell it stands in");
     await tool("job_cancel", {});
+    // knocked off the pocket while it is planned, and the walk back ends a step past it: build it there instead
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.length = 0;
+    world.mobs.push({ uuid: "b5", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    let knocked = false;
+    world.onBlocks = () => {
+      if (!knocked) {
+        knocked = true;
+        world.player.z += 2;
+      }
+    };
+    world.navNudge = { dx: 0, dz: 1 };
+    const nudged = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    world.onBlocks = undefined;
+    world.navNudge = undefined;
+    assert.match(nudged, /off the pocket by a step: building it here at 0 64 1 instead/);
+    assert.doesNotMatch(nudged, /did not reach the stand/);
+    await tool("job_cancel", {});
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
     // a blaze far off: walk up toward it first, then the pocket
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 0.5, y: 65, z: 14.5, health: 20 });
