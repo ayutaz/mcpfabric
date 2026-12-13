@@ -103,6 +103,9 @@ async function starvedButSafe(rt: AgentRuntime, s: SelfState): Promise<boolean> 
  */
 export const PROVOKABLE = /^minecraft:(zombified_piglin|piglin|enderman)$/;
 
+/** Melee mobs that a travel_to should not walk on past (see waitNavigation's stopForPacks). */
+const HARD_HITTERS = /^minecraft:(wither_skeleton|piglin_brute|vindicator|ravager|warden)$/;
+
 /**
  * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
  * does not stop the fuse — and never a mob that is peaceful until provoked, see PROVOKABLE).
@@ -139,14 +142,28 @@ export class Guard {
 }
 
 /** Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. */
-export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number): Promise<string> {
+export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
   let best = Infinity;
   let remaining = Infinity;
   let lastProgress = Date.now();
+  let looked = 0;
   for (;;) {
     await ctx.sleep(250);
+    if (opts.stopForPacks && Date.now() - looked >= 1000) {
+      looked = Date.now();
+      // Walking on past melee mobs that hit hard only hands them free hits: D1 (12-13) walked a travel_to through
+      // three wither skeletons in a fortress three times, swinging once in passing, and died on arrival each time
+      // (health 14 to 0 in six seconds). Stop and say so; fight is what deals with them.
+      const near = await rt.body.entities(5, ["hostile"]).catch(() => [] as NearbyEntity[]);
+      const pack = near.filter((m) => m.distance <= 4 && HARD_HITTERS.test(m.type));
+      if (pack.length) {
+        await rt.body.navStop();
+        const names = [...new Set(pack.map((m) => shortId(m.type)))];
+        throw new JobFailure(`stopped: ${pack.length} ${names.join("/")} within 4 blocks at ${fmtPos(pack[0]!)} — fight with types ${JSON.stringify(names)} (or back off the way you came) before walking on`);
+      }
+    }
     if (await guard.check()) lastProgress = Date.now(); // fighting back is not being stuck
     const st = await rt.body.navStatus();
     if (!st.active) return st.state;
@@ -372,7 +389,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       await ctx.sleep(400);
       continue;
     }
-    const end = await waitNavigation(rt, ctx, 95_000);
+    const end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true });
     segments++;
     if (end === "reached") {
       failures = 0;
