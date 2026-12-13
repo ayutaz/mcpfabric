@@ -892,6 +892,23 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a hunt for animals stops when pillagers are about", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:stone_sword", 1, 0);
+    world.mobs.push({ uuid: "c1", type: "minecraft:cow", kind: "passive", x: 4.5, y: 64, z: 0.5, health: 10 });
+    world.mobs.push({ uuid: "p1", type: "minecraft:pillager", x: -10.5, y: 64, z: 3.5, health: 24 });
+    world.mobs.push({ uuid: "p2", type: "minecraft:pillager", x: -12.5, y: 64, z: 4.5, health: 24 });
+    const out = await tool("fight", { types: ["cow"], radius: 12, maxSeconds: 20, waitSeconds: 30 });
+    assert.match(out, /failed/);
+    assert.match(out, /stopped: 2 pillagers within 24 blocks/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt for fish goes to one seen further off", async () => {
   const h = setup();
   try {

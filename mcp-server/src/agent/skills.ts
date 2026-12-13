@@ -1680,6 +1680,8 @@ export interface FightOptions {
 const SEEK_LEG = 64;
 /** Animals a hunt looks for on the surface. */
 const ANIMAL = /^minecraft:(cow|pig|sheep|chicken|rabbit|mooshroom|goat)$/;
+/** Raid mobs: they come in groups and pillagers shoot from range (death 59 and 62 of R2 on 12-13/12-14). */
+const RAIDER = /^minecraft:(pillager|vindicator|evoker|ravager|illusioner)$/;
 const SEEK_KEY = "fight.seekHeading";
 const EMPTY_KEY = "fight.emptySpots";
 const EMPTY_TTL = 2 * 3600_000;
@@ -1979,6 +1981,15 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       ctx.checkpoint();
       if (Date.now() > deadline) return summary("time limit");
       const self = await vitals(rt, minHealth);
+      // A hunt for animals walks into raiders' range and keeps chasing cows while they shoot (R2 12-14 00:22: three
+      // pillagers took a stone-armed player from 20 to 1 health inside one 25 s hunt, and it died running off).
+      if (types && types.every((t) => ANIMAL.test(t) || FISH.test(t))) {
+        const raiders = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => RAIDER.test(m.type));
+        if (raiders.length) {
+          const r = raiders[0];
+          throw new JobFailure(`stopped: ${raiders.length} ${shortId(r.type)}${raiders.length > 1 ? "s" : ""} within 24 blocks (nearest at ${Math.round(r.x)} ${Math.round(r.y)} ${Math.round(r.z)}): a patrol shoots from range — go well away from them (travel_to the other way) before hunting; ${summary("so far")}`);
+        }
+      }
       // Named types may be animals too (sheep for wool, cows for food); without types only hostiles.
       const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]))
         .filter((m) => (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type)))
