@@ -819,6 +819,43 @@ test("craft throws junk again from the open grid when thrown stacks come back", 
   }
 });
 
+test("branch_mine for gold crafts another stone pickaxe when the digging one breaks", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    world.give("minecraft:cobblestone", 32, 1);
+    world.give("minecraft:oak_planks", 8, 2);
+    world.give("minecraft:stick", 8, 3);
+    world.give("minecraft:crafting_table", 1, 4);
+    // the stone pickaxe breaks a while into the job
+    let reads = 0;
+    let broke = false;
+    world.onBlocks = () => {
+      if (broke || ++reads < 40) return;
+      for (const [slot, it] of world.slots) {
+        if (it.id === "minecraft:stone_pickaxe") {
+          world.slots.delete(slot);
+          broke = true;
+        }
+      }
+    };
+    const out = await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 56, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    world.onBlocks = undefined;
+    assert.ok(broke, "the stone pickaxe broke");
+    // the log keeps only its last lines: look at the hotbar instead
+    assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "a new stone pickaxe digs");
+    assert.ok(![...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:iron_pickaxe"), "the iron one stays out of the hotbar");
+    assert.doesNotMatch(out, /took the iron_pickaxe/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {

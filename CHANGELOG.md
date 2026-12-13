@@ -35,7 +35,8 @@ All notable changes to this project are documented here. The format is based on
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
 - `branch_mine` for iron-tier ore (gold, diamonds, redstone) with only iron pickaxes crafts a stone pickaxe from the
-  cobblestone carried to dig the tunnel, keeping the iron one for the ore.
+  cobblestone carried to dig the tunnel, keeping the iron one for the ore. When the stone pickaxe breaks on the way, it crafts
+  another instead of digging on with the iron one.
 - `blaze_stand` without a spawner builds its pocket where the player ends up when knocked or walked a few blocks off
   the planned cell, instead of failing "did not reach the stand".
 - `fight` for animals or fish stops when raid mobs (pillagers, vindicators, ...) are within 24 blocks and says to
