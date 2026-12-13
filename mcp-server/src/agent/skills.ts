@@ -487,6 +487,54 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
     }
     return false;
   };
+  /**
+   * One staircase step dug by hand, block by block, without the walker's search: by hand a block costs the walker
+   * so much that it walks fifty blocks round through caves rather than dig two (12-13: R2's bare-handed dig_up
+   * "climbed" -13 and ended 53 blocks away, three times). Breaks the block over the head and the two in front, then
+   * steps up onto the block in front.
+   */
+  let handSteps = 0;
+  const handStep = async (x: number, y: number, z: number): Promise<boolean> => {
+    for (let k = 0; k < 4; k++) {
+      const d = (stairDir + k) % 4;
+      const [dx, dz] = DIRS4[d]!;
+      const dig = [{ x, y: y + 2, z }, { x: x + dx, y: y + 1, z: z + dz }, { x: x + dx, y: y + 2, z: z + dz }];
+      const around = await rt.body.blocks([...dig, { x: x + dx, y, z: z + dz }, { x, y: y + 3, z }, { x: x + dx, y: y + 3, z: z + dz }], { tool: true });
+      if (around.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
+      const floor = around[3]!;
+      if (floor.air || (floor.height ?? 1) === 0) continue;
+      let open = true;
+      for (const [n, cell] of dig.entries()) {
+        const b = around[n]!;
+        if (b.air || (b.height ?? 1) === 0) continue;
+        if ((b.hardness ?? 0) < 0) {
+          open = false;
+          break;
+        }
+        if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+        await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+        await rt.body.breakBlock(cell).catch(() => undefined);
+        const gone = await waitFor(ctx, async () => {
+          const [now] = await rt.body.blocks([cell]);
+          return !!now && (now.air === true || (now.height ?? 1) === 0);
+        }, Math.min(30_000, 3000 + (b.hardness ?? 1) * 6000));
+        if (!gone) {
+          await rt.body.stopBreaking().catch(() => undefined);
+          open = false;
+          break;
+        }
+      }
+      if (!open) continue;
+      await rt.body.pathTo({ x: x + dx, y: y + 1, z: z + dz }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+      await waitNavigation(rt, ctx, 10_000);
+      if (Math.floor((await rt.body.self()).y) > y) {
+        if (handSteps++ === 0) ctx.log(`no pickaxe: digging a staircase by hand from ${fmtPos({ x, y, z })}`);
+        stairDir = d;
+        return true;
+      }
+    }
+    return false;
+  };
   for (let i = 0; i < 200; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
@@ -508,6 +556,12 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
     const surface = rt.map.get(world, self.dimension, cx, cz)?.y;
     if (surface != null && y >= surface) return `at the mapped surface height (y ${surface}) at ${fmtPos(self)} after climbing ${climbed} blocks`;
     if (climbed >= maxBlocks) return `climbed ${climbed} blocks to ${fmtPos(self)} (maxBlocks) without reaching open space`;
+    // By hand, a step dug block by block first; where none can be dug (water, gravel, open air round it), the
+    // walker's ways below.
+    if (handOnly && (await handStep(x, y, z))) {
+      failures = 0;
+      continue;
+    }
     // On a staircase already: keep on it for a while rather than asking for a hop that failed just now.
     if (stairRun > 0) {
       stairRun--;

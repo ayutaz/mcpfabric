@@ -632,6 +632,29 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("dig_up by hand digs its staircase block by block", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.player.y = 40;
+    // solid rock all round, no pickaxe and no pillar blocks
+    for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) for (let y = 39; y <= 56; y++) {
+      if (!(x === 0 && z === 0 && (y === 40 || y === 41))) world.set({ x, y, z }, "minecraft:stone");
+    }
+    const out = await tool("dig_up", { maxBlocks: 6, waitSeconds: 30 });
+    assert.match(out, /no pickaxe: digging a staircase by hand from 0 40 0/);
+    assert.match(out, /climbed 6 blocks/);
+    assert.ok(world.paths.length > 0 && world.paths.every((p) => p.allowDig === false), "no walker search with digging");
+    assert.ok(Math.abs(world.player.x) <= 7 && Math.abs(world.player.z) <= 7, "stayed by the column");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("travel_to a place far above climbs in short hops near its column", async () => {
   const h = setup();
   try {

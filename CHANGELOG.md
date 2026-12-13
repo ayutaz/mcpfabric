@@ -266,6 +266,9 @@ All notable changes to this project are documented here. The format is based on
   block takes 15 s, and the 20 s step limit timed every bare-handed step out.
 - `dig_up` without pillar blocks in the hotbar climbs a staircase instead of asking the walker for a hop straight
   up, which it cannot make: the walker wandered off through caves and the climb ended lower than it began.
+- `dig_up` without a pickaxe digs each staircase step block by block (the block over the head and the two in
+  front) and steps up, before asking the walker: by hand a dug block costs the walker so much that it walked
+  fifty blocks round through caves instead of digging two.
 - The shelter reflex moves the best pickaxe, and a stack of throwaway blocks, from the main inventory
   into the hotbar when the hotbar has none (`reflex_shelter` events `pickaxe_to_hotbar`,
   `blocks_to_hotbar`), and again when the dug blocks went to the main inventory before sealing. With a
