@@ -28,6 +28,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
+import { blazeStand } from "./blaze.js";
 import { locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
@@ -174,7 +175,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine",
+  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand",
 ] as const;
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -866,6 +867,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
         fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold, seek: args.seek }),
       ),
+  },
+  {
+    name: "blaze_stand",
+    title: "Take blaze rods from a stand beside a spawner (job)",
+    description:
+      "Background job, in a Nether fortress with a blaze spawner within sight (about 30 blocks): picks a stand two blocks from the cage (the cage one block off), walks or digs into it, fills the three closed sides at feet and head and the roof with netherrack/cobblestone from your inventory, digs the opening toward the cage, then holds there like fight hold true with types [\"blaze\"]: the blazes the spawner puts beside the cage see you only through that opening, come into your sword and drop their rods at your feet. Eats when hurt; stops at minHealth. Carry 8 or more blocks, food, a sword and a shield. Measured elsewhere: fighting from such a pocket took seven rods in 2 to 3 minutes in 9 of 13 runs; in the open round the same cage 9 of 13 died. Start it again when it ends until you hold 7 rods.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(30).max(900).optional().default(600),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth })),
   },
   {
     name: "queue_next",

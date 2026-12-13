@@ -201,6 +201,22 @@ function waypoints(rt: AgentRuntime, world: string, self: SelfState, target: Pos
       out.push({ pos: { x: Math.floor(self.x + rx * DESCENT), y: Math.floor(self.y) - DESCENT, z: Math.floor(self.z + rz * DESCENT) }, reach: 2 });
     }
   }
+  // Far above and nearly overhead: go up DESCENT blocks at a time, within a few blocks of this column. A staircase
+  // that travel_to dug down spirals within STAIR_RADIUS of the target's column, and the walker finds its steps
+  // back up only in short hops: on 12-13 R2 respawned at its bed by the portal at y -52 and travel_to the surface
+  // right above failed "no route" in one second, while the staircase it had come down by was right there.
+  const climb = target.y - self.y;
+  if (climb > DESCENT && h <= 24) {
+    const x0 = Math.floor(self.x);
+    const z0 = Math.floor(self.z);
+    for (const up of [DESCENT, DESCENT / 2]) {
+      for (const [ox, oz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [-2, 2], [2, -2], [-2, -2]] as const) {
+        if (up !== DESCENT && (ox !== 0 || oz !== 0) && Math.abs(ox) + Math.abs(oz) > 3) continue;
+        out.push({ pos: { x: x0 + ox, y: Math.floor(self.y) + up, z: z0 + oz }, reach: 2 });
+      }
+    }
+    return out;
+  }
   if (h <= SEGMENT) out.push({ pos: target, reach });
   if (h < 1) return out;
   const ux = dx / h;
@@ -497,6 +513,22 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       stairRun--;
       if (await stairUp(x, y, z)) continue;
       stairRun = 0;
+    }
+    // A hop straight up needs pillar blocks under the feet; without them the walker wandered off through caves
+    // looking for another way (12-13: R2, bare-handed with none, ended 872 s later 7 blocks lower and 24 blocks
+    // away). Climb the staircase instead.
+    if (!(await rt.body.inventory()).hotbar.some((s) => PILLAR_BLOCK.test(s.id))) {
+      if (await stairUp(x, y, z)) {
+        failures = 0;
+        stairRun = 6;
+        continue;
+      }
+      if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
+      if (++failures >= 3) {
+        throw new JobFailure(`no way up from ${fmtPos(self)} (climbed ${climbed}): ${await climbBlockers(rt, above.slice(0, DIG_UP_HOP))}`);
+      }
+      await ctx.sleep(400);
+      continue;
     }
     try {
       await rt.body.pathTo({ x, y: y + DIG_UP_HOP, z }, { reachRadius: 0.8, timeoutSeconds: handOnly ? 150 : 60, allowDig: true, allowPillar: true, allowSwim: false });

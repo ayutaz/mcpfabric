@@ -174,7 +174,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(Math.hypot(world.player.x - 30, world.player.z + 12) < 4, "the player arrived");
     await assert.rejects(tool("travel_to", { x: 5 }), /give x and z/);
   },
+  blaze_stand: async ({ tool }) => {
+    assert.match(await tool("blaze_stand", { waitSeconds: 5 }), /\[failed\][\s\S]*go to the Nether first/);
+  },
   dig_up: async ({ world, tool }) => {
+    world.give("minecraft:cobblestone", 32, 1); // pillar blocks: without them it climbs a staircase instead
     world.player.y = 40;
     for (let y = 42; y < 64; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
     const out = await tool("dig_up", { waitSeconds: 30 });
@@ -201,6 +205,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (const k of ["1,40,0", "-1,40,0", "0,40,1", "0,40,-1"]) world.unreachable.add(k);
     // nor a staircase step up
     for (const k of ["1,41,0", "-1,41,0", "0,41,1", "0,41,-1", "2,41,1", "0,41,1", "1,41,2", "1,41,0"]) world.unreachable.add(k);
+    world.slots.delete(1);
     const stuck = await tool("dig_up", { waitSeconds: 30 });
     assert.match(stuck, /no way up from 1 40 1 \(climbed 0\): you have no pickaxe for the stone overhead: craft one first/);
     assert.match(stuck, /you have no pillar blocks \(cobblestone, dirt...\): mine some first/);
@@ -625,6 +630,24 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
 
 test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
+});
+
+test("travel_to a place far above climbs in short hops near its column", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.player.y = 20;
+    // the walker finds no path straight up to it in one go
+    world.unreachable.add("3,64,0");
+    const out = await tool("travel_to", { x: 3, y: 64, z: 0, waitSeconds: 40 });
+    const ys = world.paths.map((p) => Math.floor(Number(p.y)));
+    assert.ok(ys.includes(28) && ys.includes(36), `went up step by step (${ys.join(" ")}): ${out}`);
+    assert.ok(world.paths.every((p) => Math.abs(Number(p.x)) <= 6 && Math.abs(Number(p.z)) <= 6), "within a few blocks of the column");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
 });
 
 test("travel_to a place far below goes down a staircase", async () => {

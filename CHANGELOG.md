@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `blaze_stand` agent tool (job): at a fortress blaze spawner it picks a stand two blocks from the cage, walks or
+  digs into it, fills the closed sides and the roof with blocks from the inventory, digs the opening toward the
+  cage and holds there, hitting the blazes that come into reach and picking up their rods. It reports the rods it
+  gained.
+- `travel_to` toward a target far above and nearly overhead climbs in hops of eight (then four) blocks within
+  three blocks of the column, as it goes down: a staircase it dug down spirals around the target's column.
 - Survival reflex (client, config `reflexes`): between model turns and inside jobs it eats the best safe food in
   the hotbar when hurt or hungry, runs from a swelling creeper (or from a monster at low health) on the safest
   of eight directions, and raises an off-hand shield toward incoming arrows and fireballs, drawing skeletons and
@@ -258,6 +264,8 @@ All notable changes to this project are documented here. The format is based on
 
 - `dig_up` without a pickaxe in the hotbar gives each staircase step 60 s and each hop 150 s: by hand a deepslate
   block takes 15 s, and the 20 s step limit timed every bare-handed step out.
+- `dig_up` without pillar blocks in the hotbar climbs a staircase instead of asking the walker for a hop straight
+  up, which it cannot make: the walker wandered off through caves and the climb ended lower than it began.
 - The shelter reflex moves the best pickaxe, and a stack of throwaway blocks, from the main inventory
   into the hotbar when the hotbar has none (`reflex_shelter` events `pickaxe_to_hotbar`,
   `blocks_to_hotbar`), and again when the dug blocks went to the main inventory before sealing. With a

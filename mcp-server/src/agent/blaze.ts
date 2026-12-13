@@ -1,0 +1,157 @@
+/**
+ * blaze_stand: take blaze rods at a fortress spawner from a pocket beside the cage.
+ *
+ * Measured elsewhere (jevcraft's spawner drill, MIT): fighting from a hole two high and one wide beside the cage,
+ * with the cage one block off and only that side open, 9 of 13 runs had seven rods in 1.6 to 3.3 minutes with
+ * health at 20; in the open round the same cage 4 of 13 had them and 9 died. A blaze attacks in melee only within
+ * two blocks and takes targets only in sight, so a pocket that is open toward the cage alone is seen by the
+ * blazes the spawner puts beside it, and they come into the sword. Here the model was asked to build that spot
+ * itself with place_block_at; R2 found the fortress five times in 60 hours and never held a rod.
+ */
+import type { BlockProbe } from "./body.js";
+import { fmtPos, horizontalDistance, type Pos } from "./format.js";
+import { JobFailure, type JobContext } from "./jobs.js";
+import type { AgentRuntime } from "./runtime.js";
+import { centerOf, fight, holdItem, isNotFound, vitals, waitFor, waitNavigation } from "./skills.js";
+
+export interface BlazeStandOptions {
+  maxSeconds?: number;
+  minHealth?: number;
+}
+
+const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
+const DANGER = /lava|fire|magma|soul_sand_fire/;
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+
+export interface Stand {
+  feet: Pos;
+  /** Unit step from the stand toward the cage. */
+  face: [number, number];
+  /** Cells to fill (walls on the three closed sides at feet and head, the roof). */
+  fill: Pos[];
+}
+
+const solidProbe = (b: BlockProbe | undefined) => !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !DANGER.test(b.id ?? "");
+const openable = (b: BlockProbe | undefined) => !!b && b.loaded && !DANGER.test(b.id ?? "") && !/water|spawner|bedrock|chest/.test(b.id ?? "");
+
+/**
+ * The stands beside a cage at `cage`, best first: two blocks off along an axis (the cage one block off), feet at
+ * the cage's level or one below, on solid ground, and needing the fewest blocks placed.
+ */
+export function planStands(cage: Pos, probe: (p: Pos) => BlockProbe | undefined): Stand[] {
+  const out: (Stand & { cost: number })[] = [];
+  for (const [fx, fz] of SIDES) {
+    for (const side of [0, 1, -1]) {
+      for (const dy of [0, -1]) {
+        // stand at cage - 2*face (+ side offset across)
+        const feet = { x: cage.x - 2 * fx + side * fz, y: cage.y + dy, z: cage.z - 2 * fz + side * fx };
+        const head = { ...feet, y: feet.y + 1 };
+        const gap = [{ x: feet.x + fx, y: feet.y, z: feet.z + fz }, { x: feet.x + fx, y: feet.y + 1, z: feet.z + fz }];
+        if (!solidProbe(probe({ ...feet, y: feet.y - 1 }))) continue;
+        if (!openable(probe(feet)) || !openable(probe(head)) || !gap.every((g) => openable(probe(g)))) continue;
+        const walls: Pos[] = [{ ...feet, y: feet.y + 2 }];
+        for (const [sx, sz] of SIDES) {
+          if (sx === fx && sz === fz) continue;
+          for (const h of [0, 1]) walls.push({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz });
+        }
+        if (walls.some((w) => DANGER.test(probe(w)?.id ?? ""))) continue; // lava behind a wall we would dig next to
+        const fill = walls.filter((w) => !solidProbe(probe(w)));
+        out.push({ feet, face: [fx, fz], fill, cost: fill.length + (side !== 0 ? 0.5 : 0) + (dy !== 0 ? 0.25 : 0) });
+      }
+    }
+  }
+  return out.sort((a, b) => a.cost - b.cost).map(({ cost: _cost, ...s }) => s);
+}
+
+/** Cells around a cage that planStands reads. */
+function standCells(cage: Pos): Pos[] {
+  const cells: Pos[] = [];
+  for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) for (let dy = -2; dy <= 2; dy++) {
+    if (Math.abs(dx) + Math.abs(dz) <= 5) cells.push({ x: cage.x + dx, y: cage.y + dy, z: cage.z + dz });
+  }
+  return cells;
+}
+
+const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
+
+async function rods(rt: AgentRuntime): Promise<number> {
+  return (await rt.body.itemCounts().catch(() => ({} as Record<string, number>)))["minecraft:blaze_rod"] ?? 0;
+}
+
+export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
+  const minHealth = opts.minHealth ?? 8;
+  const self = await vitals(rt, minHealth);
+  if (!/the_nether$/.test(self.dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
+  const scan = await rt.body.scan({ radius: 2, find: ["spawner"], findLimit: 8 });
+  const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
+  const cage = cages[0];
+  if (!cage) throw new JobFailure("no spawner within sight: go nearer the fortress's blaze spawner (observe find [\"spawner\"]) and start blaze_stand again");
+  const dist = horizontalDistance(cage, self);
+  if (dist > 40) throw new JobFailure(`the nearest spawner is ${Math.round(dist)} blocks off at ${fmtPos(cage)}: travel_to within 20 of it first`);
+  const cells = standCells(cage);
+  const probes = new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
+  const stands = planStands(cage, (p) => probes.get(key(p)));
+  if (!stands.length) throw new JobFailure(`no stand beside the spawner at ${fmtPos(cage)}: no floor two blocks off it, or lava next to every one`);
+  const inv = await rt.body.inventory();
+  const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
+  const have = blocks.reduce((n, s) => n + s.count, 0);
+  const stand = stands.find((s) => s.fill.length <= have) ?? stands[0]!;
+  ctx.log(`spawner at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
+
+  // Into the stand: the walker digs the pocket where it is rock.
+  ctx.progress(`to the stand at ${fmtPos(stand.feet)}`);
+  try {
+    await rt.body.pathTo(stand.feet, { reachRadius: 0.4, timeoutSeconds: 45, allowDig: true, allowPillar: false, allowSwim: false });
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+    throw new JobFailure(`no way to the stand at ${fmtPos(stand.feet)} beside the spawner at ${fmtPos(cage)}: come closer along the fortress walls and start blaze_stand again`);
+  }
+  await waitNavigation(rt, ctx, 50_000);
+  const at = await rt.body.self();
+  if (Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.abs(Math.floor(at.y) - stand.feet.y) > 0) {
+    throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
+  }
+
+  // Walls and roof: the roof first (fireballs from above), then the sides.
+  let placed = 0;
+  const missed: string[] = [];
+  for (const cell of stand.fill) {
+    ctx.checkpoint();
+    const now = (await rt.body.blocks([cell]))[0];
+    if (solidProbe(now)) continue;
+    const inv2 = await rt.body.inventory();
+    const item = [...inv2.hotbar, ...inv2.main].find((s) => WALL_BLOCK.test(s.id));
+    if (!item) {
+      missed.push(`${fmtPos(cell)} (no blocks left)`);
+      continue;
+    }
+    await holdItem(rt, item.id);
+    const r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
+    if (/success|consume/i.test(r.result) || r.placed) placed++;
+    else missed.push(`${fmtPos(cell)} (${r.result})`);
+  }
+  if (placed) ctx.log(`placed ${placed} block${placed === 1 ? "" : "s"} round the stand`);
+  if (missed.length) ctx.log(`could not fill ${missed.length}: ${missed.slice(0, 3).join(", ")}`);
+
+  // The opening toward the cage: rock left there hides the blazes from the stand, and the stand from them.
+  for (const h of [0, 1]) {
+    const gap = { x: stand.feet.x + stand.face[0], y: stand.feet.y + h, z: stand.feet.z + stand.face[1] };
+    const [b] = await rt.body.blocks([gap], { tool: true });
+    if (!b || !b.loaded || b.air || (b.height ?? 1) === 0) continue;
+    if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+    await rt.body.lookAt(centerOf(gap)).catch(() => undefined);
+    await rt.body.breakBlock(gap).catch(() => undefined);
+    const gone = await waitFor(ctx, async () => !!(await rt.body.blocks([gap]))[0]?.air, Math.min(20_000, 3000 + (b.hardness ?? 1) * 6000));
+    if (!gone) {
+      await rt.body.stopBreaking().catch(() => undefined);
+      missed.push(`${fmtPos(gap)} (the opening, not dug)`);
+    }
+  }
+
+  // Face the cage and hold: the blazes the spawner puts beside it come into the sword.
+  await rt.body.lookAt({ x: cage.x + 0.5, y: cage.y + 0.5, z: cage.z + 0.5 }).catch(() => undefined);
+  const before = await rods(rt);
+  const held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: opts.maxSeconds ?? 600, minHealth });
+  const after = await rods(rt);
+  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${after >= 7 ? "; you have the 7 rods" : ""}`;
+}
