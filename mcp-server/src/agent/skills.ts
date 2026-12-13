@@ -1809,6 +1809,19 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const blazeAbout = async () =>
     (await rt.body.entities(radius, ["hostile"]).catch(() => [] as NearbyEntity[])).some((m) => m.type === "minecraft:blaze");
   if (!opts.hold && (!types || types.includes("minecraft:blaze")) && (types?.includes("minecraft:blaze") || (await blazeAbout()))) {
+    // In the Nether, wall in first (blaze_stand): the models kept calling fight for blazes in the open instead,
+    // and D1 burned to death holding a bare spot on 12-13 (16:46) with blaze_stand in its instructions.
+    const here = await rt.body.self();
+    if (/the_nether$/.test(here.dimension)) {
+      const { blazeStand } = await import("./blaze.js");
+      try {
+        ctx.log("blazes in the Nether: walling in a stand first (blaze_stand)");
+        return await blazeStand(rt, ctx, { maxSeconds: opts.maxSeconds ?? 60, minHealth: Math.max(minHealth, 8) });
+      } catch (err) {
+        if (!(err instanceof JobFailure)) throw err;
+        ctx.log(`no stand: ${err.message.split(":")[0]}`);
+      }
+    }
     ctx.log("a blaze about: holding this spot instead of chasing (it shoots from out of reach)");
     opts = { ...opts, hold: true };
   }

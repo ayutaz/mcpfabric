@@ -186,6 +186,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /no spawner in sight; a pocket here at 0 64 0 open toward the blaze/);
     assert.equal(world.paths.length, paths, "no walk to the cell it stands in");
     await tool("job_cancel", {});
+    // a fight for blazes in the Nether walls in first too
+    const fought = await tool("fight", { types: ["blaze"], radius: 16, maxSeconds: 30, waitSeconds: 3 });
+    assert.match(fought, /blazes in the Nether: walling in a stand first/);
+    await tool("job_cancel", {});
     world.mobs.length = 0;
     world.player.dimension = "minecraft:overworld";
   },
