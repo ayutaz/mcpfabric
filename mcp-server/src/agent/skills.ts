@@ -1692,6 +1692,15 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const minHealth = opts.minHealth ?? 6;
   const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
   let types = opts.types?.map(fullId);
+  // Blazes fly and shoot from out of reach: chasing them in the open is how the player loses (12-13: a fight for
+  // hostiles in a fortress went from 14.5 to 9 health in 24 s in iron armor, with a shield never raised). Asked
+  // for blazes, or for any hostile with a blaze about, hold the spot instead (the shield goes up toward them).
+  const blazeAbout = async () =>
+    (await rt.body.entities(radius, ["hostile"]).catch(() => [] as NearbyEntity[])).some((m) => m.type === "minecraft:blaze");
+  if (!opts.hold && (!types || types.includes("minecraft:blaze")) && (types?.includes("minecraft:blaze") || (await blazeAbout()))) {
+    ctx.log("a blaze about: holding this spot instead of chasing (it shoots from out of reach)");
+    opts = { ...opts, hold: true };
+  }
   if (opts.hold) {
     try {
       return await holdGround(rt, ctx, opts, types);

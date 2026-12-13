@@ -266,6 +266,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(held, /log:[\s\S]*shield in the off hand/);
     assert.ok(world.looks.some((l) => l.x === 0.5 && l.z === 10.5), "faced the far blaze");
     assert.equal(world.using, false, "the shield is lowered when the job ends");
+    // a plain fight with a blaze about holds the spot too: no path toward the blaze out of reach
+    world.mobs.length = 0;
+    world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
+    world.paths.length = 0;
+    const plain = await tool("fight", { radius: 16, maxSeconds: 6, waitSeconds: 30 });
+    assert.match(plain, /a blaze about: holding this spot instead of chasing/);
+    assert.match(plain, /\[done\][\s\S]*held 1 64 1/);
+    assert.ok(world.paths.every((pt) => Math.abs(Number(pt.z) - 10.5) > 3), "the blaze is not chased");
     // hold against endermen: one out of reach is looked in the eyes (that draws it), not chased.
     world.mobs.length = 0;
     world.mobs.push({ uuid: "e9", type: "minecraft:enderman", kind: "hostile", x: 10.5, y: 64, z: 0.5, health: 40 });
