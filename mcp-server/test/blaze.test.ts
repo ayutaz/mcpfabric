@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { planStands } from "../src/agent/blaze.js";
+import { planStands, pocketAt } from "../src/agent/blaze.js";
 import type { BlockProbe } from "../src/agent/body.js";
 import type { Pos } from "../src/agent/format.js";
 
@@ -35,4 +35,12 @@ test("blaze_stand prefers a pocket in a wall and keeps away from lava", () => {
   assert.equal(stands[0]!.fill.length, 0, "rock on every closed side and overhead");
   blocks["3,64,0"] = "minecraft:lava";
   assert.notDeepEqual(planStands(cage, world(blocks))[0]!.feet, { x: 2, y: 64, z: 0 }, "not next to lava");
+});
+
+test("blaze_stand without a spawner in sight walls the player in, open toward the blaze", () => {
+  const feet = { x: 0, y: 64, z: 0 };
+  const s = pocketAt(feet, { x: -6.3, y: 66, z: 1.2 }, world({}));
+  assert.deepEqual(s.face, [-1, 0], "the blaze is west");
+  assert.equal(s.fill.length, 7, "east, north and south at feet and head, and the roof");
+  assert.ok(!s.fill.some((c) => c.x === -1 && c.z === 0), "the west side stays open");
 });

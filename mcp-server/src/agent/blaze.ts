@@ -63,6 +63,23 @@ export function planStands(cage: Pos, probe: (p: Pos) => BlockProbe | undefined)
   return out.sort((a, b) => a.cost - b.cost).map(({ cost: _cost, ...s }) => s);
 }
 
+/**
+ * A pocket where the player stands, open toward `toward` (the blazes, when no spawner is in sight): the three other
+ * sides at feet and head and the roof to fill. 12-13: in 60 hours R2 never saw the fortress's spawner (walls hide it
+ * from the scan), and drill D1 killed blazes by chasing them in the open, then died.
+ */
+export function pocketAt(feet: Pos, toward: Pos, probe: (p: Pos) => BlockProbe | undefined): Stand {
+  const dx = toward.x - (feet.x + 0.5);
+  const dz = toward.z - (feet.z + 0.5);
+  const face: [number, number] = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx) || 1, 0] : [0, Math.sign(dz) || 1];
+  const walls: Pos[] = [{ ...feet, y: feet.y + 2 }];
+  for (const [sx, sz] of SIDES) {
+    if (sx === face[0] && sz === face[1]) continue;
+    for (const h of [0, 1]) walls.push({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz });
+  }
+  return { feet, face, fill: walls.filter((w) => !solidProbe(probe(w))) };
+}
+
 /** Cells around a cage that planStands reads. */
 function standCells(cage: Pos): Pos[] {
   const cells: Pos[] = [];
@@ -84,19 +101,31 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   if (!/the_nether$/.test(self.dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
   const scan = await rt.body.scan({ radius: 2, find: ["spawner"], findLimit: 8 });
   const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
-  const cage = cages[0];
-  if (!cage) throw new JobFailure("no spawner within sight: go nearer the fortress's blaze spawner (observe find [\"spawner\"]) and start blaze_stand again");
-  const dist = horizontalDistance(cage, self);
-  if (dist > 40) throw new JobFailure(`the nearest spawner is ${Math.round(dist)} blocks off at ${fmtPos(cage)}: travel_to within 20 of it first`);
-  const cells = standCells(cage);
-  const probes = new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
-  const stands = planStands(cage, (p) => probes.get(key(p)));
-  if (!stands.length) throw new JobFailure(`no stand beside the spawner at ${fmtPos(cage)}: no floor two blocks off it, or lava next to every one`);
   const inv = await rt.body.inventory();
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
-  const stand = stands.find((s) => s.fill.length <= have) ?? stands[0]!;
-  ctx.log(`spawner at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
+  let cage: Pos | undefined = cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  let stand: Stand;
+  if (cage) {
+    const cells = standCells(cage);
+    const probes = new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
+    const stands = planStands(cage, (p) => probes.get(key(p)));
+    if (!stands.length) throw new JobFailure(`no stand beside the spawner at ${fmtPos(cage)}: no floor two blocks off it, or lava next to every one`);
+    stand = stands.find((s) => s.fill.length <= have) ?? stands[0]!;
+    ctx.log(`spawner at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
+  } else {
+    // No spawner in sight: a pocket right here, open toward the nearest blaze.
+    const blazes = (await rt.body.entities(24, ["hostile"])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance);
+    if (!blazes.length) {
+      throw new JobFailure("no spawner and no blaze within sight: go into the fortress where blazes fly (they gather by the spawner) and start blaze_stand again");
+    }
+    const feet = { x: Math.floor(self.x), y: Math.floor(self.y), z: Math.floor(self.z) };
+    const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
+    const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
+    stand = pocketAt(feet, blazes[0]!, (p) => probes.get(key(p)));
+    cage = { x: Math.floor(blazes[0]!.x), y: Math.floor(blazes[0]!.y), z: Math.floor(blazes[0]!.z) };
+    ctx.log(`no spawner in sight; a pocket here at ${fmtPos(feet)} open toward the blaze at ${fmtPos(cage)}, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
+  }
 
   // Into the stand: the walker digs the pocket where it is rock.
   ctx.progress(`to the stand at ${fmtPos(stand.feet)}`);

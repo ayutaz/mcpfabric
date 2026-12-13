@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format is based on
 - `blaze_stand` agent tool (job): at a fortress blaze spawner it picks a stand two blocks from the cage, walks or
   digs into it, fills the closed sides and the roof with blocks from the inventory, digs the opening toward the
   cage and holds there, hitting the blazes that come into reach and picking up their rods. It reports the rods it
-  gained.
+  gained. With no spawner in sight but a blaze within 24 blocks, it walls the player in where they stand, open
+  toward the blaze.
 - `travel_to` toward a target far above and nearly overhead climbs in hops of eight (then four) blocks within
   three blocks of the column, as it goes down: a staircase it dug down spirals around the target's column.
 - Jobs other than `travel_to` and `cast_portal` fail once the player is in another dimension (walked through a
