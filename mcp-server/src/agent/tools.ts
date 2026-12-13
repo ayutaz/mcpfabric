@@ -106,8 +106,9 @@ async function startJob(
   kind: string,
   summary: string,
   wait: number | undefined,
-  run: (ctx: JobContext) => Promise<string>,
+  body: (ctx: JobContext) => Promise<string>,
 ): Promise<string> {
+  const run = PORTAL_JOBS.has(kind) ? body : stayInDimension(rt, body);
   if (session.queueing) {
     const job = rt.jobs.queue(kind, summary, run, session.id);
     return job.state === "queued"
@@ -120,6 +121,50 @@ async function startJob(
 }
 
 const FOLLOW = "(poll job_status to follow it; job_cancel stops it)";
+
+/** Jobs that may take the player through a portal on purpose (travel_to a portal place). */
+const PORTAL_JOBS = new Set(["travel", "cast_portal"]);
+
+/**
+ * A job that is not about portals fails once the player is in another dimension. 12-13: in drill D1 a branch_mine
+ * for iron at y -50 started beside the Overworld portal at y -52; its tunnel walked through the portal, and in the
+ * Nether it went on digging down toward y -50, into a lava lake.
+ */
+function stayInDimension(rt: AgentRuntime, run: (ctx: JobContext) => Promise<string>): (ctx: JobContext) => Promise<string> {
+  return async (ctx) => {
+    const start = (await rt.body.self()).dimension;
+    let moved: string | undefined;
+    const timer = setInterval(() => {
+      rt.body.self().then((s) => {
+        if (s.dimension && s.dimension !== start) moved ??= s.dimension;
+      }).catch(() => undefined);
+    }, 1000);
+    const check = () => {
+      if (moved) {
+        void rt.body.navStop().catch(() => undefined);
+        throw new JobFailure(`you went through a portal into ${moved} in the middle of the job (it began in ${start}): stopped here; look around before anything else`);
+      }
+    };
+    const guarded: JobContext = {
+      signal: ctx.signal,
+      log: (m) => ctx.log(m),
+      progress: (m) => ctx.progress(m),
+      checkpoint: () => {
+        ctx.checkpoint();
+        check();
+      },
+      sleep: async (ms) => {
+        await ctx.sleep(ms);
+        check();
+      },
+    };
+    try {
+      return await run(guarded);
+    } finally {
+      clearInterval(timer);
+    }
+  };
+}
 
 /** Block on a job, waking early on danger when the mod's reflexes are on, and describe it. */
 async function waitText(

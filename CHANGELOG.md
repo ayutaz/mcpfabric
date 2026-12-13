@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format is based on
   gained.
 - `travel_to` toward a target far above and nearly overhead climbs in hops of eight (then four) blocks within
   three blocks of the column, as it goes down: a staircase it dug down spirals around the target's column.
+- Jobs other than `travel_to` and `cast_portal` fail once the player is in another dimension (walked through a
+  portal mid-job), and stop the walker: a `branch_mine` beside a portal went through it and dug down into a
+  Nether lava lake.
 - Survival reflex (client, config `reflexes`): between model turns and inside jobs it eats the best safe food in
   the hotbar when hurt or hungry, runs from a swelling creeper (or from a monster at low health) on the safest
   of eight directions, and raises an off-hand shield toward incoming arrows and fireballs, drawing skeletons and

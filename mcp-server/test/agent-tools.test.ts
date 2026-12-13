@@ -632,6 +632,21 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("a job stops when the player goes through a portal", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    setTimeout(() => {
+      world.player.dimension = "minecraft:the_nether";
+    }, 400);
+    const out = await tool("fight", { hold: true, maxSeconds: 20, waitSeconds: 15 });
+    assert.match(out, /\[failed\][\s\S]*went through a portal into minecraft:the_nether/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("dig_up by hand digs its staircase block by block", async () => {
   const h = setup();
   try {
