@@ -176,6 +176,15 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
           throw new JobFailure(`stopped: health ${me.health.toFixed(0)} with ${blazes.length} blaze${blazes.length > 1 ? "s" : ""} shooting (nearest at ${fmtPos(blazes[0]!)}) — do not walk on in the open: blaze_stand right here walls you in (eat inside it), or go back the way you came`);
         }
       }
+      // Pillagers: the overworld's top killer of R2 (7 deaths, three of them in the last day). On 12-14 (04:05) a
+      // travel_to went on past two of them from health 12 to 9, and the heal that followed died under their arrows.
+      if (me && me.health <= BLAZE_STOP_HEALTH && !/the_nether$/.test(me.dimension)) {
+        const raiders = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => RAIDER.test(m.type));
+        if (raiders.length) {
+          await rt.body.navStop();
+          throw new JobFailure(`stopped: health ${me.health.toFixed(0)} with ${raiders.length} ${shortId(raiders[0]!.type)}${raiders.length > 1 ? "s" : ""} shooting (nearest at ${fmtPos(raiders[0]!)}) — do not walk on in their sight: go back the way you came out of their line of sight (behind a hill, or dig down two blocks and wall in), eat, then go around them`);
+        }
+      }
     }
     if (await guard.check()) lastProgress = Date.now(); // fighting back is not being stuck
     const st = await rt.body.navStatus();

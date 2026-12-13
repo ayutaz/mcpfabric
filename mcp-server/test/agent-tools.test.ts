@@ -185,6 +185,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.length = 0;
     world.player.health = 20;
     world.player.dimension = "minecraft:overworld";
+    // hurt with pillagers shooting: stop too
+    world.player.health = 11;
+    world.mobs.push({ uuid: "p9", type: "minecraft:pillager", x: 8.5, y: 64, z: 0.5, health: 24 });
+    assert.match(await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 }), /stopped: health 11 with 1 pillager shooting[\s\S]*out of their line of sight/);
+    world.mobs.length = 0;
+    world.player.health = 20;
   },
   blaze_stand: async ({ world, tool }) => {
     assert.match(await tool("blaze_stand", { waitSeconds: 5 }), /\[failed\][\s\S]*go to the Nether first/);
