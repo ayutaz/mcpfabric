@@ -449,6 +449,8 @@ export class FakeWorld implements Bridge {
         const table = this.open?.type === "minecraft:crafting";
         const big = (recipe.width ?? 0) > 2 || (recipe.height ?? 0) > 2;
         if (big && !table) return { placed: false };
+        // As in the game: with every slot taken the recipe book does not fill the grid.
+        if (this.slots.size >= 36) return { placed: false };
         const need: Record<string, number> = {};
         for (const alts of recipe.ingredients) {
           const pick = alts.find((id) => this.count(id) > (need[id] ?? 0)) ?? alts[0]!;
@@ -467,6 +469,12 @@ export class FakeWorld implements Bridge {
         return { placed: true };
       }
       case "container.click": {
+        if (a.mode === "throw") {
+          const table = this.open?.type === "minecraft:crafting";
+          const slot = table ? (a.slot >= 37 ? a.slot - 37 : a.slot - 1) : a.slot >= 36 ? a.slot - 36 : a.slot;
+          this.slots.delete(slot);
+          return "ok";
+        }
         if (a.slot === 0 && a.mode === "quick_move") {
           const grid = this.open?.type === "minecraft:crafting" ? this.open.grid : this.inventoryGrid;
           if (grid?.result) {

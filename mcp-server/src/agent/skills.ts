@@ -1348,12 +1348,43 @@ async function clearGrid(rt: AgentRuntime): Promise<void> {
   }
 }
 
+/**
+ * Room in the player's inventory with the craft menu open, just before the recipe is placed. Stacks thrown by
+ * makeRoom in a tunnel hit the wall, fall at the player's feet and are picked up again two seconds later: R2 (12-14
+ * 02:18) threw 128 cobblestone, then 122, then 58 in three crafts of a stone pickaxe, and each failed "the recipe
+ * book would not fill the grid" (all six such failures since 12-13 came after "inventory full"). Thrown from the
+ * open menu, the grid is filled before they come back. The step's own ingredients are kept.
+ */
+async function roomInMenu(rt: AgentRuntime, ctx: JobContext, step: PlanStep): Promise<void> {
+  const inv = await rt.body.inventory();
+  const items = [...inv.hotbar, ...inv.main].filter((it) => it.slot >= 0 && it.slot <= 35);
+  let free = 36 - items.length;
+  if (free >= 2) return;
+  const keep = new Set([...step.recipe.ingredients.flat(), step.output.id]);
+  const table = isCraftingMenu(await rt.body.containerState());
+  const menuSlot = (slot: number) => (table ? (slot < 9 ? 37 + slot : slot + 1) : slot < 9 ? 36 + slot : slot);
+  const seen: Record<string, number> = {};
+  const extra = items
+    .filter((it) => !keep.has(it.id))
+    .sort((a, b) => b.slot - a.slot)
+    .filter((it) => JUNK.test(it.id) || (BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 1));
+  const thrown: Record<string, number> = {};
+  for (const it of extra) {
+    if (free >= 2) break;
+    await rt.body.containerClick(menuSlot(it.slot), "throw", 1);
+    thrown[it.id] = (thrown[it.id] ?? 0) + it.count;
+    free++;
+  }
+  if (Object.keys(thrown).length) ctx.log(`inventory full again at the grid: threw away ${fmtItems(thrown)}`);
+}
+
 async function runCraftStep(rt: AgentRuntime, ctx: JobContext, step: PlanStep): Promise<void> {
   const id = step.output.id;
   let produced = 0;
   let stalls = 0;
   while (produced < step.output.count) {
     ctx.checkpoint();
+    await roomInMenu(rt, ctx, step);
     // One craft per placement: "place all" fills the grid with as much as the inventory allows,
     // which would eat ingredients that later steps of the plan still need.
     await rt.body.placeRecipe(step.recipe.ref, false);

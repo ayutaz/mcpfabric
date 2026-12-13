@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format is based on
   ingots read as empty because its contents had not arrived yet.
 - `fight` with `hold` waits for the walk to a blaze rod or pearl before turning back (the walk back used to replace
   it at once, so nothing was fetched), counts only what it picked up, and does not try a drop it could not reach again.
+- `craft` makes room again from the open crafting menu right before the recipe is placed (junk and spare bulk stacks,
+  never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
 - `branch_mine` for iron-tier ore (gold, diamonds, redstone) with only iron pickaxes crafts a stone pickaxe from the

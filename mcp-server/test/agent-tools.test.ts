@@ -780,6 +780,31 @@ test("blaze_stand walls a pocket in on a bridge with nothing beside it", async (
   }
 });
 
+test("craft throws junk again from the open grid when thrown stacks come back", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:cobblestone", 64, 0);
+    world.give("minecraft:stick", 4, 1);
+    world.give("minecraft:crafting_table", 1, 2);
+    for (let s = 3; s < 36; s++) world.give(s % 2 ? "minecraft:cobbled_deepslate" : "minecraft:diorite", 64, s);
+    // the thrown stacks are picked up again before the table is open
+    let back = false;
+    world.onBlocks = () => {
+      if (back || world.slots.size >= 36) return;
+      back = true;
+      for (let s = 3; s < 36; s++) if (!world.slots.has(s)) world.give("minecraft:diorite", 64, s);
+    };
+    const out = await tool("craft_item", { item: "stone_pickaxe", count: 1, waitSeconds: 20 });
+    world.onBlocks = undefined;
+    assert.match(out, /\[done\]/);
+    assert.match(out, /inventory full again at the grid: threw away/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {
