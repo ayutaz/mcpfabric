@@ -199,6 +199,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.length = 0;
     world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    // none in sight now: back to where surroundings saw one
+    world.mobs.length = 0;
+    world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 24.5, y: 65, z: 0.5, health: 20 });
+    await tool("surroundings", { radius: 32 });
+    world.mobs.length = 0;
+    const back = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 5 });
+    assert.match(back, /no blaze in sight: going back to where one was seen at 24 65 0/);
+    await tool("job_cancel", {});
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
     // a fight for blazes in the Nether walls in first too
     const fought = await tool("fight", { types: ["blaze"], radius: 16, maxSeconds: 30, waitSeconds: 3 });
     assert.match(fought, /blazes in the Nether: walling in a stand first/);

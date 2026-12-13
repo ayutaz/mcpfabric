@@ -28,7 +28,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
-import { blazeStand } from "./blaze.js";
+import { blazeStand, noteBlazes } from "./blaze.js";
 import { locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
@@ -352,6 +352,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       const lines = [`facing ${facing(self.yaw)} at ${fmtPos(self)} · ${self.inWater ? "in water" : self.onGround ? "on ground" : "in the air"}`];
 
       const entities = (await rt.body.entities(args.radius)).sort((a, b) => a.distance - b.distance);
+      await noteBlazes(rt, self.dimension, entities.filter((e) => e.kind === "hostile"));
       const groups: [string, typeof entities][] = [
         ["hostile", entities.filter((e) => e.kind === "hostile")],
         ["players", entities.filter((e) => e.kind === "player")],

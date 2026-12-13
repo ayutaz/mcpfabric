@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format is based on
   Nether lava lake.
 - `travel_to` toward a target more than 4 blocks up switches to `dig_up`'s staircase once two segments have ended
   `pillar_failed`.
+- `surroundings` and `blaze_stand` remember where a blaze was last seen in the Nether (kv `blaze_seen`); `blaze_stand`
+  with no blaze in sight walks back there first.
 - `blaze_stand` with no spawner in sight walks up to about 4 blocks of the nearest blaze before walling in, and
   moves the pocket closer (up to three pockets) when no blaze comes into reach for 90 seconds.
 - `travel_to` stops when a wither skeleton (or a piglin brute, vindicator, ravager or warden) comes within 4 blocks

@@ -12,13 +12,28 @@ import type { BlockProbe } from "./body.js";
 import { fmtPos, horizontalDistance, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, fight, holdItem, isNotFound, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, fight, holdItem, isNotFound, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
   minHealth?: number;
   /** Pockets tried so far in this job (a pocket that sees no blaze come close is moved). */
   round?: number;
+}
+
+/** kv key: where a blaze was last seen in the Nether ({x, y, z, at}). */
+export const BLAZE_SEEN_KEY = "blaze_seen";
+
+/** Remembers the nearest blaze among `mobs` (Nether only), so blaze_stand can go back to where they fly. */
+export async function noteBlazes(rt: AgentRuntime, dimension: string, mobs: { type: string; x: number; y: number; z: number; distance: number }[]): Promise<void> {
+  if (!/the_nether$/.test(dimension)) return;
+  const b = mobs.filter((m) => /blaze$/.test(m.type)).sort((a, c) => a.distance - c.distance)[0];
+  if (!b) return;
+  try {
+    rt.kv.set(await rt.world(), BLAZE_SEEN_KEY, { x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z), at: Date.now() });
+  } catch {
+    // no memory database: nothing to remember with
+  }
 }
 
 /** A pocket with no blaze in reach for this long (s) is moved closer to them. */
@@ -127,9 +142,31 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // No spawner in sight: a pocket right here, open toward the nearest blaze.
     const seen = async () => (await rt.body.entities(24, ["hostile"])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance);
     let blazes = await seen();
+    // None in sight: go back to where one was last seen (R2, 12-13: in the fortress it looked for the spawner the
+    // walls hide from scans, wandered 110 blocks off and explored with nothing found, with blazes seen there before).
+    if (!blazes.length && round === 1) {
+      let last: (Pos & { at: number }) | undefined;
+      try {
+        last = rt.kv.get<Pos & { at: number }>(await rt.world(), BLAZE_SEEN_KEY);
+      } catch {
+        last = undefined;
+      }
+      if (last && horizontalDistance(last, self) > 6 && horizontalDistance(last, self) <= 300) {
+        ctx.log(`no blaze in sight: going back to where one was seen at ${fmtPos(last)}`);
+        ctx.progress(`to the blazes last seen at ${fmtPos(last)}`);
+        try {
+          await travel(rt, ctx, last, { reach: 8, minHealth });
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+          ctx.log(`could not get there: ${err.message.slice(0, 120)}`);
+        }
+        blazes = await seen();
+      }
+    }
     if (!blazes.length) {
       throw new JobFailure("no spawner and no blaze within sight: go into the fortress where blazes fly (they gather by the spawner) and start blaze_stand again");
     }
+    await noteBlazes(rt, self.dimension, blazes);
     // A pocket far below or off the blazes never sees one come into the sword: D1 (12-13) held one 12 blocks under
     // a blaze 15 m away for 196 s and killed nothing. Walk up to about 4 blocks of the nearest one first.
     if (blazes[0]!.distance > 6) {
@@ -145,8 +182,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         ctx.log(`no way up to the blaze at ${fmtPos(b)}: a pocket where I stand`);
       }
     }
-    const self = await rt.body.self();
-    const feet = { x: Math.floor(self.x), y: Math.floor(self.y), z: Math.floor(self.z) };
+    const there = await rt.body.self();
+    const feet = { x: Math.floor(there.x), y: Math.floor(there.y), z: Math.floor(there.z) };
     const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
     const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
     stand = pocketAt(feet, blazes[0]!, (p) => probes.get(key(p)));
