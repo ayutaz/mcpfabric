@@ -399,6 +399,8 @@ const DIG_UP_PROBE = 12;
 const DIG_UP_HOP = 3;
 /** The walker's pillar blocks (LevelNavWorld.THROWAWAY), taken from the hotbar only. */
 const PILLAR_BLOCK = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/;
+/** Blocks that fall when the block under them goes. */
+const FALLING = /^minecraft:(gravel|sand|red_sand|suspicious_sand|suspicious_gravel|[a-z_]+_concrete_powder)$/;
 
 /** What keeps the walker from climbing, from the inventory: no pickaxe for stone, no pillar blocks in the hotbar. */
 async function climbBlockers(rt: AgentRuntime, above: BlockProbe[]): Promise<string> {
@@ -500,7 +502,11 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       const [dx, dz] = DIRS4[d]!;
       const dig = [{ x, y: y + 2, z }, { x: x + dx, y: y + 1, z: z + dz }, { x: x + dx, y: y + 2, z: z + dz }];
       const around = await rt.body.blocks([...dig, { x: x + dx, y, z: z + dz }, { x, y: y + 3, z }, { x: x + dx, y: y + 3, z: z + dz }], { tool: true });
-      if (around.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
+      if (around.some((b) => !b.loaded || /water|lava/.test(b.id ?? ""))) continue;
+      // Gravel or sand two blocks over the head would fall onto the player once the block under it is dug; one
+      // that only refills the cell being dug is dug again, and by hand it digs in a moment (12-13: a gravel layer
+      // under the grass turned every side away with the surface three blocks up).
+      if (FALLING.test(around[4]!.id ?? "")) continue;
       const floor = around[3]!;
       if (floor.air || (floor.height ?? 1) === 0) continue;
       let open = true;
@@ -514,10 +520,24 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
         if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
         await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
         await rt.body.breakBlock(cell).catch(() => undefined);
-        const gone = await waitFor(ctx, async () => {
-          const [now] = await rt.body.blocks([cell]);
-          return !!now && (now.air === true || (now.height ?? 1) === 0);
-        }, Math.min(30_000, 3000 + (b.hardness ?? 1) * 6000));
+        let gone = false;
+        for (let refill = 0; refill < 8 && !gone; refill++) {
+          if (refill > 0) {
+            const [now] = await rt.body.blocks([cell]);
+            if (!now || !FALLING.test(now.id ?? "")) break;
+            await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+            await rt.body.breakBlock(cell).catch(() => undefined);
+          }
+          gone = await waitFor(ctx, async () => {
+            const [now] = await rt.body.blocks([cell]);
+            return !!now && (now.air === true || (now.height ?? 1) === 0);
+          }, Math.min(30_000, 3000 + (b.hardness ?? 1) * 6000));
+          if (gone) {
+            await ctx.sleep(600); // a falling block above takes a moment to land in the cell
+            const [now] = await rt.body.blocks([cell]);
+            gone = !!now && (now.air === true || (now.height ?? 1) === 0);
+          }
+        }
         if (!gone) {
           await rt.body.stopBreaking().catch(() => undefined);
           open = false;

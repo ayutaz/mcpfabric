@@ -686,6 +686,8 @@ test("dig_up by hand digs its staircase block by block", async () => {
     for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) for (let y = 39; y <= 56; y++) {
       if (!(x === 0 && z === 0 && (y === 40 || y === 41))) world.set({ x, y, z }, "minecraft:stone");
     }
+    // gravel over every first step: it digs it out rather than turning away
+    for (const [gx, gz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: gx!, y: 43, z: gz! }, "minecraft:gravel");
     const out = await tool("dig_up", { maxBlocks: 6, waitSeconds: 30 });
     assert.match(out, /no pickaxe: digging a staircase by hand from 0 40 0/);
     assert.match(out, /climbed 6 blocks/);

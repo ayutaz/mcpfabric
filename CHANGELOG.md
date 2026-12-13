@@ -275,6 +275,7 @@ All notable changes to this project are documented here. The format is based on
 - `dig_up` without a pickaxe digs each staircase step block by block (the block over the head and the two in
   front) and steps up, before asking the walker: by hand a dug block costs the walker so much that it walked
   fifty blocks round through caves instead of digging two.
+  Gravel or sand in front is dug again as it refills the cell; only one two blocks over the head turns a side away.
 - The shelter reflex moves the best pickaxe, and a stack of throwaway blocks, from the main inventory
   into the hotbar when the hotbar has none (`reflex_shelter` events `pickaxe_to_hotbar`,
   `blocks_to_hotbar`), and again when the dug blocks went to the main inventory before sealing. With a
