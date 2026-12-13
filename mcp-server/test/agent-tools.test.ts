@@ -210,7 +210,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // none in sight now: back to where surroundings saw one
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 24.5, y: 65, z: 0.5, health: 20 });
-    await tool("surroundings", { radius: 32 });
+    assert.match(await tool("surroundings", { radius: 32 }), /a blaze is in sight: start blaze_stand now/);
     world.mobs.length = 0;
     const back = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 5 });
     assert.match(back, /no blaze in sight: going back to where one was seen at 24 65 0/);

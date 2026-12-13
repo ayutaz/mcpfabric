@@ -383,6 +383,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         for (const b of found.slice(0, args.limit)) lines.push(line(`${shortId(b.id)}${b.exposed === false ? " (buried)" : ""}`, b));
       }
       if (lines.length === 1) lines.push(`nothing notable within ${args.radius} blocks`);
+      // Said where it is read: with blazes listed above, the models kept walking the open fortress floor or pillaring
+      // up to look for the spawner, and died there (R2 12-13: a blaze 10 m off at 23:44, a seven-block pillar at
+      // 23:50, a fall to death at 23:55), with blaze_stand in their instructions.
+      if (/the_nether$/.test(self.dimension) && entities.some((e) => e.kind === "hostile" && /blaze$/.test(e.type))) {
+        lines.push("→ a blaze is in sight: start blaze_stand now — it walls you in where you stand and fights them there. Do not walk out into the open toward it or pillar up to look around.");
+      }
       return lines.join("\n");
     },
   },

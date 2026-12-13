@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format is based on
   ingots read as empty because its contents had not arrived yet.
 - `fight` with `hold` waits for the walk to a blaze rod or pearl before turning back (the walk back used to replace
   it at once, so nothing was fetched), counts only what it picked up, and does not try a drop it could not reach again.
+- `surroundings` in the Nether with a blaze in sight ends with a line saying to start `blaze_stand` there rather than
+  walk out toward it or pillar up.
 - `surroundings` and `blaze_stand` remember where a blaze was last seen in the Nether (kv `blaze_seen`); `blaze_stand`
   with no blaze in sight walks back there first.
 - `blaze_stand` with no spawner in sight walks up to about 4 blocks of the nearest blaze before walling in, and
