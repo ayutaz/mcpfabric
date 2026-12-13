@@ -474,19 +474,53 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
   const handOnly = !(await rt.body.inventory()).hotbar.some((s) => /_pickaxe$/.test(s.id));
   const stepS = handOnly ? 60 : 20;
   /** Step into a neighbouring column whose next blocks up hold no fluid and no falling block. */
+  /** Breaks `cells` one after another with what is in hand; false at the first that will not go. */
+  const breakByHand = async (cells: Pos[]): Promise<boolean> => {
+    const bs = await rt.body.blocks(cells, { tool: true });
+    for (const [n, cell] of cells.entries()) {
+      const b = bs[n]!;
+      if (b.air || (b.height ?? 1) === 0) continue;
+      if (!b.loaded || (b.hardness ?? 0) < 0 || /water|lava/.test(b.id ?? "")) return false;
+      if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+      await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+      await rt.body.breakBlock(cell).catch(() => undefined);
+      const gone = await waitFor(ctx, async () => {
+        const [now] = await rt.body.blocks([cell]);
+        return !!now && (now.air === true || (now.height ?? 1) === 0);
+      }, Math.min(30_000, 3000 + (b.hardness ?? 1) * 6000));
+      if (!gone) {
+        await rt.body.stopBreaking().catch(() => undefined);
+        return false;
+      }
+    }
+    return true;
+  };
   const sidestep = async (x: number, y: number, z: number): Promise<boolean> => {
     sidesteps++;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const col = await rt.body.blocks(Array.from({ length: DIG_UP_HOP + 2 }, (_, k) => ({ x: x + dx, y: y + k, z: z + dz })));
       if (col.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
+      let walked = true;
       try {
         await rt.body.pathTo({ x: x + dx, y, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: stepS, allowDig: true, allowPillar: false, allowSwim: false });
       } catch (err) {
         if (!isNotFound(err)) throw err;
-        continue;
+        walked = false;
       }
-      await waitNavigation(rt, ctx, (stepS + 5) * 1000);
-      const s = await rt.body.self();
+      if (walked) await waitNavigation(rt, ctx, (stepS + 5) * 1000);
+      let s = await rt.body.self();
+      // With no pickaxe the walker will not dig stone to the side: break the two cells by hand and step in (R2, 12-13:
+      // water over its column at y 54, four blocks under the grass, and every dig_up ended "dig up a column one
+      // block to the side" for half an hour).
+      if (handOnly && !(Math.floor(s.x) === x + dx && Math.floor(s.z) === z + dz)) {
+        const [floor] = await rt.body.blocks([{ x: x + dx, y: y - 1, z: z + dz }]);
+        if (floor && !floor.air && (floor.height ?? 1) > 0 && !/water|lava/.test(floor.id ?? "")
+          && (await breakByHand([{ x: x + dx, y: y + 1, z: z + dz }, { x: x + dx, y, z: z + dz }]))) {
+          await rt.body.pathTo({ x: x + dx, y, z: z + dz }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+          await waitNavigation(rt, ctx, 10_000);
+          s = await rt.body.self();
+        }
+      }
       if (Math.floor(s.x) === x + dx && Math.floor(s.z) === z + dz) {
         ctx.log(`no way up at ${fmtPos({ x, y, z })}: moved over to ${fmtPos({ x: x + dx, y: Math.floor(s.y), z: z + dz })}`);
         return true;

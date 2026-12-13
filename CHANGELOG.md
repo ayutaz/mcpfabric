@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format is based on
   Nether lava lake.
 - `travel_to` toward a target more than 4 blocks up switches to `dig_up`'s staircase once two segments have ended
   `pillar_failed`.
+- `dig_up` with no pickaxe and water or lava over its column breaks the two cells beside it by hand and steps over,
+  where it used to stop with "dig up a column one block to the side".
 - Opening a container reads it again (up to three times, 0.4 s apart) when it first looks empty: a furnace with 9 iron
   ingots read as empty because its contents had not arrived yet.
 - `fight` with `hold` waits for the walk to a blaze rod or pearl before turning back (the walk back used to replace
