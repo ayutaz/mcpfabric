@@ -127,6 +127,16 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     throw new JobFailure(`your best pickaxe cannot mine ${ids.map(shortId).join("/")}: craft a ${needs >= 2 ? "iron" : "stone"}_pickaxe first`);
   }
   if (tier < needs) ctx.log(`the pickaxes cannot take ${ids.map(shortId).join("/")}: going down for the lava only`);
+  // A pickaxe that wears out deep down with no wood to make another leaves the player digging out by hand (12-13:
+  // R2's iron pickaxe broke at y -16 with three iron ingots, one stick and one plank, and the climb took 25 minutes).
+  const picks = Object.entries(before).filter(([id]) => /_pickaxe$/.test(id)).reduce((n, [, c]) => n + c, 0);
+  const sticks = before["minecraft:stick"] ?? 0;
+  const planks = Object.entries(before).filter(([id]) => /_planks$/.test(id)).reduce((n, [, c]) => n + c, 0);
+  const logs = Object.entries(before).filter(([id]) => /_(log|stem)$/.test(id)).reduce((n, [, c]) => n + c, 0);
+  const start0 = await rt.body.self();
+  if (picks < 2 && sticks < 2 && planks < 2 && logs < 1 && start0.y - level > 16 && !/the_nether$/.test(start0.dimension)) {
+    throw new JobFailure(`one pickaxe and no wood for another (sticks ${sticks}, planks ${planks}, logs ${logs}): get 2 logs (or craft a spare pickaxe) before going ${Math.round(start0.y - level)} blocks down, or a worn-out pickaxe leaves you digging back up by hand`);
+  }
   if (!opts.descendOnly) await offTheSea(rt, ctx);
   // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better
   // pickaxe" in a real game. Bring the best one into the hotbar first.

@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
 - Jobs other than `travel_to` and `cast_portal` fail once the player is in another dimension (walked through a
   portal mid-job), and stop the walker: a `branch_mine` beside a portal went through it and dug down into a
   Nether lava lake.
+- `branch_mine` more than 16 blocks down refuses to start with a single pickaxe and no wood for another (fewer
+  than 2 sticks, 2 planks or 1 log): a pickaxe that wore out at y -16 left the player digging back up by hand.
 - Survival reflex (client, config `reflexes`): between model turns and inside jobs it eats the best safe food in
   the hotbar when hurt or hungry, runs from a swelling creeper (or from a monster at low health) on the safest
   of eight directions, and raises an off-hand shield toward incoming arrows and fireballs, drawing skeletons and

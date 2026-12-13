@@ -644,6 +644,21 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("branch_mine does not go deep with one pickaxe and no wood for another", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 16, waitSeconds: 10 });
+    assert.match(out, /\[failed\][\s\S]*one pickaxe and no wood for another \(sticks 0, planks 0, logs 0\)/);
+    world.give("minecraft:oak_log", 2, 1);
+    assert.doesNotMatch(await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 16, waitSeconds: 1 }), /no wood for another/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {
