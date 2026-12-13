@@ -177,6 +177,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 0.5, health: 20 });
     assert.match(await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: 1 wither_skeleton within 4 blocks[\s\S]*fight with types \["wither_skeleton"\]/);
     world.mobs.length = 0;
+    // hurt in the Nether with a blaze shooting: stop and say to wall in
+    world.player.dimension = "minecraft:the_nether";
+    world.player.health = 12;
+    world.mobs.push({ uuid: "b9", type: "minecraft:blaze", x: 24.5, y: 66, z: 0.5, health: 20 });
+    assert.match(await tool("travel_to", { x: 30, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: health 12 with 1 blaze shooting[\s\S]*blaze_stand right here/);
+    world.mobs.length = 0;
+    world.player.health = 20;
+    world.player.dimension = "minecraft:overworld";
   },
   blaze_stand: async ({ world, tool }) => {
     assert.match(await tool("blaze_stand", { waitSeconds: 5 }), /\[failed\][\s\S]*go to the Nether first/);

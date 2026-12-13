@@ -105,6 +105,8 @@ export const PROVOKABLE = /^minecraft:(zombified_piglin|piglin|enderman)$/;
 
 /** Melee mobs that a travel_to should not walk on past (see waitNavigation's stopForPacks). */
 const HARD_HITTERS = /^minecraft:(wither_skeleton|piglin_brute|vindicator|ravager|warden)$/;
+/** Health at which a walk in the Nether with blazes in range stops (three fireballs take 15). */
+const BLAZE_STOP_HEALTH = 14;
 
 /**
  * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
@@ -162,6 +164,17 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
         await rt.body.navStop();
         const names = [...new Set(pack.map((m) => shortId(m.type)))];
         throw new JobFailure(`stopped: ${pack.length} ${names.join("/")} within 4 blocks at ${fmtPos(pack[0]!)} — fight with types ${JSON.stringify(names)} (or back off the way you came) before walking on`);
+      }
+      // Walking on under blaze fire: R2 died three times in a fortress on 12-13/12-14, each time walking across the
+      // open with blazes shooting (03:32: a 9 s travel_to toward them, then health 7, fireballed). Hurt with
+      // blazes about, stop and wall in where the player is.
+      const me = await rt.body.self().catch(() => undefined);
+      if (me && /the_nether$/.test(me.dimension) && me.health <= BLAZE_STOP_HEALTH) {
+        const blazes = (await rt.body.entities(20, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
+        if (blazes.length) {
+          await rt.body.navStop();
+          throw new JobFailure(`stopped: health ${me.health.toFixed(0)} with ${blazes.length} blaze${blazes.length > 1 ? "s" : ""} shooting (nearest at ${fmtPos(blazes[0]!)}) — do not walk on in the open: blaze_stand right here walls you in (eat inside it), or go back the way you came`);
+        }
       }
     }
     if (await guard.check()) lastProgress = Date.now(); // fighting back is not being stuck

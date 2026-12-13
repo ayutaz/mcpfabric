@@ -157,7 +157,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         try {
           await travel(rt, ctx, last, { reach: 8, minHealth });
         } catch (err) {
-          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+          if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
           ctx.log(`could not get there: ${err.message.slice(0, 120)}`);
         }
         blazes = await seen();
@@ -187,8 +187,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         ctx.log(`walked up toward the blaze at ${fmtPos(b)}: now ${fmtPos(now)}`);
         blazes = (await seen()).length ? await seen() : blazes;
       } catch (err) {
-        if (!isNotFound(err)) throw err;
-        ctx.log(`no way up to the blaze at ${fmtPos(b)}: a pocket where I stand`);
+        // Hurt under fire on the way (waitNavigation's blaze stop): wall in here instead.
+        if (err instanceof JobFailure && err.message.startsWith("stopped: health")) {
+          await rt.body.navStop().catch(() => undefined);
+          ctx.log(`hurt on the way up (${err.message.split(" — ")[0].replace("stopped: ", "")}): a pocket where I stand`);
+        } else {
+          if (!isNotFound(err)) throw err;
+          ctx.log(`no way up to the blaze at ${fmtPos(b)}: a pocket where I stand`);
+        }
       }
     }
     const there = await rt.body.self();
