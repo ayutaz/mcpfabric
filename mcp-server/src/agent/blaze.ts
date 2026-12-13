@@ -129,13 +129,17 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
 
   // Into the stand: the walker digs the pocket where it is rock.
   ctx.progress(`to the stand at ${fmtPos(stand.feet)}`);
-  try {
+  const here = await rt.body.self();
+  // Already on it (the pocket where the player stands): asking the walker for the cell it stands in failed
+  // "no way to the stand" twice in D1 on 12-13.
+  const onIt = Math.floor(here.x) === stand.feet.x && Math.floor(here.z) === stand.feet.z && Math.floor(here.y) === stand.feet.y;
+  if (!onIt) try {
     await rt.body.pathTo(stand.feet, { reachRadius: 0.4, timeoutSeconds: 45, allowDig: true, allowPillar: false, allowSwim: false });
   } catch (err) {
     if (!isNotFound(err)) throw err;
     throw new JobFailure(`no way to the stand at ${fmtPos(stand.feet)} beside the spawner at ${fmtPos(cage)}: come closer along the fortress walls and start blaze_stand again`);
   }
-  await waitNavigation(rt, ctx, 50_000);
+  if (!onIt) await waitNavigation(rt, ctx, 50_000);
   const at = await rt.body.self();
   if (Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.abs(Math.floor(at.y) - stand.feet.y) > 0) {
     throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
