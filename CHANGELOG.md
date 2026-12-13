@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format is based on
   with no blaze in sight walks back there first.
 - `blaze_stand` with no spawner in sight walks up to about 4 blocks of the nearest blaze before walling in, and
   moves the pocket closer (up to three pockets) when no blaze comes into reach for 90 seconds.
+  It walks up only to a blaze at most 16 m off with no wither skeleton or piglin brute within 12 blocks of it.
 - `travel_to` stops when a wither skeleton (or a piglin brute, vindicator, ravager or warden) comes within 4 blocks
   and says to fight it, instead of walking on past it with one swing in passing.
 - `fight` for blazes in the Nether (asked for, or with one about) runs `blaze_stand` first and holds a bare spot

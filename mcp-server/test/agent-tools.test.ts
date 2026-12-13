@@ -199,6 +199,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.length = 0;
     world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    // a wither skeleton by the blaze: no walk up, a pocket where the player stands
+    world.mobs.length = 0;
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.push({ uuid: "b4", type: "minecraft:blaze", x: 0.5, y: 65, z: 12.5, health: 20 });
+    world.mobs.push({ uuid: "w4", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 14.5, health: 20 });
+    const guarded = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    assert.match(guarded, /not walking up to the blaze at \d+ 65 1[23] \(wither skeletons by it\)/);
+    await tool("job_cancel", {});
     // none in sight now: back to where surroundings saw one
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 24.5, y: 65, z: 0.5, health: 20 });
