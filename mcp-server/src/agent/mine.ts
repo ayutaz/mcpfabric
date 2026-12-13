@@ -116,7 +116,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   const minHealth = opts.minHealth ?? 8;
   const deadline = Date.now() + (opts.maxSeconds ?? 300) * 1000;
   const guard = new Guard(rt, ctx);
-  const before = await rt.body.itemCounts();
+  let before = await rt.body.itemCounts();
   if (!Object.keys(before).some((id) => /_pickaxe$/.test(id))) throw new JobFailure("you have no pickaxe: craft one first");
   // A pickaxe below the ore's tier digs all the way down and then cannot take the ore (12-11: ten minutes lost).
   const tier = Math.max(...Object.keys(before).map((id) => PICK_TIER[id] ?? -1));
@@ -136,6 +136,20 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   const start0 = await rt.body.self();
   if (picks < 2 && sticks < 2 && planks < 2 && logs < 1 && start0.y - level > 16 && !/the_nether$/.test(start0.dimension)) {
     throw new JobFailure(`one pickaxe and no wood for another (sticks ${sticks}, planks ${planks}, logs ${logs}): get 2 logs (or craft a spare pickaxe) before going ${Math.round(start0.y - level)} blocks down, or a worn-out pickaxe leaves you digging back up by hand`);
+  }
+  // Iron-tier ore with only iron pickaxes: the tunnel is dug with them too and wears them out before any ore (R2
+  // 12-14: three iron pickaxes, nine ingots, gone in an hour of tunnels for gold, 0 gold found). A stone pickaxe from
+  // the cobblestone carried digs the tunnel; the iron one is kept for the ore.
+  const stoneCarried = (before["minecraft:cobblestone"] ?? 0) + (before["minecraft:cobbled_deepslate"] ?? 0) + (before["minecraft:blackstone"] ?? 0);
+  if (needs >= 2 && !opts.stopAtLava && !Object.keys(before).some((id) => PICK_TIER[id] === 1) && stoneCarried >= 3 && (sticks >= 2 || planks >= 2 || logs >= 1)) {
+    try {
+      await craft(rt, ctx, { item: "minecraft:stone_pickaxe", count: 1 });
+      ctx.log("only iron pickaxes: crafted a stone_pickaxe for the tunnel, the iron one is kept for the ore");
+      before = await rt.body.itemCounts();
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      ctx.log(`could not craft a stone_pickaxe for the tunnel: ${err.message.slice(0, 100)}`);
+    }
   }
   if (!opts.descendOnly) await offTheSea(rt, ctx);
   // The best tool is chosen from the hotbar only: a pickaxe in the main inventory left ore "needing a better

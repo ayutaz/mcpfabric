@@ -741,6 +741,23 @@ test("branch_mine does not go deep with one pickaxe and no wood for another", as
   }
 });
 
+test("branch_mine for gold with only an iron pickaxe crafts a stone one for the tunnel", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    world.give("minecraft:cobblestone", 16, 1);
+    world.give("minecraft:oak_planks", 8, 2);
+    world.give("minecraft:stick", 4, 3);
+    world.give("minecraft:crafting_table", 1, 4);
+    const out = await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 60, maxSeconds: 30, waitSeconds: 20 });
+    assert.match(out, /only iron pickaxes: crafted a stone_pickaxe for the tunnel/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {
