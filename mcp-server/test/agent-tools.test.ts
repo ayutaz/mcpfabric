@@ -661,6 +661,20 @@ test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });
 
+test("travel_to climbs with dig_up's staircase when pillaring keeps failing", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player = { ...world.player, x: 0.5, y: 40, z: 0.5 };
+    world.navFail = "pillar_failed";
+    const out = await tool("travel_to", { x: 3, y: 70, z: 3, waitSeconds: 50 });
+    assert.match(out, /pillaring keeps failing: climbing up to 31 blocks with dig_up's staircase/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine does not go deep with one pickaxe and no wood for another", async () => {
   const h = setup();
   try {

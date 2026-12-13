@@ -42,6 +42,8 @@ export class FakeWorld implements Bridge {
   paths: Record<string, unknown>[] = [];
   worldId = "sp:test";
   navState = "idle";
+  /** Every navigation ends with this state without moving the player (e.g. "pillar_failed"). */
+  navFail: string | undefined;
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
   /** Hostile mobs around the player. */
@@ -213,6 +215,10 @@ export class FakeWorld implements Bridge {
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathUp && a.y > p.y + 1) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.navFail) {
+          this.navState = this.navFail;
+          return { started: true, pathLength: 5 };
+        }
         // Arrive on the target when asked to get closer than a block, else next to it.
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);

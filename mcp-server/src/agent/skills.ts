@@ -312,6 +312,8 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let segments = 0;
   let descended = false;
   let stairNote: string | undefined;
+  let pillarFails = 0;
+  let climbed = false;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
   // zombies and spiders caught the player one after another.
@@ -396,6 +398,22 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     } else {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
+      // A shaft climbed by pillaring that ends pillar_failed on every segment gains a block or two per segment: D1
+      // (12-13) spent eleven travel_to jobs, 15 minutes, going from y 4 to y 52 that way, and R2 six earlier. dig_up's
+      // staircase climbed 31 blocks in one job the same day. Switch to it once.
+      if (end === "pillar_failed" && ++pillarFails >= 2 && !climbed && target.y - self.y > 4 && !/the_end$/.test(self.dimension)) {
+        climbed = true;
+        const up = Math.min(120, Math.ceil(target.y - self.y) + 1);
+        ctx.log(`pillaring keeps failing: climbing up to ${up} blocks with dig_up's staircase`);
+        try {
+          ctx.log(await digUp(rt, ctx, { maxBlocks: up, minHealth }));
+          failures = 0;
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+          ctx.log(`dig_up: ${err.message.slice(0, 160)}`);
+        }
+        continue;
+      }
       if (failures >= 4) throw new JobFailure(`navigation keeps failing near ${fmtPos(self)} (${end})`);
     }
     // Keep the map growing along the way so later waypoints know the terrain height.

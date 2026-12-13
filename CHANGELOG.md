@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format is based on
 - Jobs other than `travel_to` and `cast_portal` fail once the player is in another dimension (walked through a
   portal mid-job), and stop the walker: a `branch_mine` beside a portal went through it and dug down into a
   Nether lava lake.
+- `travel_to` toward a target more than 4 blocks up switches to `dig_up`'s staircase once two segments have ended
+  `pillar_failed`.
 - `blaze_stand` with no spawner in sight walks up to about 4 blocks of the nearest blaze before walling in, and
   moves the pocket closer (up to three pockets) when no blaze comes into reach for 90 seconds.
 - `travel_to` stops when a wither skeleton (or a piglin brute, vindicator, ravager or warden) comes within 4 blocks
