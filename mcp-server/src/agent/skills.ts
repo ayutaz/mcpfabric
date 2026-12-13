@@ -1032,7 +1032,16 @@ async function tableAvailable(rt: AgentRuntime): Promise<boolean> {
 
 /** Put `item` into the selected hotbar slot, moving it from the main inventory if needed. */
 export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
-  const inv = await rt.body.inventory();
+  let inv = await rt.body.inventory();
+  // The inventory a moment after a craft can miss the item just made (it sits on the cursor or the menu is still
+  // closing): craft made a crafting table from planks, saw it in the counts, then failed "no crafting_table in
+  // inventory" when it went to place it (12-13, D1; the same craft called again seconds later worked). Close any menu
+  // and look once more before giving up.
+  if (![...inv.hotbar, ...inv.main].some((s) => s.id === item)) {
+    await rt.body.containerClose().catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 300));
+    inv = await rt.body.inventory();
+  }
   const inHotbar = inv.hotbar.find((s) => s.id === item);
   if (inHotbar) {
     await rt.body.selectHotbar(inHotbar.slot);
