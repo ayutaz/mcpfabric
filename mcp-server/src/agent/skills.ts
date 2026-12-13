@@ -1027,6 +1027,16 @@ export async function openContainerAt(rt: AgentRuntime, ctx: JobContext, pos: Po
     return state.open;
   }, 3000);
   if (!opened) throw new JobFailure(`${shortId(probe.id)} at ${fmtPos(pos)} did not open (blocked, locked or not a container)`);
+  // The menu opens before the server has sent what is in it: read too soon, a furnace with 9 iron ingots, 6 raw iron
+  // and 14 planks showed "empty", and the model gave up 15 iron for lost and went back to mining (R2, 12-13 20:49).
+  // An empty read is read again a moment later.
+  const own = (st: ContainerState) => st.slots.filter((it) => it.slot < st.size && !!it.id);
+  for (let i = 0; i < 3 && own(state).length === 0; i++) {
+    await ctx.sleep(400);
+    const again = await rt.body.containerState();
+    if (!again.open) break;
+    state = again;
+  }
   return { state, probe };
 }
 

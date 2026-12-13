@@ -667,6 +667,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // the next session is told what was left in it
     await tool("close_container");
     assert.match(await tool("agent_brief"), /left in containers near you: chest @ 2 64 1 \(\d+(\.\d+)? ?m\): raw_iron×5/);
+    // contents that arrive a moment after the menu opens are still read
+    world.containerLag = 2;
+    assert.match(await tool("open_container", { x: 2, y: 64, z: 1 }), /contents: raw_iron×5$/);
+    await tool("close_container");
   },
   container_transfer: async ({ world, rt, tool }) => {
     withChest(world);

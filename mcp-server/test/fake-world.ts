@@ -42,6 +42,8 @@ export class FakeWorld implements Bridge {
   paths: Record<string, unknown>[] = [];
   worldId = "sp:test";
   navState = "idle";
+  /** Reads of an open container that come back empty before its contents arrive. */
+  containerLag = 0;
   /** Every navigation ends with this state without moving the player (e.g. "pillar_failed"). */
   navFail: string | undefined;
   /** Dropped items lying in the world. */
@@ -406,6 +408,10 @@ export class FakeWorld implements Bridge {
           return { open: true, containerId: 1, type: this.open.type, size: 10, slots: r ? [{ slot: 0, ...r }] : [] };
         }
         const items = this.containers.get(key(this.open.pos!)) ?? new Map();
+        if (this.containerLag > 0) {
+          this.containerLag--; // the server has not sent the contents yet
+          return { open: true, containerId: 1, type: this.open.type, size: 27, slots: [] };
+        }
         return { open: true, containerId: 1, type: this.open.type, size: 27, slots: [...items].map(([slot, s]) => ({ slot, ...s })) };
       }
       case "container.close":
