@@ -415,6 +415,11 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
   const y0 = Math.floor(start.y);
   let failures = 0;
   let sidesteps = 0;
+  // By hand a deepslate block takes 15 s and stone 7.5 s (a pickaxe: about 1 s): a staircase step digs up to three
+  // blocks, so the 20 s step limit timed every bare-handed step out (12-13: R2 respawned with nothing at y -52 and
+  // dug by hand in scripts for over 20 minutes instead).
+  const handOnly = !(await rt.body.inventory()).hotbar.some((s) => /_pickaxe$/.test(s.id));
+  const stepS = handOnly ? 60 : 20;
   /** Step into a neighbouring column whose next blocks up hold no fluid and no falling block. */
   const sidestep = async (x: number, y: number, z: number): Promise<boolean> => {
     sidesteps++;
@@ -422,12 +427,12 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       const col = await rt.body.blocks(Array.from({ length: DIG_UP_HOP + 2 }, (_, k) => ({ x: x + dx, y: y + k, z: z + dz })));
       if (col.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
       try {
-        await rt.body.pathTo({ x: x + dx, y, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
+        await rt.body.pathTo({ x: x + dx, y, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: stepS, allowDig: true, allowPillar: false, allowSwim: false });
       } catch (err) {
         if (!isNotFound(err)) throw err;
         continue;
       }
-      await waitNavigation(rt, ctx, 25_000);
+      await waitNavigation(rt, ctx, (stepS + 5) * 1000);
       const s = await rt.body.self();
       if (Math.floor(s.x) === x + dx && Math.floor(s.z) === z + dz) {
         ctx.log(`no way up at ${fmtPos({ x, y, z })}: moved over to ${fmtPos({ x: x + dx, y: Math.floor(s.y), z: z + dz })}`);
@@ -452,12 +457,12 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       const col = await rt.body.blocks([1, 2, 3].map((h) => ({ x: x + dx, y: y + h, z: z + dz })));
       if (col.some((b) => !b.loaded || /water|lava|gravel|sand|concrete_powder/.test(b.id ?? ""))) continue;
       try {
-        await rt.body.pathTo({ x: x + dx, y: y + 1, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
+        await rt.body.pathTo({ x: x + dx, y: y + 1, z: z + dz }, { reachRadius: 0.5, timeoutSeconds: stepS, allowDig: true, allowPillar: false, allowSwim: false });
       } catch (err) {
         if (!isNotFound(err)) throw err;
         continue;
       }
-      await waitNavigation(rt, ctx, 25_000);
+      await waitNavigation(rt, ctx, (stepS + 5) * 1000);
       if (Math.floor((await rt.body.self()).y) > y) {
         if (stairs++ === 0) ctx.log(`no hop up at ${fmtPos({ x, y, z })}: climbing a staircase instead`);
         stairDir = d;
@@ -494,7 +499,7 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       stairRun = 0;
     }
     try {
-      await rt.body.pathTo({ x, y: y + DIG_UP_HOP, z }, { reachRadius: 0.8, timeoutSeconds: 60, allowDig: true, allowPillar: true, allowSwim: false });
+      await rt.body.pathTo({ x, y: y + DIG_UP_HOP, z }, { reachRadius: 0.8, timeoutSeconds: handOnly ? 150 : 60, allowDig: true, allowPillar: true, allowSwim: false });
     } catch (err) {
       if (!isNotFound(err)) throw err;
       // Water, lava or gravel over this column: move one block over and climb there (12-11: thirty dig_up calls
@@ -511,7 +516,7 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       await ctx.sleep(400);
       continue;
     }
-    const end = await waitNavigation(rt, ctx, 65_000);
+    const end = await waitNavigation(rt, ctx, handOnly ? 155_000 : 65_000);
     const after = Math.floor((await rt.body.self()).y);
     if (end === "reached" || after > y) {
       failures = 0;

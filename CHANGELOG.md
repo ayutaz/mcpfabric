@@ -256,6 +256,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `dig_up` without a pickaxe in the hotbar gives each staircase step 60 s and each hop 150 s: by hand a deepslate
+  block takes 15 s, and the 20 s step limit timed every bare-handed step out.
 - The shelter reflex moves the best pickaxe, and a stack of throwaway blocks, from the main inventory
   into the hotbar when the hotbar has none (`reflex_shelter` events `pickaxe_to_hotbar`,
   `blocks_to_hotbar`), and again when the dug blocks went to the main inventory before sealing. With a

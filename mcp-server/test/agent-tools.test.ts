@@ -179,7 +179,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (let y = 42; y < 64; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
     const out = await tool("dig_up", { waitSeconds: 30 });
     assert.match(out, /\[done\][\s\S]*open space above at 1 64 1 after climbing 24 blocks/);
-    assert.deepEqual(world.paths[0], { x: 0, y: 43, z: 0, reachRadius: 0.8, timeoutSeconds: 60, allowDig: true, allowPillar: true, allowSwim: false }, "a short hop, not the whole climb");
+    assert.deepEqual(world.paths[0], { x: 0, y: 43, z: 0, reachRadius: 0.8, timeoutSeconds: 150, allowDig: true, allowPillar: true, allowSwim: false }, "a short hop, not the whole climb; by hand it may take its time");
+    const handHops = world.paths.length;
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.player.y = 40;
+    for (let y = 42; y < 64; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    await tool("dig_up", { waitSeconds: 30 });
+    assert.equal(world.paths[handHops]!.timeoutSeconds, 60, "with a pickaxe the hop keeps the short limit");
+    world.slots.delete(0);
     world.player.y = 40;
     world.set({ x: 0, y: 43, z: 0 }, "minecraft:water");
     // water overhead: it moves one column over and climbs there
