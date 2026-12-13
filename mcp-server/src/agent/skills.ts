@@ -1733,6 +1733,8 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const shield = await shieldToOffhand(rt, ctx).catch(() => false);
   let blocking = false;
   let raised = 0;
+  /** Drops tried and not reached: not tried again. */
+  const unreachable = new Set<string>();
   const lower = async () => {
     if (!blocking) return;
     blocking = false;
@@ -1802,13 +1804,28 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         continue;
       }
       const drop = (await rt.body.entities(HOLD_PICKUP_RADIUS + 2, ["item"]))
-        .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);
+        .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && !unreachable.has(e.uuid) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);
       if (drop && mobs.every((m) => m.distance > 8)) {
         await lower();
         ctx.log(`fetching ${drop.item!.count}x ${shortId(drop.item!.id)} at ${fmtPos(drop)}`);
-        await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
+        // pathTo only starts the walk: wait for it before turning back, or the walk back replaces it at once and the
+        // drop is never reached (12-13, D1: eight "fetching blaze_rod" in a row from the stand, 0 rods).
+        const id = drop.item!.id;
+        const had = (await rt.body.itemCounts())[id] ?? 0;
+        let walked = true;
+        await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8, allowPillar: false }).catch(() => {
+          walked = false;
+        });
+        if (walked) await waitNavigation(rt, ctx, 12_000);
+        await ctx.sleep(400);
+        const got = ((await rt.body.itemCounts())[id] ?? 0) - had;
+        if (got > 0) picked += got;
+        else {
+          unreachable.add(drop.uuid);
+          ctx.log(`could not reach the ${shortId(id)} at ${fmtPos(drop)}`);
+        }
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
-        picked++;
+        await waitNavigation(rt, ctx, 12_000);
         continue;
       }
       // Something shooting from out of reach: hold the shield up toward it (the sword has no use, so the off hand

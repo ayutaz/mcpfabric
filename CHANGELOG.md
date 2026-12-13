@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format is based on
   Nether lava lake.
 - `travel_to` toward a target more than 4 blocks up switches to `dig_up`'s staircase once two segments have ended
   `pillar_failed`.
+- `fight` with `hold` waits for the walk to a blaze rod or pearl before turning back (the walk back used to replace
+  it at once, so nothing was fetched), counts only what it picked up, and does not try a drop it could not reach again.
 - `surroundings` and `blaze_stand` remember where a blaze was last seen in the Nether (kv `blaze_seen`); `blaze_stand`
   with no blaze in sight walks back there first.
 - `blaze_stand` with no spawner in sight walks up to about 4 blocks of the nearest blaze before walling in, and

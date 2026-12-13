@@ -327,6 +327,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(held, /log:[\s\S]*shield in the off hand/);
     assert.ok(world.looks.some((l) => l.x === 0.5 && l.z === 10.5), "faced the far blaze");
     assert.equal(world.using, false, "the shield is lowered when the job ends");
+    // a rod on a ledge the walker cannot reach: tried once, not again and again
+    world.mobs.length = 0;
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.drops.push({ uuid: "rod2", id: "minecraft:blaze_rod", count: 1, x: 3.5, y: 64, z: 0.5 });
+    world.unreachable.add("3,64,0");
+    const ledge = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 6, waitSeconds: 30 });
+    assert.equal((ledge.match(/fetching 1x blaze_rod/g) ?? []).length, 1, ledge);
+    assert.match(ledge, /could not reach the blaze_rod at [34] 64 [01]/);
+    world.unreachable.clear();
+    world.drops.length = 0;
     // a plain fight with a blaze about holds the spot too: no path toward the blaze out of reach
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
