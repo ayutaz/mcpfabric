@@ -17,7 +17,14 @@ import { centerOf, fight, holdItem, isNotFound, vitals, waitFor, waitNavigation 
 export interface BlazeStandOptions {
   maxSeconds?: number;
   minHealth?: number;
+  /** Pockets tried so far in this job (a pocket that sees no blaze come close is moved). */
+  round?: number;
 }
+
+/** A pocket with no blaze in reach for this long (s) is moved closer to them. */
+const POCKET_WAIT_S = 90;
+/** Pockets at most in one job. */
+const POCKET_ROUNDS = 3;
 
 const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
 const DANGER = /lava|fire|magma|soul_sand_fire/;
@@ -105,6 +112,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
   let cage: Pos | undefined = cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  const pocket = !cage;
+  const round = opts.round ?? 1;
+  const started = Date.now();
   let stand: Stand;
   if (cage) {
     const cells = standCells(cage);
@@ -115,10 +125,27 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`spawner at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
   } else {
     // No spawner in sight: a pocket right here, open toward the nearest blaze.
-    const blazes = (await rt.body.entities(24, ["hostile"])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance);
+    const seen = async () => (await rt.body.entities(24, ["hostile"])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance);
+    let blazes = await seen();
     if (!blazes.length) {
       throw new JobFailure("no spawner and no blaze within sight: go into the fortress where blazes fly (they gather by the spawner) and start blaze_stand again");
     }
+    // A pocket far below or off the blazes never sees one come into the sword: D1 (12-13) held one 12 blocks under
+    // a blaze 15 m away for 196 s and killed nothing. Walk up to about 4 blocks of the nearest one first.
+    if (blazes[0]!.distance > 6) {
+      const b = blazes[0]!;
+      try {
+        await rt.body.pathTo({ x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z) }, { reachRadius: 4, timeoutSeconds: 30, allowDig: true, allowPillar: true, allowSwim: false });
+        await waitNavigation(rt, ctx, 40_000, { stopForPacks: true });
+        const now = await rt.body.self();
+        ctx.log(`walked up toward the blaze at ${fmtPos(b)}: now ${fmtPos(now)}`);
+        blazes = (await seen()).length ? await seen() : blazes;
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        ctx.log(`no way up to the blaze at ${fmtPos(b)}: a pocket where I stand`);
+      }
+    }
+    const self = await rt.body.self();
     const feet = { x: Math.floor(self.x), y: Math.floor(self.y), z: Math.floor(self.z) };
     const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
     const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
@@ -184,7 +211,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // Face the cage and hold: the blazes the spawner puts beside it come into the sword.
   await rt.body.lookAt({ x: cage.x + 0.5, y: cage.y + 0.5, z: cage.z + 0.5 }).catch(() => undefined);
   const before = await rods(rt);
-  const held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: opts.maxSeconds ?? 600, minHealth });
+  const total = opts.maxSeconds ?? 600;
+  const spend = pocket && round < POCKET_ROUNDS ? Math.min(total, POCKET_WAIT_S) : total;
+  const held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth });
   const after = await rods(rt);
+  const left = total - (Date.now() - started) / 1000;
+  if (pocket && round < POCKET_ROUNDS && after === before && /\b0 killed\b/.test(held) && left > 30) {
+    ctx.log(`no blaze came into reach in ${spend}s: moving the pocket closer (${round + 1}/${POCKET_ROUNDS})`);
+    return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
+  }
   return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${after >= 7 ? "; you have the 7 rods" : ""}`;
 }

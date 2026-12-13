@@ -184,12 +184,21 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.player.dimension = "minecraft:the_nether";
     for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
     world.give("minecraft:netherrack", 16, 2);
-    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -8.5, y: 66, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
     const paths = world.paths.length;
     const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
     assert.match(out, /no spawner in sight; a pocket here at 0 64 0 open toward the blaze/);
     assert.equal(world.paths.length, paths, "no walk to the cell it stands in");
     await tool("job_cancel", {});
+    // a blaze far off: walk up toward it first, then the pocket
+    world.mobs.length = 0;
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 0.5, y: 65, z: 14.5, health: 20 });
+    const far = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    assert.match(far, /walked up toward the blaze at \d+ 65 1[45]: now|no way up to the blaze/);
+    await tool("job_cancel", {});
+    world.mobs.length = 0;
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
     // a fight for blazes in the Nether walls in first too
     const fought = await tool("fight", { types: ["blaze"], radius: 16, maxSeconds: 30, waitSeconds: 3 });
     assert.match(fought, /blazes in the Nether: walling in a stand first/);
