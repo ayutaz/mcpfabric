@@ -324,6 +324,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
   /** Mine the wanted ores in the walls of the opened cells, following each vein while it stays in reach. */
   const mineWalls = async (opened: Pos[]): Promise<void> => {
+    // The step may have worn the pickaxe out: the probe below asks whether a hotbar item can harvest the ore, and a
+    // "no" leaves that ore behind for good (R2 12-14 13:55: three iron ores passed by as "needs a better pickaxe").
+    await ensurePick();
     const queue = opened.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !seen.has(key(p)));
     const carried = Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0);
     const mined: Pos[] = [];
@@ -344,7 +347,14 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
           notes.push(`${shortId(b.id)} at ${fmtPos(cell)} out of reach`);
           continue;
         }
-        if (b.canHarvest === false) {
+        let harvests = b.canHarvest !== false;
+        if (!harvests && tier >= needs) {
+          // a pickaxe that mines it is in the main inventory: bring it into the hotbar and look again
+          if (!armed) await arm();
+          else await ensurePick();
+          harvests = (await rt.body.blocks([cell], { tool: true }))[0]?.canHarvest !== false;
+        }
+        if (!harvests) {
           notes.push(`${shortId(b.id)} needs a better pickaxe`);
           continue;
         }

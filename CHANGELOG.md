@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `branch_mine` makes sure of a pickaxe before it looks at the walls for ore, and looks again with one from the
+  inventory when no hotbar item can harvest it, instead of leaving the ore as "needs a better pickaxe".
 - `branch_mine` takes the next stone pickaxe from the inventory when the digging one breaks with only a wooden one
   in the hotbar (it dug on with the wooden one and passed ore by), and crafts one or stops when none is left.
 - `blaze_stand` steps to the middle of the stand before walling it in when the player's hitbox reaches into a

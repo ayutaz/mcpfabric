@@ -49,7 +49,7 @@ export class FakeWorld implements Bridge {
   /** Every navigation ends with this state without moving the player (e.g. "pillar_failed"). */
   navFail: string | undefined;
   /** Called on each block read (e.g. to knock the player off a cell between reads). */
-  onBlocks: (() => void) | undefined;
+  onBlocks: ((positions: P[], tool: boolean) => void) | undefined;
   /** Added to where a walk to stand on a cell ends (a step short or past it). */
   navNudge: { dx: number; dz: number } | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
@@ -200,7 +200,7 @@ export class FakeWorld implements Bridge {
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found, ...(this.lineOfSight ? { lineOfSight: true, sightRange: 48 } : {}) };
       }
       case "perception.blocks": {
-        this.onBlocks?.();
+        this.onBlocks?.(a.positions as P[], !!a.tool);
         // As in the mod: one call takes at most 512 positions.
         if ((a.positions as P[]).length > 512) throw new Error("Param 'positions' takes at most 512 positions.");
         const blocks = (a.positions as P[]).map((pos) => {

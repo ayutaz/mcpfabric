@@ -893,6 +893,33 @@ test("branch_mine takes a stone pickaxe from the inventory when one breaks with 
   }
 });
 
+test("branch_mine looks at the ore again with a pickaxe from the inventory when the one in hand just broke", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 11, y: 56, z: 1 }, "minecraft:iron_ore").set({ x: 11, y: 57, z: 1 }, "minecraft:iron_ore");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1).give("minecraft:stone_pickaxe", 1, 20);
+    // the pickaxe in hand breaks the moment the job looks at the ore
+    let broke = false;
+    world.onBlocks = (positions, withTool) => {
+      if (broke || !withTool || !positions.some((q) => q.x === 11 && q.z === 1 && (q.y === 56 || q.y === 57))) return;
+      for (const [slot, it] of world.slots) if (slot < 9 && it.id === "minecraft:stone_pickaxe") world.slots.delete(slot);
+      broke = true;
+    };
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    world.onBlocks = undefined;
+    assert.ok(broke, "the pickaxe broke at the ore");
+    assert.match(out, /\[done\][\s\S]*broke 2\/2 iron_ore/);
+    assert.doesNotMatch(out, /needs a better pickaxe/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine stops a walker that goes around instead of digging to the next step", async () => {
   const h = setup();
   try {
