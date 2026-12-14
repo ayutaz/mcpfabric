@@ -1386,6 +1386,11 @@ test("a hunt for fish goes to one seen further off", async () => {
     assert.match(out, /\[done\]/);
     assert.ok(world.calls.includes("attack:s1"), "went over and hit the salmon");
     assert.ok(!world.mobs.some((m) => m.uuid === "s1"), "the salmon was killed");
+    // its drop floats up five blocks and drifts two over: still picked up (R2 12-15: 15 salmon killed, 1 taken)
+    world.mobs.push({ uuid: "s2", type: "minecraft:salmon", kind: "passive", x: world.player.x + 3, y: 63, z: world.player.z, health: 3, drop: "minecraft:salmon", dropAt: { x: 2, y: 5, z: 1 } });
+    const fished = await tool("fight", { types: ["salmon"], radius: 12, maxSeconds: 20, waitSeconds: 30 });
+    assert.match(fished, /\[done\]/);
+    assert.equal(world.count("minecraft:salmon"), 1, `the floating salmon was picked up: ${fished} ${JSON.stringify(world.drops)} ${JSON.stringify(world.player)}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

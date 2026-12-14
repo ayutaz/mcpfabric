@@ -62,7 +62,8 @@ export class FakeWorld implements Bridge {
   /** Armor worn: helmet, chest, legs, boots. */
   worn: Record<string, { id: string; count: number }> = {};
   /** Hostile mobs around the player. */
-  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; vx?: number; vz?: number }[] = [];
+  /** `drop`: what the mob leaves when killed, `dropAt` how far from where it died (a fish's floats up and drifts). */
+  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; vx?: number; vz?: number; drop?: string; dropAt?: { x: number; y: number; z: number } }[] = [];
   /** Game messages for events.getRecent; `sleepRefusal` makes a bed answer with that message instead. */
   events: { id: number; type: string; data: Record<string, unknown> }[] = [];
   sleepRefusal?: string;
@@ -309,7 +310,11 @@ export class FakeWorld implements Bridge {
         }
         if (mob) {
           mob.health -= 7;
-          if (mob.health <= 0) this.mobs.splice(this.mobs.indexOf(mob), 1);
+          if (mob.health <= 0) {
+            this.mobs.splice(this.mobs.indexOf(mob), 1);
+            const o = mob.dropAt ?? { x: 0, y: 0, z: 0 };
+            if (mob.drop) this.drops.push({ uuid: `drop-${++this.seq}`, id: mob.drop, count: 1, x: mob.x + o.x, y: mob.y + o.y, z: mob.z + o.z });
+          }
         }
         this.calls.push(`attack:${a.uuid}`);
         return "ok";

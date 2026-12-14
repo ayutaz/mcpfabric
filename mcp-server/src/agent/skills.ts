@@ -1036,7 +1036,7 @@ async function retireSpots(rt: AgentRuntime, ctx: JobContext, self: SelfState, i
  * the client's entity list: a drop is never exactly where its block was (it falls, bounces), and
  * the pickup range around the player is barely more than a block.
  */
-export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[], carried: number, maxWalks = 3): Promise<boolean> {
+export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[], carried: number, maxWalks = 3, within = 4): Promise<boolean> {
   let got = false;
   const missed = new Set<string>();
   for (let walk = 0; walk < maxWalks; walk++) {
@@ -1045,7 +1045,7 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
     // A fresh drop appears a tick or two after the block breaks.
     for (let look = 0; look < 3 && drops.length === 0; look++) {
       try {
-        drops = (await rt.body.entities(16, ["item"])).filter((e) => !missed.has(e.uuid) && spots.some((s) => horizontalDistance(e, centerOf(s)) <= 4 && Math.abs(e.y - s.y) <= 4));
+        drops = (await rt.body.entities(16, ["item"])).filter((e) => !missed.has(e.uuid) && spots.some((s) => horizontalDistance(e, centerOf(s)) <= within && Math.abs(e.y - s.y) <= within));
       } catch {
         return got; // perception unavailable (older mod)
       }
@@ -2231,9 +2231,12 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
         gone++;
         ctx.log(`${shortId(target.type)} killed or out of range`);
-        // An animal's meat (or wool) falls where it died: walk over it.
+        // An animal's meat (or wool) falls where it died: walk over it. A fish's floats up to the surface and drifts
+        // off: R2 (12-15 01:05) killed 15 salmon in one hunt and came away with one, the drops 5 blocks over the
+        // spots and out of the 4-block window.
         if (types && target.kind === "passive") {
-          await pickUpDrops(rt, ctx, [target], Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0), 2).catch(() => false);
+          const fish = FISH.test(target.type);
+          await pickUpDrops(rt, ctx, [target], Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0), fish ? 3 : 2, fish ? 8 : 4).catch(() => false);
         }
         target = undefined;
       }
