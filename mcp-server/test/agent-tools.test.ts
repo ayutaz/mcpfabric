@@ -849,6 +849,26 @@ test("fight fights on at low health with a wither skeleton at arm's length", asy
   }
 });
 
+test("travel_to a remembered portal goes on at low health (a retreat)", async () => {
+  const h = setup();
+  try {
+    const { world, tool, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.player.health = 5;
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: -11.5, y: 64, z: 0.5, health: 20 });
+    const portal = rt.memory.add("sp:test", { kind: "place", title: "Nether portal", tags: ["portal"], pos: { x: 10, y: 64, z: 0, dim: "minecraft:the_nether" } });
+    const back = await tool("travel_to", { place: portal.id, waitSeconds: 20 });
+    assert.match(back, /\[done\]/);
+    assert.doesNotMatch(back, /stopped for safety/);
+    // anywhere else the limit still stops it
+    world.player.x = 10.5;
+    assert.match(await tool("travel_to", { x: 0, y: 64, z: 0, waitSeconds: 20 }), /stopped for safety/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {

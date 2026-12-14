@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `travel_to` takes `minHealth`, and a trip to a remembered portal or bed (a retreat) goes on down to health 1
+  instead of stopping at 6.
 - `fight` fights on below `minHealth` while a melee monster is within arm's length (travel_to refuses to walk past
   it), and stops once nothing is that close.
 - `blaze_stand` steps back to the middle of the stand and places again when a wall block is refused because the

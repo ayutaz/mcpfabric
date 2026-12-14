@@ -818,6 +818,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       allowDig: z.boolean().optional().default(true).describe("Dig through blocks when going around is longer."),
       allowPillar: z.boolean().optional().default(true).describe("Pillar up on throwaway blocks from the hotbar."),
       allowSwim: z.boolean().optional().default(true).describe("Swim across water."),
+      minHealth: z.number().min(1).max(19).optional().describe("Stop when health falls to this (default 6). A trip to a remembered portal or bed is a retreat and goes on down to 1."),
       waitSeconds,
     },
     annotations: WRITE,
@@ -825,11 +826,15 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       const world = await rt.world();
       let target: { x: number; y: number; z: number; dim?: string };
       let label: string;
+      let retreat = false;
       if (args.place !== undefined) {
         const m = rt.memory.get(world, args.place);
         if (!m?.pos) throw new Error(`#${args.place} is not a remembered place`);
         target = m.pos;
         label = `#${m.id} ${m.title}`;
+        // Back to a portal or a bed is how a hurt player gets away: R2 (12-14 17:11) stood at health 6 among blazes
+        // with nothing to eat, travel_to the portal stopped twice "for safety", and it burned to death there.
+        retreat = (m.tags ?? []).some((t) => /^(portal|bed)$/.test(t)) || /portal|\bbed\b/i.test(m.title);
       } else if (args.x !== undefined && args.z !== undefined) {
         let y = args.y;
         if (y === undefined) {
@@ -850,6 +855,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           allowDig: args.allowDig,
           allowPillar: args.allowPillar,
           allowSwim: args.allowSwim,
+          ...(args.minHealth !== undefined ? { minHealth: args.minHealth } : retreat ? { minHealth: 1 } : {}),
         }),
       );
     },
