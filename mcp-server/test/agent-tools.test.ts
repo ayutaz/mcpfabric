@@ -175,9 +175,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /\[done\]/);
     assert.ok(Math.hypot(world.player.x - 30, world.player.z + 12) < 4, "the player arrived");
     await assert.rejects(tool("travel_to", { x: 5 }), /give x and z/);
-    // a wither skeleton on the way: stop and say so rather than walk on past it
+    // a wither skeleton on the way: fight it there rather than walk on past it (or hand the stop to the model)
+    world.give("minecraft:iron_sword", 1, 0);
     world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 0.5, health: 20 });
-    assert.match(await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: 1 wither_skeleton within 4 blocks[\s\S]*fight with types \["wither_skeleton"\]/);
+    const past = await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 });
+    assert.match(past, /\[done\]/);
+    assert.match(past, /wither_skeleton within 4 blocks: fighting before walking on/);
+    assert.ok(!world.mobs.some((m) => m.uuid === "w1"), "the wither skeleton is dead");
     world.mobs.length = 0;
     // hurt in the Nether with a blaze shooting: stop and say to wall in
     world.player.dimension = "minecraft:the_nether";

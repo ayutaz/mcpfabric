@@ -143,6 +143,13 @@ export class Guard {
   }
 }
 
+/** waitNavigation stopped next to melee mobs that hit hard: their ids, for a fight. */
+class PackStop extends JobFailure {
+  constructor(message: string, readonly types: string[]) {
+    super(message);
+  }
+}
+
 /** Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. */
 export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
@@ -163,7 +170,7 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
       if (pack.length) {
         await rt.body.navStop();
         const names = [...new Set(pack.map((m) => shortId(m.type)))];
-        throw new JobFailure(`stopped: ${pack.length} ${names.join("/")} within 4 blocks at ${fmtPos(pack[0]!)} — fight with types ${JSON.stringify(names)} (or back off the way you came) before walking on`);
+        throw new PackStop(`stopped: ${pack.length} ${names.join("/")} within 4 blocks at ${fmtPos(pack[0]!)} — fight with types ${JSON.stringify(names)} (or back off the way you came) before walking on`, [...new Set(pack.map((m) => m.type))]);
       }
       // Walking on under blaze fire: R2 died three times in a fortress on 12-13/12-14, each time walking across the
       // open with blazes shooting (03:32: a 9 s travel_to toward them, then health 7, fireballed). Hurt with
@@ -335,6 +342,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let descended = false;
   let stairNote: string | undefined;
   let pillarFails = 0;
+  let packFights = 0;
   let climbed = false;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
@@ -413,7 +421,19 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       await ctx.sleep(400);
       continue;
     }
-    const end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true });
+    let end: string;
+    try {
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true });
+    } catch (err) {
+      // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
+      // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,
+      // D1 18:21 and 18:53).
+      if (!(err instanceof PackStop) || packFights >= 3) throw err;
+      packFights++;
+      ctx.log(`${err.types.map(shortId).join("/")} within 4 blocks: fighting before walking on`);
+      ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
+      continue;
+    }
     segments++;
     if (end === "reached") {
       failures = 0;
