@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- The shelter reflex keeps nights to the Overworld: in the Nether and the End a sealed hole is held only while a
+  monster is close, as by day, instead of until the Overworld's morning with every move refused.
 - `branch_mine` makes sure of a pickaxe before it looks at the walls for ore, and looks again with one from the
   inventory when no hotbar item can harvest it, instead of leaving the ore as "needs a better pickaxe".
 - `branch_mine` takes the next stone pickaxe from the inventory when the digging one breaks with only a wooden one

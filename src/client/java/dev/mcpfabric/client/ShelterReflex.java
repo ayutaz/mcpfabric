@@ -22,6 +22,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.EmptyLevelChunk;
@@ -213,9 +214,8 @@ final class ShelterReflex {
 		// Right after a respawn the chunks around the player are sent again: wait until it stands on them.
 		boolean landed = (p.onGround() || p.isInWater()) && !(level.getChunk(p.blockPosition()) instanceof EmptyLevelChunk);
 		if (!landed && phaseTicks < ARM_MAX_TICKS) return;
-		boolean night = ShelterSite.startsAt(dayTime(level));
-		if (!ShelterSite.startsAt(dayTime(level),
-				!night && enemyNear(level, p.getX(), p.getY(), p.getZ(), ShelterSite.DAY_ENEMY_RADIUS))) {
+		boolean night = night(level);
+		if (!night && !enemyNear(level, p.getX(), p.getY(), p.getZ(), ShelterSite.DAY_ENEMY_RADIUS)) {
 			phase = Phase.IDLE; // daytime respawn with no monster close: nothing to do, the model plays on
 			lastResult = "day";
 			return;
@@ -468,7 +468,7 @@ final class ShelterReflex {
 		}
 		lastHealth = health;
 		boolean enemy = enemyNear(level, p.getX(), p.getY(), p.getZ(), DAWN_ENEMY_RADIUS);
-		if (daytime && ShelterSite.startsAt(dayTime(level))) {
+		if (daytime && night(level)) {
 			daytime = false; // dusk came during a daytime hold: keep it for the night
 			phaseTicks = 0;
 		}
@@ -601,6 +601,15 @@ final class ShelterReflex {
 		AABB box = new AABB(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius);
 		return !level.getEntitiesOfClass(LivingEntity.class, box,
 				e -> e instanceof Enemy && e.isAlive() && e.distanceToSqr(x, y, z) <= radius * radius).isEmpty();
+	}
+
+	/**
+	 * Whether it is night where the player is. Only the Overworld has one: the Nether and the End read the
+	 * Overworld's clock but nothing there changes with it, and a hole sealed at the fortress for healing was held
+	 * till the Overworld's morning, every move refused for ten minutes and more.
+	 */
+	private static boolean night(ClientLevel level) {
+		return level.dimension() == Level.OVERWORLD && ShelterSite.startsAt(dayTime(level));
 	}
 
 	private static long dayTime(ClientLevel level) {
