@@ -867,6 +867,32 @@ test("branch_mine for gold crafts another stone pickaxe when the digging one bre
   }
 });
 
+test("branch_mine takes a stone pickaxe from the inventory when one breaks with a wooden one in the hotbar", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1).give("minecraft:wooden_pickaxe", 1, 3).give("minecraft:stone_pickaxe", 1, 20);
+    let reads = 0;
+    let broke = false;
+    world.onBlocks = () => {
+      if (broke || ++reads < 20) return;
+      world.slots.delete(0);
+      broke = true;
+    };
+    await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    world.onBlocks = undefined;
+    assert.ok(broke, "the first stone pickaxe broke");
+    assert.ok(![...world.slots].some(([slot, it]) => slot >= 9 && it.id === "minecraft:stone_pickaxe"), "the spare stone pickaxe left the main inventory");
+    assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "a stone pickaxe digs");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine stops a walker that goes around instead of digging to the next step", async () => {
   const h = setup();
   try {

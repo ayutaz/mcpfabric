@@ -555,13 +555,16 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    */
   const ensurePick = async (): Promise<void> => {
     const inv = await rt.body.inventory();
-    if (inv.hotbar.some((x) => PICK_TIER[x.id] !== undefined)) return;
+    // A wooden pickaxe left in the hotbar does not count: R2 (12-14 13:06) dug on with it after the stone one broke,
+    // two stone pickaxes in the main inventory, and passed by iron ore as "needs a better pickaxe" for ten minutes.
+    if (inv.hotbar.some((x) => (PICK_TIER[x.id] ?? -1) >= digTier)) return;
     const spare = inv.main.filter((x) => PICK_TIER[x.id] !== undefined).sort((a, b) => PICK_TIER[a.id]! - PICK_TIER[b.id]!);
     const next = (digTier < tier ? spare.find((x) => PICK_TIER[x.id] === digTier) : undefined) ?? spare[spare.length - 1];
     // The digging pickaxe broke with only the ore's iron one left: a new stone one for the tunnel, not the iron one
     // (R2 12-14 06:21: "took the iron_pickaxe", then 157 blocks of tunnel wore it out before any gold, 244 cobbled
     // deepslate carried).
-    if (next && digTier < tier && PICK_TIER[next.id]! > digTier && digCrafts < 3) {
+    const short = !next || PICK_TIER[next.id]! < digTier;
+    if (((next && digTier < tier && PICK_TIER[next.id]! > digTier) || (short && digTier === 1)) && digCrafts < 3) {
       const have = await rt.body.itemCounts();
       const stone = (have["minecraft:cobblestone"] ?? 0) + (have["minecraft:cobbled_deepslate"] ?? 0) + (have["minecraft:blackstone"] ?? 0);
       const wood = (have["minecraft:stick"] ?? 0) >= 2 || Object.entries(have).some(([id, n]) => n > 0 && /_(planks|log|stem)$/.test(id));
@@ -569,7 +572,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         digCrafts++;
         try {
           await craft(rt, ctx, { item: "minecraft:stone_pickaxe", count: (have["minecraft:stone_pickaxe"] ?? 0) + 1 });
-          ctx.log("the digging pickaxe broke: crafted a stone_pickaxe for the tunnel, the iron one is kept for the ore");
+          ctx.log(short ? "the last stone pickaxe broke: crafted another" : "the digging pickaxe broke: crafted a stone_pickaxe for the tunnel, the iron one is kept for the ore");
           await holdItem(rt, "minecraft:stone_pickaxe");
           await stow();
           return;
@@ -579,7 +582,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         }
       }
     }
-    if (!next) throw new JobFailure(await summary("the last pickaxe broke: craft another"));
+    if (short) throw new JobFailure(await summary(`the last ${next ? `pickaxe that mines ${ids.map(shortId)[0]}` : "pickaxe"} broke: craft another`));
     ctx.log(`the pickaxe in hand broke: took the ${shortId(next.id)} from the inventory`);
     await holdItem(rt, next.id);
   };
