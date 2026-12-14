@@ -8,8 +8,6 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
-- `branch_mine` stops the walker when it walks around instead of digging to the next step (more than 3 blocks
-  off), and goes back to the tunnel; the player had ended up 27 and 41 blocks from its staircase.
 - `blaze_stand` agent tool (job): at a fortress blaze spawner it picks a stand two blocks from the cage, walks or
   digs into it, fills the closed sides and the roof with blocks from the inventory, digs the opening toward the
   cage and holds there, hitting the blazes that come into reach and picking up their rods. It reports the rods it
@@ -36,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `branch_mine` stops the walker when it walks around instead of digging to the next step (more than 3 blocks
+  off), and goes back to the tunnel; the player had ended up 27 and 41 blocks from its staircase.
 - `branch_mine` for iron-tier ore (gold, diamonds, redstone) with only iron pickaxes crafts a stone pickaxe from the
   cobblestone carried to dig the tunnel, keeping the iron one for the ore. When the stone pickaxe breaks on the way, it crafts
   another instead of digging on with the iron one. With nothing to craft one from, it does not start and asks for
