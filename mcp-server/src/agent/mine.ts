@@ -559,12 +559,18 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   let walkerMisses = 0;
   let handUntil = 0;
   let digCrafts = 0;
+  let pickTotal = -1;
+  let pickMoved = false;
   /**
    * A pickaxe in the hotbar: tools are chosen from the hotbar only, and when the one there breaks the spares stay in
    * the main inventory (12-11: "blocked on every side" after 83 blocks of tunnel, with two pickaxes in the inventory).
    */
   const ensurePick = async (): Promise<void> => {
     const inv = await rt.body.inventory();
+    // Pickaxes carried, to tell a broken one from one that only left the hotbar.
+    const total = [...inv.hotbar, ...inv.main].filter((x) => PICK_TIER[x.id] !== undefined).reduce((n, x) => n + x.count, 0);
+    const lastTotal = pickTotal;
+    pickTotal = total;
     // A wooden pickaxe left in the hotbar does not count: R2 (12-14 13:06) dug on with it after the stone one broke,
     // two stone pickaxes in the main inventory, and passed by iron ore as "needs a better pickaxe" for ten minutes.
     if (inv.hotbar.some((x) => (PICK_TIER[x.id] ?? -1) >= digTier)) return;
@@ -583,6 +589,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         try {
           await craft(rt, ctx, { item: "minecraft:stone_pickaxe", count: (have["minecraft:stone_pickaxe"] ?? 0) + 1 });
           ctx.log(short ? "the last stone pickaxe broke: crafted another" : "the digging pickaxe broke: crafted a stone_pickaxe for the tunnel, the iron one is kept for the ore");
+          pickTotal = total + 1;
           await holdItem(rt, "minecraft:stone_pickaxe");
           await stow();
           return;
@@ -593,7 +600,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }
     }
     if (short) throw new JobFailure(await summary(`the last ${next ? `pickaxe that mines ${ids.map(shortId)[0]}` : "pickaxe"} broke: craft another`));
-    ctx.log(`the pickaxe in hand broke: took the ${shortId(next.id)} from the inventory`);
+    if (lastTotal < 0 || total < lastTotal) ctx.log(`the pickaxe in hand broke: took the ${shortId(next.id)} from the inventory`);
+    else if (!pickMoved) ctx.log(`the ${shortId(next.id)} had left the hotbar (not broken): took it back`);
+    if (lastTotal >= 0 && total >= lastTotal) pickMoved = true;
     await holdItem(rt, next.id);
   };
   /**

@@ -1164,8 +1164,21 @@ export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
   }
   const inMain = inv.main.find((s) => s.id === item);
   if (!inMain) throw new JobFailure(`no ${shortId(item)} in inventory`);
-  await rt.body.swapSlots(inMain.slot, inv.selectedSlot);
+  // A swap into the selected slot sends what is there to the main inventory: the pickaxe in hand went out of the
+  // hotbar each time branch_mine held cobblestone or a torch, and came back as "the pickaxe in hand broke" (R2 12-14
+  // 20:40, a dozen times in five minutes; at 18:51 the model took that for a worn-out pickaxe and made another from
+  // three iron ingots). Bring the item to a free hotbar slot, else to one that holds no tool.
+  const held = inv.hotbar.find((s) => s.slot === inv.selectedSlot);
+  let slot = inv.selectedSlot;
+  if (held && TOOL_ITEM.test(held.id)) {
+    const used = new Set(inv.hotbar.map((s) => s.slot));
+    slot = [...Array(9).keys()].find((i) => !used.has(i)) ?? inv.hotbar.find((s) => !TOOL_ITEM.test(s.id))?.slot ?? inv.selectedSlot;
+    if (slot !== inv.selectedSlot) await rt.body.selectHotbar(slot);
+  }
+  await rt.body.swapSlots(inMain.slot, slot);
 }
+
+const TOOL_ITEM = /_(pickaxe|sword|axe|shovel|hoe)$|^minecraft:(bow|crossbow|shield|trident|mace|flint_and_steel|water_bucket)$/;
 
 /** Place a block from the inventory on free ground next to the player. */
 async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false): Promise<Pos> {

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand } from "../src/agent/blaze.js";
-import { pickUpDrops } from "../src/agent/skills.js";
+import { holdItem, pickUpDrops } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 function setup(world = new FakeWorld()) {
@@ -1562,6 +1562,22 @@ test("a hunt turns away from a heading the map shows over water", async () => {
     assert.ok(Math.abs(Number(leg.z)) > 20, `walked away from the sea (${JSON.stringify(leg)})`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("holdItem keeps the pickaxe in hand in the hotbar when it brings a torch out", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    world.give("minecraft:cobblestone", 64, 1);
+    world.give("minecraft:torch", 8, 20);
+    world.player.selected = 0;
+    await holdItem(rt, "minecraft:torch");
+    assert.equal(world.slots.get(0)?.id, "minecraft:iron_pickaxe", "the pickaxe stays in the hotbar");
+    assert.equal(world.slots.get(world.player.selected)?.id, "minecraft:torch");
+  } finally {
     h.rt.close();
   }
 });
