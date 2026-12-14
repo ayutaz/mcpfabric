@@ -2271,7 +2271,7 @@ const PLAYER_HALF_WIDTH = 0.3;
  * The player's hitbox reaches into this column. A bed cannot go into a cell that touches you (the game
  * answers CANNOT_PLACE): standing at z = 877.71 puts 0.01 of you into the cell to the south.
  */
-function touchesYou(cell: Pos, self: Pos): boolean {
+export function touchesYou(cell: Pos, self: Pos): boolean {
   const e = 1e-6;
   return self.x + PLAYER_HALF_WIDTH > cell.x + e && self.x - PLAYER_HALF_WIDTH < cell.x + 1 - e &&
     self.z + PLAYER_HALF_WIDTH > cell.z + e && self.z - PLAYER_HALF_WIDTH < cell.z + 1 - e;

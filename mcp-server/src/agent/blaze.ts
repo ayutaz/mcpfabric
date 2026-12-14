@@ -12,7 +12,7 @@ import type { BlockProbe } from "./body.js";
 import { fmtPos, horizontalDistance, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, fight, holdItem, isNotFound, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -233,6 +233,20 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   }
   if (Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.abs(Math.floor(at.y) - stand.feet.y) > 0) {
     throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
+  }
+  // Off the middle of the cell, the player's hitbox reaches into a side cell and the game refuses a block there
+  // (CANNOT_PLACE), and the block above it then has nothing to rest on (NO_SUPPORT): R2 and D1 on 12-14 each held
+  // pockets with one side open that way. Step to the middle first.
+  const sideCells = stand.fill.filter((c) => c.x !== stand.feet.x || c.z !== stand.feet.z);
+  if (sideCells.some((c) => touchesYou(c, at))) {
+    try {
+      await rt.body.pathTo({ x: stand.feet.x + 0.5, y: stand.feet.y, z: stand.feet.z + 0.5 }, { reachRadius: 0.15, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
+      await waitNavigation(rt, ctx, 6000);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    at = await rt.body.self();
+    ctx.log(`stepped to the middle of the stand (${at.x.toFixed(2)} ${at.z.toFixed(2)}) so that the sides can be walled`);
   }
 
   // Walls and roof, from the bottom up so that each block rests on one placed before it. On the open fortress
