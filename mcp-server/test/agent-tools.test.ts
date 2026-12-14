@@ -919,6 +919,27 @@ test("fight with no sword or axe swings the cheapest pickaxe, not a bare hand", 
   }
 });
 
+test("blaze_stand sneaks to the middle when the walker stops short of it", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 20 });
+    // the walker calls 0.31 off the middle "arrived", as the game's does
+    world.player.x = 0.1;
+    world.navNudge = { dx: -0.31, dz: 0 };
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    assert.doesNotMatch(out, /CANNOT_PLACE|could not fill/);
+    assert.ok(/netherrack/.test(world.blocks.get("-1,64,0") ?? ""), "the west side is walled");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {

@@ -331,6 +331,23 @@ export class FakeWorld implements Bridge {
       case "control.lookAt":
         this.looks.push({ x: a.x, y: a.y, z: a.z });
         return "ok";
+      case "control.setInput": {
+        // Holding forward: a sneaking step of up to 0.25 toward where the player last looked.
+        const look = this.looks[this.looks.length - 1];
+        if (a.forward && look) {
+          const dx = look.x - p.x;
+          const dz = look.z - p.z;
+          const d = Math.hypot(dx, dz);
+          const step = Math.min(d, 0.25);
+          if (d > 0) {
+            p.x += (dx / d) * step;
+            p.z += (dz / d) * step;
+          }
+        }
+        return "ok";
+      }
+      case "control.stop":
+        return "ok";
       case "interact.stopBreaking":
         return "ok";
       case "inventory.selectHotbar":

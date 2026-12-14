@@ -250,6 +250,21 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       if (!isNotFound(err)) throw err;
     }
     at = await rt.body.self();
+    // The walker counts anything within 0.6 of the target as arrived, so it does not move a player standing 0.3
+    // off the middle (D1 12-14 19:44 "stepped to the middle (166.19 -133.44)" three times, the side still open).
+    // Sneak toward the middle in short steps instead.
+    const mid = { x: stand.feet.x + 0.5, z: stand.feet.z + 0.5 };
+    for (let step = 0; step < 6 && sideCells.some((c) => touchesYou(c, at)); step++) {
+      const off = Math.hypot(at.x - mid.x, at.z - mid.z);
+      await rt.body.lookAt({ x: mid.x, y: stand.feet.y + 1.62, z: mid.z }).catch(() => undefined);
+      try {
+        await rt.body.setMovement({ forward: true, sneak: true });
+        await ctx.sleep(Math.min(400, Math.max(80, (off / 1.3) * 1000)));
+      } finally {
+        await rt.body.stopMovement().catch(() => undefined);
+      }
+      at = await rt.body.self();
+    }
     ctx.log(`stepped to the middle of the stand (${at.x.toFixed(2)} ${at.z.toFixed(2)}) so that the sides can be walled`);
   };
   if (sideCells.some((c) => touchesYou(c, at))) await toMiddle();

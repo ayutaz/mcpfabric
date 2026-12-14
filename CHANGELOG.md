@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `blaze_stand` sneaks to the middle of the stand in short steps when the walker stops short of it (the walker
+  calls anything within 0.6 of its target arrived).
 - `travel_to` stopped by a hard-hitting melee mob within 4 blocks (a wither skeleton) fights it there and walks on
   (three times at most) instead of ending the job.
 - With no sword or axe, fights swing a pickaxe (the cheapest first) instead of a bare hand.
