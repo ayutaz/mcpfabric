@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
+import { blazeStand } from "../src/agent/blaze.js";
 import { pickUpDrops } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -772,6 +773,28 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
     world.give("minecraft:stick", 4, 3);
     const out = await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 60, maxSeconds: 30, waitSeconds: 20 });
     assert.match(out, /only iron pickaxes: crafted a stone_pickaxe for the tunnel/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand holds a pocket that a blaze came into for the rest of the time", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -1.5, y: 64, z: 0.5, health: 1 });
+    const t0 = Date.now();
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 14, pocketWaitSeconds: 2 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "done", String(j.result));
+    assert.match(String(j.result), /1 killed/);
+    assert.match(String(j.result), /then held on/);
+    assert.ok(Date.now() - t0 >= 10_000, "held past the trial");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

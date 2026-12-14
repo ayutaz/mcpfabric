@@ -19,6 +19,8 @@ export interface BlazeStandOptions {
   minHealth?: number;
   /** Pockets tried so far in this job (a pocket that sees no blaze come close is moved). */
   round?: number;
+  /** How long a pocket is given before it is moved (s); tests shorten it. */
+  pocketWaitSeconds?: number;
 }
 
 /** kv key: where a blaze was last seen in the Nether ({x, y, z, at}). */
@@ -325,8 +327,15 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   await rt.body.lookAt({ x: cage.x + 0.5, y: cage.y + 0.5, z: cage.z + 0.5 }).catch(() => undefined);
   const before = await rods(rt);
   const total = opts.maxSeconds ?? 600;
-  const spend = pocket && round < POCKET_ROUNDS ? Math.min(total, POCKET_WAIT_S) : total;
-  const held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth });
+  const spend = pocket && round < POCKET_ROUNDS ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
+  let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth });
+  // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
+  // after the trial (12-14: ten jobs of about 100 s, 13 blazes killed, each job a new walk and a new pocket).
+  const rest = total - (Date.now() - started) / 1000;
+  if (spend < total && !/\b0 killed\b/.test(held) && /time limit/.test(held) && rest > 10) {
+    ctx.log(`a blaze came into reach: holding this pocket for the remaining ${Math.round(rest)}s`);
+    held = `${held}; then held on: ${await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: rest, minHealth })}`;
+  }
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;
   if (pocket && round < POCKET_ROUNDS && after === before && /\b0 killed\b/.test(held) && left > 30) {
