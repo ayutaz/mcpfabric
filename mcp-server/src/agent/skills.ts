@@ -2040,11 +2040,29 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let quietSince = 0;
   const summary = (why: string) =>
     `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}`;
+  let cornered = false;
   try {
     for (;;) {
       ctx.checkpoint();
       if (Date.now() > deadline) return summary("time limit");
-      const self = await vitals(rt, minHealth);
+      let self: SelfState;
+      try {
+        self = await vitals(rt, minHealth);
+      } catch (err) {
+        // Low, with a monster that strikes in melee at arm's length: walking off is slower than its blows, and
+        // travel_to refuses to walk past it ("fight it first"). R2 (12-14 16:52) was stopped by both at health 8
+        // next to a wither skeleton and was killed nine seconds later without a swing. Fight on.
+        if (!(err instanceof JobFailure)) throw err;
+        const close = (await rt.body.entities(4, ["hostile"]).catch(() => [] as NearbyEntity[]))
+          .filter((m) => !/creeper|blaze|ghast/.test(m.type) && !PROVOKABLE.test(m.type) && (!types || types.includes(m.type)));
+        if (!close.length) {
+          if (cornered) return summary(`stopped at health ${(await rt.body.self()).health.toFixed(0)} once nothing was at arm's length any more (limit ${minHealth}) — eat or heal before going on`);
+          throw err;
+        }
+        self = await rt.body.self();
+        if (!cornered) ctx.log(`health ${self.health.toFixed(0)} with a ${shortId(close[0]!.type)} at arm's length: fighting on, walking off is slower than its blows`);
+        cornered = true;
+      }
       // A hunt for animals walks into raiders' range and keeps chasing cows while they shoot (R2 12-14 00:22: three
       // pillagers took a stone-armed player from 20 to 1 health inside one 25 s hunt, and it died running off).
       if (types && types.every((t) => ANIMAL.test(t) || FISH.test(t))) {

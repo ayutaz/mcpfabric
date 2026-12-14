@@ -829,6 +829,26 @@ test("blaze_stand steps back to the middle when it is pushed off it while the wa
   }
 });
 
+test("fight fights on at low health with a wither skeleton at arm's length", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:iron_sword", 1, 0);
+    world.player.health = 8;
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 0.5, health: 20 });
+    const out = await tool("fight", { types: ["wither_skeleton"], radius: 6, minHealth: 12, maxSeconds: 20, waitSeconds: 25 });
+    assert.match(out, /\[done\][\s\S]*nothing was at arm's length any more/);
+    assert.ok(!world.mobs.some((m) => m.uuid === "w1"), "the wither skeleton is dead");
+    // nothing close: the limit stops it as before
+    world.mobs.push({ uuid: "w2", type: "minecraft:wither_skeleton", x: 5.5, y: 64, z: 0.5, health: 20 });
+    assert.match(await tool("fight", { types: ["wither_skeleton"], radius: 8, minHealth: 12, maxSeconds: 20, waitSeconds: 25 }), /stopped for safety/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
