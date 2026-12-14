@@ -176,9 +176,30 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // Only a short walk, and never toward wither skeletons: R2 (12-13 19:56) walked 20 blocks across an open
     // fortress floor to a blaze 22 m off, with a wither skeleton 10 blocks from the stand, and died there 18 s after
     // the job started (health 18 to 0) — a death in the Nether sends the run back two hours.
-    const guards = (await rt.body.entities(24, ["hostile"]).catch(() => [] as { type: string; x: number; y: number; z: number }[])).filter((m) => /wither_skeleton|piglin_brute/.test(m.type));
+    const lookout = async () => (await rt.body.entities(32, ["hostile"]).catch(() => [] as { type: string; x: number; y: number; z: number }[])).filter((m) => /wither_skeleton|piglin_brute/.test(m.type));
+    let guards = await lookout();
+    const guardedAt = (b: { x: number; z: number }) => guards.some((g) => Math.hypot(g.x - b.x, g.z - b.z) <= 12);
+    // The nearest blaze with no wither skeleton by it, not only the nearest one: no spawner was ever found by the
+    // scans (walls hide it), and over 12-13 and 12-14 pockets where the player stood killed 5 blazes in 18 jobs
+    // (0 rods) while walking up to one killed 9 in 10 jobs (3 rods). Further than 16 m, a walk there first.
+    const pick = blazes.find((b) => !guardedAt(b));
+    if (pick && pick !== blazes[0]) blazes = [pick, ...blazes.filter((b) => b !== pick)];
+    if (pick && pick.distance > 16 && round === 1) {
+      ctx.log(`blaze at ${fmtPos(pick)} (${Math.round(pick.distance)} m off, no wither skeleton by it): going closer first`);
+      ctx.progress(`toward the blaze at ${fmtPos(pick)}`);
+      try {
+        await travel(rt, ctx, { x: Math.floor(pick.x), y: Math.floor(pick.y), z: Math.floor(pick.z) }, { reach: 10, minHealth });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        ctx.log(`could not get closer: ${err.message.slice(0, 120)}`);
+      }
+      guards = await lookout();
+      const again = await seen();
+      const free = again.find((b) => !guardedAt(b));
+      if (again.length) blazes = free ? [free, ...again.filter((b) => b !== free)] : again;
+    }
     const b0 = blazes[0]!;
-    const guarded = guards.some((g) => Math.hypot(g.x - b0.x, g.z - b0.z) <= 12);
+    const guarded = guardedAt(b0);
     if (b0.distance > 6 && (b0.distance > 16 || guarded)) {
       ctx.log(`not walking up to the blaze at ${fmtPos(b0)} (${b0.distance > 16 ? `${Math.round(b0.distance)} m off` : "wither skeletons by it"}): a pocket where I stand`);
     }

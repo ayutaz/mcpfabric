@@ -246,6 +246,17 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const guarded = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
     assert.match(guarded, /not walking up to the blaze at \d+ 65 1[23] \(wither skeletons by it\)/);
     await tool("job_cancel", {});
+    // a guarded blaze close, a free one further off: it goes for the free one (pockets far from blazes killed none)
+    world.mobs.length = 0;
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.push({ uuid: "b5", type: "minecraft:blaze", x: 0.5, y: 65, z: 10.5, health: 20 });
+    world.mobs.push({ uuid: "w5", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 12.5, health: 20 });
+    world.mobs.push({ uuid: "b6", type: "minecraft:blaze", x: 0.5, y: 65, z: -20.5, health: 20 });
+    const free = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 5 });
+    assert.match(free, /blaze at -?\d+ 65 -2[01] \(2[01] m off, no wither skeleton by it\): going closer first/);
+    assert.doesNotMatch(free, /not walking up to the blaze at \d+ 65 10/);
+    assert.ok(world.player.z < -5, `it went toward the free blaze (z ${world.player.z})`);
+    await tool("job_cancel", {});
     // none in sight now: back to where surroundings saw one
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 24.5, y: 65, z: 0.5, health: 20 });
