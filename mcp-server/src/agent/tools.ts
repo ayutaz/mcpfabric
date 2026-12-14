@@ -34,7 +34,7 @@ import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { bedLeftBehind, buildStructure, collect, containerItems, craft, digUp, explore, fight, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
+import { bedLeftBehind, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -108,7 +108,7 @@ async function startJob(
   wait: number | undefined,
   body: (ctx: JobContext) => Promise<string>,
 ): Promise<string> {
-  const run = PORTAL_JOBS.has(kind) ? body : stayInDimension(rt, body);
+  const run = digInWhenLow(rt, PORTAL_JOBS.has(kind) ? body : stayInDimension(rt, body));
   if (session.queueing) {
     const job = rt.jobs.queue(kind, summary, run, session.id);
     return job.state === "queued"
@@ -121,6 +121,27 @@ async function startJob(
 }
 
 const FOLLOW = "(poll job_status to follow it; job_cancel stops it)";
+
+/**
+ * A job stopped for safety (low health) with a monster at arm's length digs the player in before it ends, instead
+ * of leaving the player standing there while the model works out what to do (see digInFromMobs).
+ */
+function digInWhenLow(rt: AgentRuntime, run: (ctx: JobContext) => Promise<string>): (ctx: JobContext) => Promise<string> {
+  return async (ctx) => {
+    try {
+      const out = await run(ctx);
+      // fight ends "done" at low health once nothing is at arm's length: the monster a step off, about to come back
+      if (!/^stopped at health \d+ once nothing was at arm's length/.test(out)) return out;
+      const dug = await digInFromMobs(rt, ctx).catch(() => "");
+      return dug ? `${out}; ${dug}` : out;
+    } catch (err) {
+      if (!(err instanceof JobFailure) || !err.message.startsWith("stopped for safety: health")) throw err;
+      const dug = await digInFromMobs(rt, ctx).catch(() => "");
+      if (!dug) throw err;
+      throw new JobFailure(`${err.message}; ${dug}`);
+    }
+  };
+}
 
 /** Jobs that may take the player through a portal on purpose (travel_to a portal place). */
 const PORTAL_JOBS = new Set(["travel", "cast_portal"]);

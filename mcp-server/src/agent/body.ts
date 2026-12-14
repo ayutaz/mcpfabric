@@ -31,6 +31,10 @@ export interface SelfState extends Pos {
   selectedSlot: number;
   /** Lying in a bed (absent from older mods). */
   sleeping?: boolean;
+  /** What a client reflex is doing ("shelter_hold", "survival_flee", ...), null when none acts. */
+  reflex?: string | null;
+  /** How the last shelter reflex ended ("clear", "no_site", ...). */
+  reflexShelterResult?: string | null;
 }
 
 export interface InvItem {
@@ -175,6 +179,11 @@ export class Body {
 
   inventory(): Promise<Inventory> {
     return this.bridge.call("player.getInventory");
+  }
+
+  /** Start the client's shelter reflex here (dig three blocks down, seal the top): result "armed", "running", "off" or "dead". */
+  shelter(): Promise<{ result: string }> {
+    return this.bridge.call("control.shelter", {});
   }
 
   /** What is worn and held: mainHand, offHand, helmet, chest, legs, boots (each `{ empty: true }` or `{ id, count }`). */

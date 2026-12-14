@@ -74,6 +74,28 @@ export async function waitFor(ctx: JobContext, check: () => Promise<boolean>, ti
   return check();
 }
 
+/**
+ * Low on health with a monster at arm's length: dig in at once with the client's shelter reflex (three blocks down,
+ * the top sealed) and wait there until the monster has gone. 20 deaths to wither skeletons on 12-13 and 12-14: eight
+ * came seconds after a job ended "stopped for safety" (fight, blaze_stand) with the skeleton beside the player, and
+ * most others while the model looked around after one. "" when nothing is close or the reflex is off.
+ */
+export async function digInFromMobs(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const close = (await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/ghast/.test(m.type)).sort((a, b) => a.distance - b.distance);
+  if (!close.length) return "";
+  const before = await rt.body.self();
+  const r = (await rt.body.shelter().catch(() => ({ result: "error" }))).result;
+  if (r !== "armed" && r !== "running") return "";
+  const what = `a ${shortId(close[0]!.type)} ${Math.round(close[0]!.distance)} blocks off`;
+  const held = await waitFor(ctx, async () => (await rt.body.self()).reflex === "shelter_hold", 25_000, 500);
+  const sealed = await rt.body.self();
+  if (!held) return `with ${what} the shelter reflex could not dig in here (${sealed.reflexShelterResult ?? sealed.reflex ?? "ended"})`;
+  ctx.log(`health ${before.health.toFixed(0)} with ${what}: dug in at ${fmtPos(sealed)} and sealed the top`);
+  const gone = await waitFor(ctx, async () => !(await rt.body.self()).reflex, 90_000, 1000);
+  const now = await rt.body.self();
+  return `with ${what} the shelter reflex dug you in at ${fmtPos(sealed)} and sealed it (health ${before.health.toFixed(0)} → ${now.health.toFixed(0)}${gone ? "" : ", still holding there"}); eat to full, then dig_up and go on`;
+}
+
 /** Stop the job when health is low: the model should retreat or heal instead of pressing on. */
 export async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
   const s = await rt.body.self();

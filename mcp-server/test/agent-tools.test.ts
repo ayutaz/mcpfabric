@@ -828,6 +828,41 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
   }
 });
 
+test("a job stopped for safety with a monster at arm's length digs the player in", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:iron_sword", 1, 0);
+    world.player.health = 4;
+    world.mobs.push({ uuid: "ws", type: "minecraft:wither_skeleton", x: 1.5, y: 64, z: 0.5, health: 20 });
+    // the reflex off: the job ends as before
+    const off = await tool("travel_to", { x: 40, z: 0, minHealth: 6, waitSeconds: 20 });
+    assert.match(off, /\[failed\][\s\S]*stopped for safety: health 4\/20/);
+    assert.doesNotMatch(off, /dug you in/);
+    world.shelterReflex = "on";
+    const out = await tool("travel_to", { x: 40, z: 0, minHealth: 6, waitSeconds: 40 });
+    assert.match(out, /stopped for safety: health 4\/20[\s\S]*; with a wither_skeleton 1 blocks off the shelter reflex dug you in at -?\d+ 61 -?\d+ and sealed it \(health 4 → 4\); eat to full, then dig_up/);
+    assert.ok(world.calls.includes("shelter"));
+    // a fight that ends at low health once the skeleton is a step off: dug in too
+    world.reflex = null;
+    world.player.y = 64;
+    world.mobs.push({ uuid: "ws2", type: "minecraft:wither_skeleton", x: 1.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "ws3", type: "minecraft:wither_skeleton", x: 5.5, y: 64, z: 0.5, health: 20 });
+    const fought = await tool("fight", { types: ["wither_skeleton"], radius: 8, minHealth: 6, waitSeconds: 40 });
+    assert.match(fought, /stopped at health 4 once nothing was at arm's length[\s\S]*the shelter reflex dug you in/);
+    world.mobs.length = 0;
+    // nothing close: no digging in
+    world.reflex = null;
+    world.calls.length = 0;
+    const alone = await tool("travel_to", { x: 40, z: 0, minHealth: 6, waitSeconds: 20 });
+    assert.match(alone, /stopped for safety: health 4\/20/);
+    assert.ok(!world.calls.includes("shelter"), "no monster close: not dug in");
+  } finally {
+    h.rt.close();
+  }
+});
+
 test("blaze_stand holds a pocket that a blaze came into for the rest of the time", async () => {
   const h = setup();
   try {

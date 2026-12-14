@@ -34,6 +34,9 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
+  monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
+  and waits there until the monster has gone; the result says where and the health before and after.
 - `branch_mine` walks a dozen blocks away from water that blocks every side of the first step down (a river
   bank, a pond) and starts the staircase there, instead of failing "blocked on every side".
 - `blaze_stand` goes for the nearest blaze with no wither skeleton by it, walking closer first when it is

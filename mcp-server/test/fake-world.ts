@@ -82,6 +82,10 @@ export class FakeWorld implements Bridge {
   needsSupport = false;
   /** The player lies in a bed (player.getState `sleeping`). */
   sleeping = false;
+  /** The shelter reflex: "off" refuses it; else a request digs in 3 down, holds while a hostile is within 6, then ends. */
+  shelterReflex: "on" | "off" = "off";
+  reflex: string | null = null;
+  shelterResult: string | null = null;
   /** What info.capabilities reports as the mod's `reflexes` flag. */
   reflexes = false;
   private seq = 0;
@@ -96,6 +100,16 @@ export class FakeWorld implements Bridge {
   set(p: P, id: string): this {
     this.blocks.set(key(p), id);
     return this;
+  }
+
+  /** Sealed in, the hostiles around lose the player and wander off: the hold ends once none is within 6. */
+  private shelterTick(): string | null {
+    if (this.reflex !== "shelter_hold") return this.reflex;
+    const p = this.player;
+    this.mobs = this.mobs.filter((m) => !(m.type !== "minecraft:end_crystal" && Math.hypot(m.x - p.x, m.z - p.z) <= 6));
+    this.reflex = null;
+    this.shelterResult = "clear";
+    return "shelter_hold";
   }
 
   give(id: string, count: number, slot?: number): this {
@@ -168,7 +182,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping, reflex: this.shelterTick(), reflexShelterResult: this.shelterResult };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
@@ -373,6 +387,14 @@ export class FakeWorld implements Bridge {
         }
         this.using = true;
         return "ok";
+      }
+      case "control.shelter": {
+        if (this.shelterReflex === "off") return { result: "off" };
+        if (this.reflex) return { result: "running" };
+        p.y -= 3;
+        this.reflex = "shelter_hold";
+        this.calls.push("shelter");
+        return { result: "armed" };
       }
       case "control.stopUsing": {
         // Releasing a drawn bow: the arrow hits the nearest crystal that is not caged.
