@@ -1734,6 +1734,12 @@ export interface FightOptions {
    */
   hold?: boolean;
   /**
+   * With `hold`: called once health falls to `lowAt` (instead of eating out in the open); true when it dealt with
+   * it (blaze_stand seals its pocket's opening and heals inside). Not called again within 20 s.
+   */
+  onLow?: () => Promise<boolean>;
+  lowAt?: number;
+  /**
    * With none of `types` in range, explore this many frontier legs looking for them before giving up (animals
    * for food: in a real game the ones near spawn were all eaten and every hunt ended "no cow within 32").
    */
@@ -1856,6 +1862,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let ate = 0;
   let picked = 0;
   let lastHit = 0;
+  let lowAt = 0;
   const struck = new Map<string, number>(); // uuid -> when we last hit it
   const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
   const want = (m: NearbyEntity) =>
@@ -1875,6 +1882,14 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         struck.delete(uuid);
         if (Date.now() - at < 3000) kills++;
       } else if (Date.now() - at > 30_000) struck.delete(uuid);
+    }
+    if (opts.onLow && self.health <= (opts.lowAt ?? minHealth) && Date.now() - lowAt > 20_000) {
+      lowAt = Date.now();
+      await lower();
+      if (await opts.onLow()) {
+        ({ weapon, cooldown } = await equipWeapon(rt));
+        continue;
+      }
     }
     const hungry = self.food <= 14 || (self.health < 14 && self.food < 20);
     if (self.health <= minHealth || (hungry && near.length === 0)) {

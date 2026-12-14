@@ -12,7 +12,7 @@ import type { BlockProbe } from "./body.js";
 import { fmtPos, horizontalDistance, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -42,6 +42,8 @@ export async function noteBlazes(rt: AgentRuntime, dimension: string, mobs: { ty
 const POCKET_WAIT_S = 90;
 /** Pockets at most in one job. */
 const POCKET_ROUNDS = 3;
+/** How long a hurt player heals in its closed pocket before it opens it again (s). */
+const HEAL_IN_S = 90;
 
 const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
 const DANGER = /lava|fire|magma|soul_sand_fire/;
@@ -318,8 +320,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   if (missed.length) ctx.log(`could not fill ${missed.length}: ${missed.slice(0, 3).join(", ")}`);
 
   // The opening toward the cage: rock left there hides the blazes from the stand, and the stand from them.
-  for (const h of [0, 1]) {
-    const gap = { x: stand.feet.x + stand.face[0], y: stand.feet.y + h, z: stand.feet.z + stand.face[1] };
+  const gaps = [0, 1].map((h) => ({ x: stand.feet.x + stand.face[0], y: stand.feet.y + h, z: stand.feet.z + stand.face[1] }));
+  for (const gap of gaps) {
     const [b] = await rt.body.blocks([gap], { tool: true });
     if (!b || !b.loaded || b.air || (b.height ?? 1) === 0) continue;
     if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
@@ -337,13 +339,44 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const before = await rods(rt);
   const total = opts.maxSeconds ?? 600;
   const spend = pocket && round < POCKET_ROUNDS ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
-  let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth });
+  // Hurt in the stand: close its opening and heal inside, then open it again. Eating out in the opening, or leaving
+  // for a hole dug elsewhere, is how the blaze hunt died: 10 of the 12-14 deaths were blaze fire, two of them
+  // while the heal dug a hole ten seconds long with a blaze five blocks away.
+  const onLow = async (): Promise<boolean> => {
+    let shut = 0;
+    for (const gap of gaps) if ((await place(gap)) === "ok") shut++;
+    if (shut < gaps.length) return false;
+    const low = (await rt.body.self()).health;
+    ctx.log(`health ${low.toFixed(0)}: closed the opening to heal inside`);
+    const until = Date.now() + HEAL_IN_S * 1000;
+    while (Date.now() < until) {
+      ctx.checkpoint();
+      const me = await rt.body.self();
+      if (me.health >= 18) break;
+      if (me.food < 20 && (await eatBest(rt, ctx))) continue;
+      if (me.food < 18) break; // nothing left to eat: health will not come back here
+      await ctx.sleep(1000);
+    }
+    const now = (await rt.body.self()).health;
+    for (const gap of gaps) {
+      const [b] = await rt.body.blocks([gap], { tool: true });
+      if (!b || b.air) continue;
+      if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+      await rt.body.lookAt(centerOf(gap)).catch(() => undefined);
+      await rt.body.breakBlock(gap).catch(() => undefined);
+      await waitFor(ctx, async () => !!(await rt.body.blocks([gap]))[0]?.air, 5000);
+    }
+    ctx.log(`healed from ${low.toFixed(0)} to ${now.toFixed(0)} inside: opened it again`);
+    return now > low;
+  };
+  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10) };
+  let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
   // after the trial (12-14: ten jobs of about 100 s, 13 blazes killed, each job a new walk and a new pocket).
   const rest = total - (Date.now() - started) / 1000;
   if (spend < total && !/\b0 killed\b/.test(held) && /time limit/.test(held) && rest > 10) {
     ctx.log(`a blaze came into reach: holding this pocket for the remaining ${Math.round(rest)}s`);
-    held = `${held}; then held on: ${await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: rest, minHealth })}`;
+    held = `${held}; then held on: ${await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: rest, minHealth, ...hurt })}`;
   }
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;

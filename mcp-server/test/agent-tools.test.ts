@@ -869,6 +869,37 @@ test("travel_to a remembered portal goes on at low health (a retreat)", async ()
   }
 });
 
+test("blaze_stand closes its opening to heal inside when hurt, then opens it again", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:cooked_beef", 3, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
+    world.player.health = 9;
+    world.player.food = 14;
+    // health comes back with a full food bar, but only with the opening closed (else a fireball takes it again)
+    let sealedSeen = false;
+    const regen = setInterval(() => {
+      const shut = /netherrack/.test(world.blocks.get("-1,64,0") ?? "") && /netherrack/.test(world.blocks.get("-1,65,0") ?? "");
+      if (shut) sealedSeen = true;
+      if (shut && world.player.food >= 18) world.player.health = Math.min(20, world.player.health + 3);
+    }, 100);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 12, pocketWaitSeconds: 12 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(regen);
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "done", String(j.result));
+    assert.ok(sealedSeen, "the opening was closed");
+    assert.ok(world.player.health >= 18, `healed (${world.player.health})`);
+    assert.ok(!world.blocks.get("-1,64,0") || /air/.test(world.blocks.get("-1,64,0")!), "opened again");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
