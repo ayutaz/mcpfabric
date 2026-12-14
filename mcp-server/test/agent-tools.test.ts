@@ -910,7 +910,29 @@ test("blaze_stand holds a pocket that a blaze came into for the rest of the time
     assert.equal(j.state, "done", String(j.result));
     assert.match(String(j.result), /1 killed/);
     assert.match(String(j.result), /then held on/);
-    assert.ok(Date.now() - t0 >= 10_000, "held past the trial");
+    assert.ok(Date.now() - t0 >= 4_000, "held past the trial");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand moves on from a pocket once the blazes stop coming, keeping what it got", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -1.5, y: 64, z: 0.5, health: 1 });
+    const t0 = Date.now();
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 60, pocketWaitSeconds: 2 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "done", String(j.result));
+    assert.ok(j.log.some((l) => /no blaze came into reach in 2s any more: moving the pocket closer \(2\/3\)/.test(l)), j.log.join("\n"));
+    assert.match(String(j.result), /1 killed[\s\S]*then held on: [\s\S]*0 killed[\s\S]*then no closer pocket/);
+    assert.ok(Date.now() - t0 < 20_000, "not the whole 60 s in an empty pocket");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

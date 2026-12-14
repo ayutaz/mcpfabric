@@ -407,18 +407,35 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   };
   const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10) };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
+  let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
   // after the trial (12-14: ten jobs of about 100 s, 13 blazes killed, each job a new walk and a new pocket).
-  const rest = total - (Date.now() - started) / 1000;
+  // In spans of the trial's length, while blazes keep coming: R2 (12-15 07:52) killed one in the trial and then
+  // waited the other 506 s with none in reach.
+  let rest = total - (Date.now() - started) / 1000;
   if (spend < total && !/\b0 killed\b/.test(held) && /time limit/.test(held) && rest > 10) {
     ctx.log(`a blaze came into reach: holding this pocket for the remaining ${Math.round(rest)}s`);
-    held = `${held}; then held on: ${await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: rest, minHealth, ...hurt })}`;
+    const span = Math.max(spend, opts.pocketWaitSeconds ?? POCKET_WAIT_S);
+    while (rest > 10) {
+      last = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: Math.min(rest, span), minHealth, ...hurt });
+      held = `${held}; then held on: ${last}`;
+      rest = total - (Date.now() - started) / 1000;
+      if (/\b0 killed\b/.test(last) || !/time limit/.test(last)) break;
+    }
   }
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;
-  if (pocket && round < POCKET_ROUNDS && after === before && /\b0 killed\b/.test(held) && left > 30) {
-    ctx.log(`no blaze came into reach in ${spend}s: moving the pocket closer (${round + 1}/${POCKET_ROUNDS})`);
-    return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
+  const quiet = last === held ? after === before && /\b0 killed\b/.test(held) : /\b0 killed\b/.test(last) && /time limit/.test(last);
+  if (pocket && round < POCKET_ROUNDS && quiet && left > 30) {
+    ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: moving the pocket closer (${round + 1}/${POCKET_ROUNDS})`);
+    if (last === held) return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
+    // the rods this pocket gave stay counted: a failure of the next one ends the job with them
+    const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 }).catch((err) => {
+      if (!(err instanceof JobFailure)) throw err;
+      return `no closer pocket (${err.message.slice(0, 160)})`;
+    });
+    const got = (await rods(rt)) - before;
+    return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the stand at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   }
   return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${after >= 7 ? "; you have the 7 rods" : ""}`;
 }
