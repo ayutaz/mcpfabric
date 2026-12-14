@@ -533,7 +533,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     Object.assign(world.player, { x: 120.5, y: 64, z: 0.5 });
     for (const x of [109, 110, 111, 112]) world.set({ x, y: 62, z: 1 }, "minecraft:iron_ore").set({ x, y: 61, z: 1 }, "minecraft:iron_ore");
     const bank = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 58, direction: "east", maxSeconds: 45, waitSeconds: 50 });
-    assert.match(bank, /water on every side of the first step: walking away from it to/);
+    assert.match(bank, /water on every side of the step: walking off to/);
     assert.doesNotMatch(bank, /blocked on every side/);
     assert.ok(world.player.x < 115, `the staircase started away from the water (x ${world.player.x})`);
   },
@@ -822,6 +822,26 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
     world.give("minecraft:stick", 4, 3);
     const out = await tool("branch_mine", { ores: ["gold_ore"], count: 1, y: 60, maxSeconds: 30, waitSeconds: 20 });
     assert.match(out, /only iron pickaxes: crafted a stone_pickaxe for the tunnel/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("branch_mine walks off a pillar over a cave to start its staircase on ground", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    // the player on a lone column, a drop with nothing to set a block against on every side; ground 12 blocks east
+    for (let y = 50; y <= 63; y++) world.set({ x: 300, y, z: 0 }, "minecraft:stone");
+    for (let x = 310; x <= 330; x++) for (let z = -5; z <= 5; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    for (const x of [313, 314, 315]) world.set({ x, y: 62, z: 1 }, "minecraft:iron_ore");
+    Object.assign(world.player, { x: 300.5, y: 64, z: 0.5 });
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 58, direction: "east", maxSeconds: 40, waitSeconds: 50 });
+    assert.match(out, /a drop on every side of the step: walking off to 312 64 0 to start the staircase there/, out);
+    assert.match(out, /\[done\]/, out);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

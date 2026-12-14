@@ -765,17 +765,26 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (opts.stopAtLava && lavaMet) return lavaAhead();
     dirIdx = (dirIdx + 1) % 4;
     if (++blocked >= 4) {
-      // Water on every side before the first step down: 26 of the 58 jobs that ended "blocked on every side" on the
-      // tunnel had turned from water (a river bank, a pond, a flooded cave mouth), 34 of them 0 blocks down. Walk a
-      // dozen blocks away from the water and start the staircase there.
-      const wet = notes.slice(notesAt).map((n) => /turned from water\S* at (-?\d+) (-?\d+) (-?\d+)/.exec(n)).filter((m): m is RegExpExecArray => !!m);
-      if (down === 0 && moved < 2 && wet.length) {
+      // Water or a drop into a cave on every side of the step: 26 of the 58 jobs that ended "blocked on every side"
+      // on the tunnel had turned from water (a river bank, a pond, a flooded cave mouth) and 18 from drops with no
+      // block to set against (the ground over a cave; R2 12-15 03:13, twice at the same spot), most of them within
+      // the first few steps. Walk a dozen blocks off (away from the water, else straight on) and start there.
+      const seen = notes.slice(notesAt).map((n) => /(?:turned from water\S*|a drop under) (?:at )?(-?\d+) (-?\d+) (-?\d+)/.exec(n)).filter((m): m is RegExpExecArray => !!m);
+      if (down <= 6 && moved < 2 && seen.length) {
         moved++;
-        const wx = wet.reduce((t, m) => t + Number(m[1]), 0) / wet.length - feet.x;
-        const wz = wet.reduce((t, m) => t + Number(m[3]), 0) / wet.length - feet.z;
-        const len = Math.hypot(wx, wz) || 1;
+        const wet = seen.filter((m) => m[0].startsWith("turned from water"));
+        const from = wet.length ? wet : seen;
+        let wx = from.reduce((t, m) => t + Number(m[1]), 0) / from.length - feet.x;
+        let wz = from.reduce((t, m) => t + Number(m[3]), 0) / from.length - feet.z;
+        if (Math.hypot(wx, wz) < 0.5) {
+          // all round alike: on in the way the staircase faced (turned by one for a second try)
+          const d = DIRS[ORDER[(dirIdx + moved - 1) % 4]!]!;
+          wx = -d.x;
+          wz = -d.z;
+        }
+        const len = Math.hypot(wx, wz);
         const to = { x: Math.round(feet.x - (wx / len) * 12), y: feet.y, z: Math.round(feet.z - (wz / len) * 12) };
-      ctx.log(`water on every side of the first step: walking away from it to ${fmtPos(to)} to start the staircase there`);
+        ctx.log(`${wet.length ? "water" : "a drop"} on every side of the step: walking off to ${fmtPos(to)} to start the staircase there`);
         try {
           await travel(rt, ctx, to, { reach: 3, allowSwim: false });
         } catch (err) {

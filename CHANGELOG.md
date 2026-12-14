@@ -39,8 +39,9 @@ All notable changes to this project are documented here. The format is based on
 - A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
   monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
   and waits there until the monster has gone; the result says where and the health before and after.
-- `branch_mine` walks a dozen blocks away from water that blocks every side of the first step down (a river
-  bank, a pond) and starts the staircase there, instead of failing "blocked on every side".
+- `branch_mine` walks a dozen blocks off when water or a drop into a cave blocks every side of a step in the
+  first few blocks down (a river bank, a pond, the ground over a cave) and starts the staircase there, instead of
+  failing "blocked on every side".
 - `blaze_stand` goes for the nearest blaze with no wither skeleton by it, walking closer first when it is
   more than 16 m off, instead of walling in a pocket far from the only (guarded or distant) nearest one.
 - The shelter reflex sneaks the last step onto a site the walker stopped a block short of, instead of giving
