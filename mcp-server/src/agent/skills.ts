@@ -1008,8 +1008,14 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
       }
       if (drops.length === 0) await ctx.sleep(250);
     }
+    // The ore's drop before the stone around it: R2 (12-14) broke 17 iron ores in three branch_mine jobs and came
+    // away with 8 raw iron, walking to whichever drop came first and counting any item picked up as success.
+    const junk = (e: NearbyEntity): number => (e.item && (JUNK.test(e.item.id) || BULK.test(e.item.id)) ? 1 : 0);
+    drops.sort((a, b) => junk(a) - junk(b) || a.distance - b.distance);
     const drop = drops[0];
     if (!drop) return got;
+    const want = drop.item?.id;
+    const had = want ? ((await rt.body.itemCounts())[want] ?? 0) : 0;
     try {
       await rt.body.pathTo({ x: Math.floor(drop.x), y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) }, {
         reachRadius: 0.5,
@@ -1023,7 +1029,10 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
       if (!isNotFound(err)) throw err;
     }
     // Fresh drops cannot be picked up for 10 ticks; wait until the inventory actually grows.
-    if (await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, 1500, 250)) {
+    if (await waitFor(ctx, async () => {
+      const now = await rt.body.itemCounts();
+      return want ? (now[want] ?? 0) > had : totalItems(now) > carried;
+    }, 1500, 250)) {
       got = true;
       carried = totalItems(await rt.body.itemCounts());
     }

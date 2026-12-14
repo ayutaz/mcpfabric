@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
+import { pickUpDrops } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 function setup(world = new FakeWorld()) {
@@ -1339,6 +1340,25 @@ test("a hunt turns away from a heading the map shows over water", async () => {
     assert.match(out, /leg 1: the map shows water that way, turning/);
     const leg = world.paths.at(-1)!;
     assert.ok(Math.abs(Number(leg.z)) > 20, `walked away from the sea (${JSON.stringify(leg)})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("pickUpDrops walks to the ore's drop before the stone lying around it", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    // stone from the digging, nearer than the ore's drop and listed first
+    for (const [x, z] of [[1, 1], [2, -1], [1, -1]]) world.drops.push({ uuid: `c${x}${z}`, id: "minecraft:cobblestone", count: 1, x: x + 0.5, y: 64, z: z + 0.5 });
+    world.drops.push({ uuid: "iron", id: "minecraft:raw_iron", count: 1, x: 3.5, y: 64, z: 0.5 });
+    const job = rt.jobs.start("pick", "pick up", async (ctx) => String(await pickUpDrops(rt, ctx, [{ x: 2, y: 64, z: 0 }], 1, 1)));
+    for (let i = 0; i < 100 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(rt.jobs.get(job.id)!.state, "done");
+    assert.ok(world.slots.size > 1 && [...world.slots.values()].some((it) => it.id === "minecraft:raw_iron"), "the raw iron was picked up");
+    assert.equal(world.drops.filter((d) => d.id === "minecraft:cobblestone").length, 3);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

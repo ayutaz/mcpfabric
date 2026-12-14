@@ -360,7 +360,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       }
     }
     if (mined.length > 0) {
-      await pickUpDrops(rt, ctx, mined, carried, 4);
+      await pickUpDrops(rt, ctx, mined, carried, Math.max(4, mined.length + 2));
       const back = await walkTo(feet);
       if (!back) ctx.log(`could not step back to the tunnel at ${fmtPos(feet)}`);
     }
