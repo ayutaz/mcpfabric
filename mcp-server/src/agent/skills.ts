@@ -2074,13 +2074,23 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         // drop is never reached (12-13, D1: eight "fetching blaze_rod" in a row from the stand, 0 rods).
         const id = drop.item!.id;
         const had = (await rt.body.itemCounts())[id] ?? 0;
-        let walked = true;
-        await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8, allowPillar: false }).catch(() => {
-          walked = false;
-        });
-        if (walked) await waitNavigation(rt, ctx, 12_000);
-        await ctx.sleep(400);
-        const got = ((await rt.body.itemCounts())[id] ?? 0) - had;
+        const fetch = async (allowPillar: boolean): Promise<number> => {
+          let walked = true;
+          await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8, allowPillar }).catch(() => {
+            walked = false;
+          });
+          if (walked) await waitNavigation(rt, ctx, 12_000);
+          await ctx.sleep(400);
+          return ((await rt.body.itemCounts())[id] ?? 0) - had;
+        };
+        let got = await fetch(false);
+        // A rod on a step above the stand (the spawner's platform, a ledge of the bridge): seven of the "could not
+        // reach" rods of 12-14 and 12-15 lay one to three blocks up, and 11 blazes killed from stands left 1 rod.
+        // Climb to it with a block or two under the feet.
+        if (got <= 0 && drop.y > spot.y + 0.9) {
+          ctx.log(`the ${shortId(id)} at ${fmtPos(drop)} is ${Math.round(drop.y - spot.y)} up: climbing to it`);
+          got = await fetch(true);
+        }
         if (got > 0) picked += got;
         else {
           unreachable.add(drop.uuid);

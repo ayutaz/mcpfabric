@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format is based on
 - A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
   monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
   and waits there until the monster has gone; the result says where and the health before and after.
+- `fight` with `hold` climbs (with a block or two under the feet) to a blaze rod or pearl that fell one to three
+  blocks above the stand, such as on the spawner's platform, when the plain walk cannot get there.
 - `branch_mine` walks a dozen blocks off when water or a drop into a cave blocks every side of a step in the
   first few blocks down (a river bank, a pond, the ground over a cave) and starts the staircase there, instead of
   failing "blocked on every side".

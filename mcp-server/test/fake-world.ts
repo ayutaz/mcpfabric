@@ -79,6 +79,8 @@ export class FakeWorld implements Bridge {
   noPathDown = false;
   /** nav.pathTo finds no path to a goal more than one block above the player. */
   noPathUp = false;
+  /** With noPathUp: a path that may pillar (allowPillar true) still gets there. */
+  pillarUp = false;
   /** interact.placeAt needs a block next to the cell to set it against, as in the game. */
   needsSupport = false;
   /** The player lies in a bed (player.getState `sleeping`). */
@@ -246,7 +248,7 @@ export class FakeWorld implements Bridge {
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.needsDig.has(key(target)) && !a.allowDig) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
-        if (this.noPathUp && a.y > p.y + 1) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.noPathUp && a.y > p.y + 1 && !(this.pillarUp && a.allowPillar === true)) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.navFail) {
           this.navState = this.navFail;
           return { started: true, pathLength: 5 };

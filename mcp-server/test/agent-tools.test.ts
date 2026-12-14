@@ -387,6 +387,18 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(ledge, /could not reach the blaze_rod at [34] 64 [01]/);
     world.unreachable.clear();
     world.drops.length = 0;
+    // a rod on the spawner's platform, two blocks above the stand: climbed to with a block under the feet
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.noPathUp = true;
+    world.pillarUp = true;
+    world.drops.push({ uuid: "rod3", id: "minecraft:blaze_rod", count: 1, x: 2.5, y: 66, z: 1.5 });
+    const rods = world.count("minecraft:blaze_rod");
+    const up = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 6, waitSeconds: 30 });
+    assert.match(up, /the blaze_rod at [23] 66 [12] is 2 up: climbing to it/, up);
+    assert.equal(world.count("minecraft:blaze_rod"), rods + 1, up);
+    world.noPathUp = false;
+    world.pillarUp = false;
+    world.drops.length = 0;
     // a plain fight with a blaze about holds the spot too: no path toward the blaze out of reach
     world.mobs.length = 0;
     world.mobs.push({ uuid: "b3", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
