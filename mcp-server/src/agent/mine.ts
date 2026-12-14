@@ -377,23 +377,25 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
   /** The walker digs its way onto `cell`; true when the player stands there with the step's cells open. */
   const digTo = async (cell: Pos, cells: Pos[]): Promise<boolean> => {
+    const from = await rt.body.self();
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: false, allowSwim: false });
     } catch {
       return false;
     }
-    if (!(await arrive(cell, 22_000))) return false;
+    if (!(await arrive(cell, 22_000, from))) return false;
     const open = await rt.body.blocks(cells);
     return open.every((b) => b.air || (b.height ?? 1) === 0);
   };
 
   const walkTo = async (cell: Pos): Promise<boolean> => {
+    const from = await rt.body.self();
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false });
     } catch {
       return at(cell);
     }
-    return arrive(cell, 17_000);
+    return arrive(cell, 17_000, from);
   };
 
   /**
@@ -401,11 +403,26 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    * ~10 s a step in a real game (13 s a step in all): short of its 0.5 reach radius it never ends "reached", and
    * the wait only gave up after 8 s without progress.
    */
-  const arrive = async (cell: Pos, timeoutMs: number): Promise<boolean> => {
+  const arrive = async (cell: Pos, timeoutMs: number, from: Pos): Promise<boolean> => {
     const deadline = Date.now() + timeoutMs;
+    const off = (q: { x: number; z: number }): number => Math.hypot(q.x - (cell.x + 0.5), q.z - (cell.z + 0.5));
+    // The next step is a block or two away. A walker that cannot dig straight there walks around instead: R2 (12-14
+    // 08:47) ended up 27 and then 41 blocks from its staircase, and every cell after that was out of reach.
+    const far = Math.max(off(from), 1.5) + 3;
     for (let poll = 0; ; poll++) {
       await guard.check();
       const s = await rt.body.self();
+      if (off(s) > far) {
+        await rt.body.navStop().catch(() => undefined);
+        ctx.log(`the walker went around (to ${fmtPos(s)}) instead of digging to ${fmtPos(cell)}: stopped it and went back`);
+        try {
+          await rt.body.pathTo({ x: Math.floor(from.x) + 0.5, y: Math.floor(from.y), z: Math.floor(from.z) + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false });
+          await waitFor(ctx, async () => !(await rt.body.navStatus()).active, 8000);
+        } catch {
+          // stay: the next step digs from here or reports where the player is
+        }
+        return false;
+      }
       // A dig can take 20 s: watch the health and the mobs while it runs, not only between steps.
       if (s.health <= minHealth) {
         await rt.body.navStop().catch(() => undefined);

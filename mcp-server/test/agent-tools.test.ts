@@ -861,6 +861,33 @@ test("branch_mine for gold crafts another stone pickaxe when the digging one bre
   }
 });
 
+test("branch_mine stops a walker that goes around instead of digging to the next step", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 5, y: 57, z: 7 }, "minecraft:iron_ore").set({ x: 5, y: 58, z: 7 }, "minecraft:iron_ore");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1);
+    let reads = 0;
+    world.onBlocks = () => {
+      if (++reads === 6) world.navDetour = { dx: 20, dz: 15 };
+    };
+    const t0 = Date.now();
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", waitSeconds: 50 });
+    world.onBlocks = undefined;
+    // the log keeps only its last lines: the walk back is the sign
+    assert.ok(world.paths.some((q) => (q as { timeoutSeconds?: number }).timeoutSeconds === 8), "walked back after the detour");
+    assert.equal(world.navDetour, undefined);
+    assert.match(out, /\[done\]/);
+    assert.ok(Date.now() - t0 < 30_000, "no 17 s wait for the walker");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job stops when the player goes through a portal", async () => {
   const h = setup();
   try {

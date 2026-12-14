@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `branch_mine` stops the walker when it walks around instead of digging to the next step (more than 3 blocks
+  off), and goes back to the tunnel; the player had ended up 27 and 41 blocks from its staircase.
 - `blaze_stand` agent tool (job): at a fortress blaze spawner it picks a stand two blocks from the cage, walks or
   digs into it, fills the closed sides and the roof with blocks from the inventory, digs the opening toward the
   cage and holds there, hitting the blazes that come into reach and picking up their rods. It reports the rods it

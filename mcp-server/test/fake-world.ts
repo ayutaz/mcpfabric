@@ -50,6 +50,8 @@ export class FakeWorld implements Bridge {
   onBlocks: (() => void) | undefined;
   /** Added to where a walk to stand on a cell ends (a step short or past it). */
   navNudge: { dx: number; dz: number } | undefined;
+  /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
+  navDetour: { dx: number; dz: number } | undefined;
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
   /** Hostile mobs around the player. */
@@ -236,6 +238,12 @@ export class FakeWorld implements Bridge {
           p.x += this.navNudge.dx;
           p.z += this.navNudge.dz;
         }
+        if (onTop && this.navDetour) {
+          p.x += this.navDetour.dx;
+          p.z += this.navDetour.dz;
+          this.navDetour = undefined;
+          this.navState = "moving";
+        }
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {
           if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8) {
@@ -246,7 +254,7 @@ export class FakeWorld implements Bridge {
         return { started: true, pathLength: 5 };
       }
       case "nav.status":
-        return { active: false, state: this.navState };
+        return { active: this.navState === "moving", state: this.navState };
       case "nav.stop":
         this.navState = "stopped";
         return "ok";
