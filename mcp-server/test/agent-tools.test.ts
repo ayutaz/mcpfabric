@@ -527,6 +527,15 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(!world.calls.includes("attack:cr"), "the creeper was not hit");
     world.mobs = world.mobs.filter((m) => m.uuid !== "cr");
     assert.ok([...world.slots].some(([slot, it]) => slot < 9 && it.id === "minecraft:stone_pickaxe"), "the stone pickaxe stays in the hotbar");
+    // water on every side of the first step (a river bank): it walks away from the water and starts there
+    for (let x = 100; x <= 140; x++) for (let z = -10; z <= 10; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    for (const [x, z] of [[122, 0], [121, 1], [121, -1], [118, 0]]) world.set({ x, y: 64, z }, "minecraft:water");
+    Object.assign(world.player, { x: 120.5, y: 64, z: 0.5 });
+    for (const x of [109, 110, 111, 112]) world.set({ x, y: 62, z: 1 }, "minecraft:iron_ore").set({ x, y: 61, z: 1 }, "minecraft:iron_ore");
+    const bank = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 58, direction: "east", maxSeconds: 45, waitSeconds: 50 });
+    assert.match(bank, /water on every side of the first step: walking away from it to/);
+    assert.doesNotMatch(bank, /blocked on every side/);
+    assert.ok(world.player.x < 115, `the staircase started away from the water (x ${world.player.x})`);
   },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);

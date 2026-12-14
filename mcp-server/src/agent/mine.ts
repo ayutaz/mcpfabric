@@ -735,6 +735,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
   // Down to the level, as a staircase.
   let blocked = 0;
+  let moved = 0;
+  let notesAt = notes.length;
   while (feet.y > level) {
     ctx.checkpoint();
     // Ore the staircase opened counts too: on 12-12 a job broke 10/10 on the way down, went on down and ended
@@ -762,7 +764,31 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     }
     if (opts.stopAtLava && lavaMet) return lavaAhead();
     dirIdx = (dirIdx + 1) % 4;
-    if (++blocked >= 4) throw new JobFailure(await summary(`blocked on every side on the way down${await whereIs()}`));
+    if (++blocked >= 4) {
+      // Water on every side before the first step down: 26 of the 58 jobs that ended "blocked on every side" on the
+      // tunnel had turned from water (a river bank, a pond, a flooded cave mouth), 34 of them 0 blocks down. Walk a
+      // dozen blocks away from the water and start the staircase there.
+      const wet = notes.slice(notesAt).map((n) => /turned from water\S* at (-?\d+) (-?\d+) (-?\d+)/.exec(n)).filter((m): m is RegExpExecArray => !!m);
+      if (down === 0 && moved < 2 && wet.length) {
+        moved++;
+        const wx = wet.reduce((t, m) => t + Number(m[1]), 0) / wet.length - feet.x;
+        const wz = wet.reduce((t, m) => t + Number(m[3]), 0) / wet.length - feet.z;
+        const len = Math.hypot(wx, wz) || 1;
+        const to = { x: Math.round(feet.x - (wx / len) * 12), y: feet.y, z: Math.round(feet.z - (wz / len) * 12) };
+      ctx.log(`water on every side of the first step: walking away from it to ${fmtPos(to)} to start the staircase there`);
+        try {
+          await travel(rt, ctx, to, { reach: 3, allowSwim: false });
+        } catch (err) {
+          if (!(err instanceof JobFailure)) throw err;
+        }
+        const s = await rt.body.self();
+        feet = { x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) };
+        blocked = 0;
+        notesAt = notes.length;
+        continue;
+      }
+      throw new JobFailure(await summary(`blocked on every side on the way down${await whereIs()}`));
+    }
   }
   if (opts.descendOnly) return summary("down");
 
