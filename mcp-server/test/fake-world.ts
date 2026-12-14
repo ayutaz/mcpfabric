@@ -52,6 +52,9 @@ export class FakeWorld implements Bridge {
   navNudge: { dx: number; dz: number } | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
   navDetour: { dx: number; dz: number } | undefined;
+  /** The first placeAt calls at each cell find the sword in hand (the guard reflex took it up). */
+  swordBeforePlace = 0;
+  private swordSeen = new Map<string, number>();
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
   /** Hostile mobs around the player. */
@@ -383,6 +386,11 @@ export class FakeWorld implements Bridge {
         return { result: "SUCCESS" };
       }
       case "interact.placeAt": {
+        const tries = (this.swordSeen.get(key(a as P)) ?? 0) + 1;
+        this.swordSeen.set(key(a as P), tries);
+        if (tries <= this.swordBeforePlace) {
+          throw new BridgeError({ code: "bad_request", message: "The main hand holds no block; select the item first." });
+        }
         const held = this.slots.get(p.selected);
         if (!held) throw new BridgeError({ code: "bad_request", message: "The main hand holds no block" });
         if (Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - (p.y + 1.62), a.z + 0.5 - p.z) > 5.5) return { result: "OUT_OF_REACH", placed: false };

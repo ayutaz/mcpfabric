@@ -247,8 +247,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const inv2 = await rt.body.inventory();
     const item = [...inv2.hotbar, ...inv2.main].find((s) => WALL_BLOCK.test(s.id));
     if (!item) return "no blocks left";
-    await holdItem(rt, item.id);
-    const r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
+    // The guard reflex takes the sword up when a blaze comes close, between holding the block and the click
+    // (R2 12-13, D1 12-13/12-14: "The main hand holds no block", and the pocket stayed open): hold it again.
+    let r: { result: string; placed?: boolean | null } = { result: "", placed: false };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await holdItem(rt, item.id);
+      r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
+      if (!/holds no block/i.test(r.result)) break;
+    }
     if (/success|consume/i.test(r.result) || r.placed) {
       placed++;
       return "ok";

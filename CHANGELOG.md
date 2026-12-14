@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `blaze_stand` holds the block again when the guard reflex has taken the sword up before the click, instead of
+  leaving that side of the pocket open.
 - Picking up drops after mining walks to the ore's drop before the stone lying around it, and counts a walk as
   done only when that item was picked up; `branch_mine` walks to each drop of a vein.
 - `branch_mine` stops the walker when it walks around instead of digging to the next step (more than 3 blocks

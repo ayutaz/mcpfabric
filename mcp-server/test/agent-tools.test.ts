@@ -788,6 +788,8 @@ test("blaze_stand walls a pocket in on a bridge with nothing beside it", async (
     for (let x = -6; x <= 6; x++) world.set({ x, y: 63, z: 0 }, "minecraft:nether_bricks");
     world.give("minecraft:netherrack", 32, 2);
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 20 });
+    // the guard reflex takes the sword up twice at every cell while the walls go in
+    world.swordBeforePlace = 2;
     const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
     assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
     assert.doesNotMatch(out, /could not fill/);
