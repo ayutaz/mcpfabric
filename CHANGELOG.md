@@ -40,6 +40,8 @@ All notable changes to this project are documented here. The format is based on
   side cell, which the game refused (CANNOT_PLACE) and left open with the block above it.
 - `blaze_stand` holds the block again when the guard reflex has taken the sword up before the click, instead of
   leaving that side of the pocket open.
+- Picking up drops walks to the middle of the drop's cell, digs the step in when no walk reaches it (an ore
+  mined out of the tunnel floor leaves its drop in a one-block pit), and passes a drop it could not get.
 - Picking up drops after mining walks to the ore's drop before the stone lying around it, and counts a walk as
   done only when that item was picked up; `branch_mine` walks to each drop of a vein.
 - `branch_mine` stops the walker when it walks around instead of digging to the next step (more than 3 blocks

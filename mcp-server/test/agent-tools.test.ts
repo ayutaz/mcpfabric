@@ -1396,6 +1396,27 @@ test("pickUpDrops walks to the ore's drop before the stone lying around it", asy
   }
 });
 
+test("pickUpDrops digs its way to a drop no walk reaches, and passes a lost one by", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    // the ore's drop lies in the pit under the floor; a second one the walker never reaches
+    world.drops.push({ uuid: "lost", id: "minecraft:raw_iron", count: 1, x: 6.5, y: 63, z: 0.5 });
+    world.drops.push({ uuid: "pit", id: "minecraft:raw_iron", count: 1, x: 2.5, y: 63, z: 0.5 });
+    world.unreachable.add("6,63,0");
+    world.needsDig.add("2,63,0");
+    const job = rt.jobs.start("pick", "pick up", async (ctx) => String(await pickUpDrops(rt, ctx, [{ x: 2, y: 63, z: 0 }, { x: 6, y: 63, z: 0 }], 1, 3)));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(rt.jobs.get(job.id)!.state, "done");
+    assert.ok(!world.drops.some((d) => d.uuid === "pit"), "the drop in the pit was picked up");
+    assert.ok(world.paths.some((q) => (q as { allowDig?: boolean }).allowDig === true), "dug its way in");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect goes to a chunk the map counted logs in when none are in sight", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {

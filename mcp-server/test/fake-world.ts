@@ -37,6 +37,8 @@ export class FakeWorld implements Bridge {
   containers = new Map<string, Map<number, { id: string; count: number }>>();
   recipes: Recipe[] = [];
   unreachable = new Set<string>();
+  /** Cells the walker reaches only when it may dig. */
+  needsDig = new Set<string>();
   calls: string[] = [];
   /** Params of every nav.pathTo call. */
   paths: Record<string, unknown>[] = [];
@@ -225,6 +227,7 @@ export class FakeWorld implements Bridge {
         this.paths.push({ ...a });
         const target = { x: a.x, y: a.y, z: a.z };
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.needsDig.has(key(target)) && !a.allowDig) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathUp && a.y > p.y + 1) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.navFail) {

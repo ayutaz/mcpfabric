@@ -996,13 +996,14 @@ async function retireSpots(rt: AgentRuntime, ctx: JobContext, self: SelfState, i
  */
 export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[], carried: number, maxWalks = 3): Promise<boolean> {
   let got = false;
+  const missed = new Set<string>();
   for (let walk = 0; walk < maxWalks; walk++) {
     ctx.checkpoint();
     let drops: NearbyEntity[] = [];
     // A fresh drop appears a tick or two after the block breaks.
     for (let look = 0; look < 3 && drops.length === 0; look++) {
       try {
-        drops = (await rt.body.entities(16, ["item"])).filter((e) => spots.some((s) => horizontalDistance(e, centerOf(s)) <= 4 && Math.abs(e.y - s.y) <= 4));
+        drops = (await rt.body.entities(16, ["item"])).filter((e) => !missed.has(e.uuid) && spots.some((s) => horizontalDistance(e, centerOf(s)) <= 4 && Math.abs(e.y - s.y) <= 4));
       } catch {
         return got; // perception unavailable (older mod)
       }
@@ -1016,17 +1017,18 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
     if (!drop) return got;
     const want = drop.item?.id;
     const had = want ? ((await rt.body.itemCounts())[want] ?? 0) : 0;
-    try {
-      await rt.body.pathTo({ x: Math.floor(drop.x), y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) }, {
-        reachRadius: 0.5,
-        timeoutSeconds: 10,
-        // A drop is a few blocks away: not worth a tunnel or a pillar.
-        allowDig: false,
-        allowPillar: false,
-      });
-      await waitNavigation(rt, ctx, 12_000);
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
+    // The middle of the drop's cell: an ore mined out of the tunnel floor leaves its drop in a one-block pit, and
+    // only standing in it picks it up. R2 (12-14 13:25) broke four iron ores a block under its tunnel and came away
+    // with one raw iron ("the drop ... is still on the ground" three times). With no walk there, dig the step in.
+    const cell = { x: Math.floor(drop.x) + 0.5, y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) + 0.5 };
+    for (const allowDig of [false, true]) {
+      try {
+        await rt.body.pathTo(cell, { reachRadius: 0.5, timeoutSeconds: 10, allowDig, allowPillar: false });
+        await waitNavigation(rt, ctx, 12_000);
+        break;
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+      }
     }
     // Fresh drops cannot be picked up for 10 ticks; wait until the inventory actually grows.
     if (await waitFor(ctx, async () => {
@@ -1035,7 +1037,7 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
     }, 1500, 250)) {
       got = true;
       carried = totalItems(await rt.body.itemCounts());
-    }
+    } else missed.add(drop.uuid);
   }
   return got;
 }
