@@ -1062,6 +1062,69 @@ export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[
   return got;
 }
 
+const ARMOR_SLOTS: [RegExp, string][] = [[/_helmet$/, "helmet"], [/_chestplate$/, "chest"], [/_leggings$/, "legs"], [/_boots$/, "boots"]];
+
+/**
+ * Get back what a death dropped: walk to `spot`, onto every dropped item within `radius` of it, then put on the
+ * armor picked up. The supervisor's fetch after a death was a model episode, and it got the items back once in 15
+ * (R2 12-12 to 12-14), 13 times at its time limit, several within 50 blocks: the episode spent its minutes on
+ * recall, scripts and waiting while the items aged. Each loss sent the run back to mining iron and gold (44 of its
+ * 65 hours of stage work were stages done again after a death).
+ */
+export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos, opts: { radius?: number; maxSeconds?: number } = {}): Promise<string> {
+  const radius = opts.radius ?? 8;
+  const deadline = Date.now() + (opts.maxSeconds ?? 240) * 1000;
+  const start = totalItems(await rt.body.itemCounts());
+  const center = centerOf(spot);
+  const near = (p: Pos): boolean => horizontalDistance(p, center) <= radius && Math.abs(p.y - spot.y) <= 6;
+  const me = await rt.body.self();
+  if (horizontalDistance(me, center) > 4 || Math.abs(me.y - spot.y) > 3) {
+    ctx.log(await travel(rt, ctx, spot, { reach: 1, sprint: true, minHealth: 3 }));
+  }
+  const missed = new Set<string>();
+  let walks = 0;
+  while (Date.now() < deadline && walks < 60) {
+    ctx.checkpoint();
+    const items = (await rt.body.entities(radius + 8, ["item"])).filter((e) => !missed.has(e.uuid) && near(e)).sort((a, b) => a.distance - b.distance);
+    const drop = items[0];
+    if (!drop) break;
+    walks++;
+    const had = totalItems(await rt.body.itemCounts());
+    const cell = { x: Math.floor(drop.x) + 0.5, y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) + 0.5 };
+    for (const allowDig of [false, true]) {
+      try {
+        await rt.body.pathTo(cell, { reachRadius: 0.5, timeoutSeconds: 10, allowDig, allowPillar: false });
+        await waitNavigation(rt, ctx, 12_000);
+        break;
+      } catch (err) {
+        if (err instanceof PackStop) throw err;
+        if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+      }
+    }
+    if (!(await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > had, 1500, 250))) missed.add(drop.uuid);
+  }
+  // Armor back on: the golden piece first for the feet (piglins), iron or better elsewhere.
+  const wore: string[] = [];
+  const eq = ((await rt.body.equipment().catch(() => undefined)) ?? {}) as Record<string, { id?: string } | undefined>;
+  for (const [re, slot] of ARMOR_SLOTS) {
+    if (eq[slot]?.id) continue;
+    const inv = await rt.body.inventory();
+    const pieces = [...inv.hotbar, ...inv.main].filter((x) => re.test(x.id)).sort((a, b) => armorRank(b.id, slot) - armorRank(a.id, slot));
+    if (!pieces[0]) continue;
+    await holdItem(rt, pieces[0].id);
+    await rt.body.useItem().catch(() => undefined);
+    wore.push(shortId(pieces[0].id));
+  }
+  const got = totalItems(await rt.body.itemCounts()) + wore.length - start;
+  const left = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter(near).length;
+  return `picked up ${got} item${got === 1 ? "" : "s"} around ${fmtPos(spot)}${wore.length ? `, put on ${wore.join(", ")}` : ""}${left ? `; ${left} still lying there` : "; nothing left there"}`;
+}
+
+function armorRank(id: string, slot: string): number {
+  if (slot === "boots" && /golden/.test(id)) return 10;
+  return ["leather", "golden", "chainmail", "iron", "diamond", "netherite"].findIndex((m) => id.includes(m));
+}
+
 function totalItems(counts: Record<string, number>): number {
   return Object.values(counts).reduce((a, b) => a + b, 0);
 }

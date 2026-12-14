@@ -422,6 +422,23 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     await tool("job_status", { waitSeconds: 20 });
     assert.match(await tool("queue_next", { tool: "craft_item", args: '{"item": "stick", "count": 4}' }), /craft/);
   },
+  pick_up_items: async ({ world, tool }) => {
+    // a death spot 30 blocks east: walk there, pick up what lies around it, put the armor back on
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.drops.push(
+      { uuid: "d1", id: "minecraft:golden_boots", count: 1, x: 30.5, y: 64, z: 2.5 },
+      { uuid: "d2", id: "minecraft:iron_chestplate", count: 1, x: 32.5, y: 64, z: 1.5 },
+      { uuid: "d3", id: "minecraft:iron_pickaxe", count: 1, x: 29.5, y: 64, z: 4.5 },
+      { uuid: "far", id: "minecraft:dirt", count: 1, x: 60.5, y: 64, z: 0.5 },
+    );
+    const out = await tool("pick_up_items", { x: 30, y: 64, z: 2, waitSeconds: 20 });
+    assert.match(out, /\[done\][\s\S]*picked up 3 items around 30 64 2, put on iron_chestplate, golden_boots; nothing left there/);
+    assert.equal(world.worn.boots?.id, "minecraft:golden_boots");
+    assert.equal(world.worn.chest?.id, "minecraft:iron_chestplate");
+    assert.equal(world.count("minecraft:iron_pickaxe"), 1);
+    assert.equal(world.drops.length, 1, "the dirt 30 blocks off stays");
+  },
   branch_mine: async ({ world, tool }) => {
     assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, waitSeconds: 30 }), /\[failed\][\s\S]*no pickaxe/);
     world.followY = true;

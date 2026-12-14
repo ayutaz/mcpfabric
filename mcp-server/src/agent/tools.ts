@@ -34,7 +34,7 @@ import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { bedLeftBehind, buildStructure, collect, containerItems, craft, digUp, explore, fight, missingBasics, openContainerAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
+import { bedLeftBehind, buildStructure, collect, containerItems, craft, digUp, explore, fight, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -220,7 +220,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand",
+  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "pick_up_items",
 ] as const;
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -858,6 +858,26 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           ...(args.minHealth !== undefined ? { minHealth: args.minHealth } : retreat ? { minHealth: 1 } : {}),
         }),
       );
+    },
+  },
+  {
+    name: "pick_up_items",
+    title: "Pick up the items lying around a spot (job)",
+    description:
+      "Background job: after a death, get your things back. Travels to x y z (sprinting), walks onto every dropped item within `radius` blocks of it (digging a step where needed) and puts on the armor it picked up (golden boots first). Dropped items vanish 5 game minutes after they fall, so start it at once. Returns a job id at once.",
+    inputSchema: {
+      x: z.number(),
+      y: z.number(),
+      z: z.number(),
+      radius: z.number().min(2).max(16).optional().default(8),
+      maxSeconds: z.number().int().min(10).max(600).optional().default(240),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) => {
+      const spot = { x: Math.floor(args.x), y: Math.floor(args.y), z: Math.floor(args.z) };
+      return startJob(rt, session, "pick_up_items", `around ${fmtPos(spot)}`, args.waitSeconds, (ctx) =>
+        pickUpItemsAt(rt, ctx, spot, { radius: args.radius, maxSeconds: args.maxSeconds }));
     },
   },
   {

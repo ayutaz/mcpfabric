@@ -59,6 +59,8 @@ export class FakeWorld implements Bridge {
   private swordSeen = new Map<string, number>();
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
+  /** Armor worn: helmet, chest, legs, boots. */
+  worn: Record<string, { id: string; count: number }> = {};
   /** Hostile mobs around the player. */
   mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; vx?: number; vz?: number }[] = [];
   /** Game messages for events.getRecent; `sleepRefusal` makes a bed answer with that message instead. */
@@ -298,8 +300,16 @@ export class FakeWorld implements Bridge {
         this.calls.push(`attack:${a.uuid}`);
         return "ok";
       }
+      case "player.getEquipment":
+        return { ...this.worn };
       case "interact.useItem": {
         const inHand = this.slots.get(p.selected);
+        const armorSlot = inHand && ([["_helmet", "helmet"], ["_chestplate", "chest"], ["_leggings", "legs"], ["_boots", "boots"]] as const).find(([s]) => inHand.id.endsWith(s))?.[1];
+        if (inHand && armorSlot && !this.worn[armorSlot]) {
+          this.worn[armorSlot] = { id: inHand.id, count: 1 };
+          this.slots.delete(p.selected);
+          return { target: "air", result: "SUCCESS" };
+        }
         if (inHand?.id === "minecraft:ender_eye" && this.stronghold && /overworld$/.test(p.dimension)) {
           this.removeItem("minecraft:ender_eye", 1);
           const d = Math.hypot(this.stronghold.x - p.x, this.stronghold.z - p.z);
