@@ -74,6 +74,8 @@ final class ShelterReflex {
 	private static final int SEARCH_DOWN = 14;
 	/** Candidate sites to plan a path to before giving up. */
 	private static final int MAX_CANDIDATES = 6;
+	/** Ticks of sneaking onto a site the walker stopped a block short of. */
+	private static final int CLOSE_TICKS = 40;
 	/** Times the search starts again after the player was pushed off the site. */
 	private static final int MAX_RELOCATIONS = 4;
 	private static final int PLAN_NODES = 6000;
@@ -115,6 +117,8 @@ final class ShelterReflex {
 	private String here;
 	private int planned;
 	private int relocations;
+	/** Ticks spent sneaking onto a site the walker stopped beside. */
+	private int closeTicks;
 	/** Dug in after a daytime respawn with a monster close: held by {@link ShelterSite#holdsInDay}. */
 	private boolean daytime;
 
@@ -348,6 +352,7 @@ final class ShelterReflex {
 			site = new BlockPos(feet.x(), feet.y(), feet.z());
 			if (start.equals(site)) return true; // already there
 			planned++;
+			closeTicks = 0;
 			List<NavPlanner.Step> path = planner.findPath(pos(start), feet, 0.35);
 			if (path != null && !path.isEmpty()) {
 				bot.reflexNavigate(path, start, site, System.currentTimeMillis() + DRY_TICKS * 50L);
@@ -367,6 +372,15 @@ final class ShelterReflex {
 			return;
 		}
 		if (!p.onGround() && !p.isInWater()) return; // still landing
+		// The walker calls anything within 0.6 of its target arrived, which can be the next block over: the player
+		// then stood beside its site, every candidate counted as missed, and the night ended "no_site" (R2 12-14: 30
+		// of the no_site nights had planned walks to sites). Sneak the last step onto it.
+		double dx = site.getX() + 0.5 - p.getX();
+		double dz = site.getZ() + 0.5 - p.getZ();
+		if (p.onGround() && Math.abs(p.getY() - site.getY()) < 0.6 && Math.hypot(dx, dz) < 1.3 && closeTicks++ < CLOSE_TICKS) {
+			bot.reflexWalk(p, dx, dz);
+			return;
+		}
 		if (phaseTicks > DRY_TICKS || !planNext(level, p)) finish("no_site");
 	}
 

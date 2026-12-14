@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- The shelter reflex sneaks the last step onto a site the walker stopped a block short of, instead of giving
+  the site up (the walker calls anything within 0.6 of its target arrived).
 - `pick_up_items` job: travel to a spot, pick up every dropped item around it and put the armor picked up back
   on, to get a death's items back in one call.
 - Bringing an item into hand no longer sends a tool held in the selected slot out of the hotbar, and
