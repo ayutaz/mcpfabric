@@ -240,22 +240,24 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // (CANNOT_PLACE), and the block above it then has nothing to rest on (NO_SUPPORT): R2 and D1 on 12-14 each held
   // pockets with one side open that way. Step to the middle first.
   const sideCells = stand.fill.filter((c) => c.x !== stand.feet.x || c.z !== stand.feet.z);
-  if (sideCells.some((c) => touchesYou(c, at))) {
+  const toMiddle = async (): Promise<void> => {
     try {
-      await rt.body.pathTo({ x: stand.feet.x + 0.5, y: stand.feet.y, z: stand.feet.z + 0.5 }, { reachRadius: 0.15, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
+      await rt.body.pathTo({ x: stand.feet.x + 0.5, y: stand.feet.y, z: stand.feet.z + 0.5 }, { reachRadius: 0.1, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
       await waitNavigation(rt, ctx, 6000);
     } catch (err) {
       if (!isNotFound(err)) throw err;
     }
     at = await rt.body.self();
     ctx.log(`stepped to the middle of the stand (${at.x.toFixed(2)} ${at.z.toFixed(2)}) so that the sides can be walled`);
-  }
+  };
+  if (sideCells.some((c) => touchesYou(c, at))) await toMiddle();
 
   // Walls and roof, from the bottom up so that each block rests on one placed before it. On the open fortress
   // bridges a cell with nothing beside it fails NO_SUPPORT: D1 burned to death three times on 12-13/12-14 in
   // pockets whose roof (and a side or two) could not be placed. A block under such a side, or one above a side
   // for the roof, gives it something to rest on; a second pass catches cells that a later block supports.
   let placed = 0;
+  let recentred = 0;
   let missed: string[] = [];
   const place = async (cell: Pos): Promise<string> => {
     const now = (await rt.body.blocks([cell]))[0];
@@ -270,6 +272,13 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       await holdItem(rt, item.id);
       r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
       if (!/holds no block/i.test(r.result)) break;
+    }
+    // Pushed off the middle while the walls go in (a fireball, the shield going up; D1 14:14 and R2 16:11 and
+    // 16:21 on 12-14 each left two cells of one side CANNOT_PLACE): step back to the middle and place it again.
+    if (/CANNOT_PLACE/i.test(r.result) && recentred < 2 && touchesYou(cell, await rt.body.self())) {
+      recentred++;
+      await toMiddle();
+      return place(cell);
     }
     if (/success|consume/i.test(r.result) || r.placed) {
       placed++;

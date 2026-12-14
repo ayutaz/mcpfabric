@@ -801,6 +801,34 @@ test("blaze_stand holds a pocket that a blaze came into for the rest of the time
   }
 });
 
+test("blaze_stand steps back to the middle when it is pushed off it while the walls go in", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 20 });
+    // a fireball pushes the player toward the west side just as that side is looked at
+    let pushed = false;
+    world.onBlocks = (positions) => {
+      if (!pushed && positions.length === 1 && positions[0]!.x === -1 && positions[0]!.y === 64 && positions[0]!.z === 0) {
+        pushed = true;
+        world.player.x = 0.1;
+      }
+    };
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 3 });
+    world.onBlocks = undefined;
+    assert.ok(pushed, "pushed while walling");
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    assert.doesNotMatch(out, /CANNOT_PLACE|could not fill/);
+    assert.ok(/netherrack/.test(world.blocks.get("-1,64,0") ?? ""), "the west side is walled");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {

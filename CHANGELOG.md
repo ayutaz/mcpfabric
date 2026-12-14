@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format is based on
   never the step's ingredients): stacks thrown in a tunnel came back before the grid was filled.
 - `blaze_stand` places its walls from the bottom up, and a cell with nothing to rest on gets a block under it (or,
   for the roof, a block above a side) first, with a second pass; on open fortress bridges roofs and sides were left out.
+- `blaze_stand` steps back to the middle of the stand and places again when a wall block is refused because the
+  player was pushed into that cell.
 - `blaze_stand` holds a pocket that a blaze came into for the rest of its time, instead of ending the job after
   the pocket's 90-second trial.
 - The shelter reflex keeps nights to the Overworld: in the Nether and the End a sealed hole is held only while a
