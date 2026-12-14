@@ -1117,7 +1117,20 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
   }
   const got = totalItems(await rt.body.itemCounts()) + wore.length - start;
   const left = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter(near).length;
-  return `picked up ${got} item${got === 1 ? "" : "s"} around ${fmtPos(spot)}${wore.length ? `, put on ${wore.join(", ")}` : ""}${left ? `; ${left} still lying there` : "; nothing left there"}`;
+  // What killed the player usually waits by the spot: D1 (12-14 21:56) had its 654 items and its iron armor back
+  // in 88 s, then ran from the wither skeleton beside it and died in lava eight seconds later. Armed again, fight
+  // what stands at arm's length.
+  let after = "";
+  const close = (await rt.body.entities(6, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/creeper|ghast/.test(m.type) && !PROVOKABLE.test(m.type));
+  if (close.length) {
+    try {
+      after = `; then ${await fight(rt, ctx, { types: [...new Set(close.map((m) => m.type))], radius: 8, maxSeconds: 45, minHealth: 6 })}`;
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      after = `; then ${err.message}`;
+    }
+  }
+  return `picked up ${got} item${got === 1 ? "" : "s"} around ${fmtPos(spot)}${wore.length ? `, put on ${wore.join(", ")}` : ""}${left ? `; ${left} still lying there` : "; nothing left there"}${after}`;
 }
 
 function armorRank(id: string, slot: string): number {

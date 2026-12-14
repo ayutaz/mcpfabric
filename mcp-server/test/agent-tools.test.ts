@@ -438,6 +438,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.worn.chest?.id, "minecraft:iron_chestplate");
     assert.equal(world.count("minecraft:iron_pickaxe"), 1);
     assert.equal(world.drops.length, 1, "the dirt 30 blocks off stays");
+    // what killed the player waits by the spot: armed again, fight it
+    world.drops.push({ uuid: "d4", id: "minecraft:iron_sword", count: 1, x: 50.5, y: 64, z: 0.5 });
+    world.player.x = 49.5;
+    world.player.z = 0.5;
+    world.mobs.push({ uuid: "ws", type: "minecraft:wither_skeleton", x: 53.5, y: 64, z: 0.5, health: 20 });
+    const fought = await tool("pick_up_items", { x: 50, y: 64, z: 0, waitSeconds: 30 });
+    assert.match(fought, /picked up 1 item around 50 64 0; nothing left there; then/);
+    assert.ok(!world.mobs.some((m) => m.uuid === "ws"), "the wither skeleton was fought");
   },
   branch_mine: async ({ world, tool }) => {
     assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, waitSeconds: 30 }), /\[failed\][\s\S]*no pickaxe/);
