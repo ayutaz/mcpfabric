@@ -1765,6 +1765,12 @@ const WEAPONS: [RegExp, number][] = [
   [/^minecraft:(golden|wooden)_sword$/, 650],
   [/^minecraft:(netherite|diamond|iron)_axe$/, 1050],
   [/^minecraft:(stone|golden|wooden)_axe$/, 1300],
+  // No sword or axe: a pickaxe hits two to four times as hard as a bare hand. R2 (12-14 18:01) fought a zombie
+  // bare-handed inside branch_mine with a stone pickaxe in the bag and went from 20 to 2.5 health in 35 s. The
+  // cheap ones first: the iron one is kept for the ore.
+  [/^minecraft:stone_pickaxe$/, 850],
+  [/^minecraft:(wooden|golden)_pickaxe$/, 850],
+  [/^minecraft:(netherite|diamond|iron)_pickaxe$/, 850],
 ];
 
 /**

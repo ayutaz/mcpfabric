@@ -900,6 +900,21 @@ test("blaze_stand closes its opening to heal inside when hurt, then opens it aga
   }
 });
 
+test("fight with no sword or axe swings the cheapest pickaxe, not a bare hand", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:iron_pickaxe", 1, 1).give("minecraft:stone_pickaxe", 1, 20);
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 2.5, y: 64, z: 0.5, health: 20 });
+    const out = await tool("fight", { radius: 6, maxSeconds: 20, waitSeconds: 25 });
+    assert.match(out, /weapon: stone_pickaxe/);
+    assert.doesNotMatch(out, /bare hand/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls a pocket in on a bridge with nothing beside it", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
