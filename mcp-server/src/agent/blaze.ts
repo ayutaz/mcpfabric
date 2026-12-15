@@ -425,7 +425,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       await waitNavigation(rt, ctx, 50_000, { stopForPacks: true });
     } catch (err) {
       if (!(err instanceof JobFailure) || !cage) throw err;
-      if (err instanceof PackStop) ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
+      // One of them: fight it. Two or more: a stone sword loses (D3 12-16 06:48 fought three wither skeletons on the
+      // way to the stand, health 20 to 0 in 12 s); wall in at once, and the hold strikes the one in the opening.
+      const many = err instanceof PackStop && Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2;
+      if (err instanceof PackStop && !many) ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
+      else if (many) ctx.log(`${err.message.split(" — ")[0]}: not fighting them in the open`);
       const me = await rt.body.self();
       const feet = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
       const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
