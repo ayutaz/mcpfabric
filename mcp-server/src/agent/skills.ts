@@ -2492,15 +2492,34 @@ export function touchesYou(cell: Pos, self: Pos): boolean {
     self.z + PLAYER_HALF_WIDTH > cell.z + e && self.z - PLAYER_HALF_WIDTH < cell.z + 1 - e;
 }
 
+/** A block a bed may have over it: the game refuses to let you lie down ("This bed is obstructed") under a solid one. */
+function freeOverBed(p: BlockProbe | undefined): boolean {
+  return !!p && p.loaded !== false && (p.air === true || (p.height ?? 1) < 1);
+}
+
 /** Place the selected bed with its foot on a cell next to you and its head one further; the game's reason when it fails. */
 async function placeBedNextTo(rt: AgentRuntime, ctx: JobContext, id: string, self: Pos): Promise<{ bed?: Pos & { id: string }; why: string }> {
   const [fx, fy, fz] = [Math.floor(self.x), Math.floor(self.y), Math.floor(self.z)];
   let why = "";
+  // The cells over every candidate foot and head, read once: a bed under a low ceiling is placed fine and then
+  // refused at night (R2 12-15 23:20: placed in a 1-high cave nook, "obstructed", the respawn fell back to spawn).
+  const over = new Map<string, boolean>();
+  const tops: Pos[] = [];
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (Math.abs(dx) + Math.abs(dz) <= 2 && (dx !== 0 || dz !== 0)) tops.push({ x: fx + dx, y: fy + 1, z: fz + dz });
+  }
+  const probes = await rt.body.blocks(tops).catch(() => [] as BlockProbe[]);
+  probes.forEach((p, i) => over.set(`${tops[i]!.x},${tops[i]!.z}`, freeOverBed(p)));
+  const roomy = (x: number, z: number) => over.get(`${x},${z}`) !== false;
   for (const [, dx, dz] of DIRS) {
     for (const [facing, hx, hz] of DIRS) {
       const foot = { x: fx + dx, y: fy, z: fz + dz };
       if (foot.x + hx === fx && foot.z + hz === fz) continue; // the head would be where you stand
       if (touchesYou(foot, self) || touchesYou({ x: foot.x + hx, y: fy, z: foot.z + hz }, self)) continue;
+      if (!roomy(foot.x, foot.z) || !roomy(foot.x + hx, foot.z + hz)) {
+        if (!why) why = "no free block over the bed";
+        continue;
+      }
       const r: PlaceAtResult = await rt.body
         .placeAt(foot, `${id}[part=foot,facing=${facing}]`)
         .catch((e: unknown) => ({ result: e instanceof Error ? e.message : String(e), placed: false }));
@@ -2510,7 +2529,7 @@ async function placeBedNextTo(rt: AgentRuntime, ctx: JobContext, id: string, sel
         return { bed: { id, ...foot }, why: "" };
       }
       // A wall answers OCCUPIED; the answer for a free cell says more about why the bed did not go in.
-      if (!why || /^OCCUPIED/.test(why)) why = r.result;
+      if (!why || /^OCCUPIED/.test(why) || why === "no free block over the bed") why = r.result;
     }
   }
   return { why: why || "every free cell next to you touches you" };
@@ -2634,6 +2653,35 @@ export function missingBasics(counts: Record<string, number>, dimension: string 
   return out.length > 0 ? `missing: ${out.join(" · ")}` : undefined;
 }
 
+/**
+ * "This bed is obstructed": the game wants no solid block over either half of the bed. Dig what is there (soft
+ * blocks only, nothing with water, lava or falling blocks over it); true when both halves are free afterwards.
+ */
+async function clearOverBed(rt: AgentRuntime, ctx: JobContext, bed: Pos & { id: string }): Promise<boolean> {
+  const around = DIRS.map(([, dx, dz]) => ({ x: bed.x + dx, y: bed.y, z: bed.z + dz }));
+  const sides = await rt.body.blocks(around).catch(() => [] as BlockProbe[]);
+  const other = around.find((_, i) => !!sides[i]?.id && BED.test(sides[i]!.id!));
+  const halves = other ? [bed, other] : [bed];
+  for (const half of halves) {
+    const cell = { x: half.x, y: half.y + 1, z: half.z };
+    const [p, up] = await rt.body.blocks([cell, { ...cell, y: cell.y + 1 }], { tool: true });
+    if (freeOverBed(p)) continue;
+    if (!p || p.hardness === undefined || p.hardness < 0 || p.hardness > BED_ROOM_MAX_HARDNESS) return false;
+    if (up?.id && /water|lava|sand|gravel|concrete_powder/.test(up.id)) return false;
+    ctx.log(`digging the ${shortId(p.id ?? "block")} over the bed at ${fmtPos(cell)}`);
+    const self = await rt.body.self();
+    if (p.bestSlot !== undefined && p.bestSlot !== self.selectedSlot) await rt.body.selectHotbar(p.bestSlot);
+    await rt.body.lookAt(centerOf(cell));
+    await rt.body.breakBlock(cell);
+    const gone = await waitFor(ctx, async () => freeOverBed((await rt.body.blocks([cell]))[0]), Math.min(30_000, 3000 + p.hardness * 6000));
+    if (!gone) {
+      await rt.body.stopBreaking().catch(() => undefined);
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepOptions = {}): Promise<string> {
   const deadline = Date.now() + (opts.maxSeconds ?? 90) * 1000;
   const self0 = await rt.body.self();
@@ -2670,6 +2718,7 @@ export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepO
   let since = (await rt.body.events({ types: ["system_message"], limit: 1 }).catch(() => undefined))?.lastId;
   let said = "";
   let silent = 0;
+  let cleared = false;
   for (;;) {
     ctx.checkpoint();
     await rt.body.lookAt({ x: center.x, y: bed.y + 0.4, z: center.z }).catch(() => undefined);
@@ -2690,6 +2739,13 @@ export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepO
       return `sleeping in the ${shortId(bed.id)} at ${fmtPos(bed)}; the night passes once the server agrees. Stay in bed (do not move) and wait. ` +
         `At dawn get the bed back with collect_blocks {"blocks": ["${shortId(bed.id)}"], "count": 1} (break_block leaves the bed on the ground), ` +
         `so you have it for the next night.`;
+    }
+    if (/obstructed/i.test(said) && !cleared) {
+      cleared = true;
+      if (await clearOverBed(rt, ctx, bed)) {
+        said = "";
+        continue;
+      }
     }
     if (/monsters nearby|obstructed|too far/i.test(said)) throw new JobFailure(`the game says "${said}": deal with it (fight job, wall in, or move the bed) and retry`);
     silent = answered ? 0 : silent + 1;

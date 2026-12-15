@@ -680,6 +680,22 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const clear = await edge.tool("sleep_in_bed", { waitSeconds: 50 });
     assert.match(clear, /\[done\][\s\S]*no bed room to the south: you stand over its edge[\s\S]*digging a bed-sized space \(4 blocks\)[\s\S]*placed white_bed at 0 64 -1 facing north/);
     assert.ok(!edge.world.calls.includes("placeAt:0,64,1"), "no click on the cell the player touches");
+    // A 1-high nook beside the player (R2 12-15 23:20): the bed is not put under the low ceiling but where there
+    // is air over both halves.
+    const low = setup();
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+      if (z !== 0 || x < 0 || x > 2) low.world.set({ x, y: 65, z }, "minecraft:stone");
+    }
+    low.world.give("minecraft:white_bed", 1, 12);
+    const roomy = await low.tool("sleep_in_bed", { waitSeconds: 50 });
+    assert.match(roomy, /\[done\][\s\S]*placed white_bed at 1 64 0 facing east/);
+    // A bed already standing under a block: the block over it is dug and the player lies down.
+    const under = setup();
+    under.world.set({ x: 2, y: 64, z: 0 }, "minecraft:white_bed[part=foot,facing=east]");
+    under.world.set({ x: 3, y: 64, z: 0 }, "minecraft:white_bed[part=head,facing=east]");
+    under.world.set({ x: 3, y: 65, z: 0 }, "minecraft:dirt");
+    const dugOver = await under.tool("sleep_in_bed", { waitSeconds: 50 });
+    assert.match(dugOver, /\[done\][\s\S]*sleeping in the white_bed at 2 64 0[\s\S]*digging the dirt over the bed at 3 65 0/);
   },
   craft_item: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 2);

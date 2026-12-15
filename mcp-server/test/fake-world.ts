@@ -362,6 +362,17 @@ export class FakeWorld implements Bridge {
           this.events.push({ id: this.events.length + 1, type: "system_message", data: { text: this.sleepRefusal, overlay: true } });
           return { target: "block", result: ok };
         }
+        // The game wants no solid block over either half (Player.bedBlocked).
+        const facing = /facing=(north|south|west|east)/.exec(bed.id)?.[1];
+        const [hx, hz] = facing === "north" ? [0, -1] : facing === "south" ? [0, 1] : facing === "west" ? [-1, 0] : facing === "east" ? [1, 0] : [0, 0];
+        const solid = (x: number, y: number, z: number) => {
+          const id = this.blocks.get(`${x},${y},${z}`);
+          return !!id && !/torch|flower|short_grass|_sign|rail|_button|_pressure_plate|_carpet$/.test(id);
+        };
+        if (solid(bed.pos[0], bed.pos[1] + 1, bed.pos[2]) || solid(bed.pos[0] + hx, bed.pos[1] + 1, bed.pos[2] + hz)) {
+          this.events.push({ id: this.events.length + 1, type: "system_message", data: { text: "This bed is obstructed", overlay: true } });
+          return { target: "block", result: ok };
+        }
         this.events.push({ id: this.events.length + 1, type: "system_message", data: { text: "Respawn point set", overlay: false } });
         [p.x, p.y, p.z] = [bed.pos[0] + 0.5, bed.pos[1] + 0.5625, bed.pos[2] + 0.5];
         this.sleeping = true;

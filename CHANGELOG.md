@@ -372,6 +372,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `sleep_in_bed` no longer places a bed under a solid block (the game then refuses to let the player lie
+  down, "This bed is obstructed"), and when the bed it uses is obstructed it digs the soft block over it once and
+  tries again.
 - `dig_up` without a pickaxe in the hotbar gives each staircase step 60 s and each hop 150 s: by hand a deepslate
   block takes 15 s, and the 20 s step limit timed every bare-handed step out.
 - `dig_up` without pillar blocks in the hotbar climbs a staircase instead of asking the walker for a hop straight
