@@ -45,8 +45,8 @@ All notable changes to this project are documented here. The format is based on
   once a span passes with no blaze in reach, keeping the rods it got, instead of waiting out the whole time.
 - `fight` with `hold` climbs (with a block or two under the feet) to a blaze rod or pearl that fell one to three
   blocks above the stand, such as on the spawner's platform, when the plain walk cannot get there.
-- `branch_mine` walks a dozen blocks off when water or a drop into a cave blocks every side of a step in the
-  first few blocks down (a river bank, a pond, the ground over a cave) and starts the staircase there, instead of
+- `branch_mine` walks a dozen blocks off when water, a drop into a cave or anything else blocks every side of a
+  step in the first few blocks down (a river bank, a pond, the ground over a cave, a ledge in a cave mouth) and starts the staircase there, instead of
   failing "blocked on every side".
 - `blaze_stand` goes for the nearest blaze with no wither skeleton by it, walking closer first when it is
   more than 16 m off, instead of walling in a pocket far from the only (guarded or distant) nearest one.

@@ -840,6 +840,26 @@ test("branch_mine for gold with only an iron pickaxe crafts a stone one for the 
   }
 });
 
+test("branch_mine walks on when no step down can be taken near the top", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 2);
+    for (let x = 290; x <= 330; x++) for (let z = -5; z <= 5; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    for (const x of [313, 314, 315]) world.set({ x, y: 62, z: 1 }, "minecraft:iron_ore");
+    // a ledge: none of the four first steps can be walked onto
+    for (const [x, z] of [[301, 0], [299, 0], [300, 1], [300, -1]]) world.unreachable.add(`${x},63,${z}`);
+    Object.assign(world.player, { x: 300.5, y: 64, z: 0.5 });
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 58, direction: "east", maxSeconds: 40, waitSeconds: 50 });
+    assert.match(out, /no way on every side of the step: walking off to 312 64 0 to start the staircase there/, out);
+    assert.match(out, /\[done\]/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine walks off a pillar over a cave to start its staircase on ground", async () => {
   const h = setup();
   try {

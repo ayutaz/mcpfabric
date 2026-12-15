@@ -770,12 +770,14 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       // block to set against (the ground over a cave; R2 12-15 03:13, twice at the same spot), most of them within
       // the first few steps. Walk a dozen blocks off (away from the water, else straight on) and start there.
       const seen = notes.slice(notesAt).map((n) => /(?:turned from water\S*|a drop under) (?:at )?(-?\d+) (-?\d+) (-?\d+)/.exec(n)).filter((m): m is RegExpExecArray => !!m);
-      if (down <= 6 && moved < 2 && seen.length) {
+      // Any other block near the top too (R2 12-15 09:09-09:23: three jobs in a cave mouth, the player on a ledge
+      // or in the air off the tunnel, "could not dig ... no mining result" on every side): straight on.
+      if (down <= 6 && moved < 2) {
         moved++;
         const wet = seen.filter((m) => m[0].startsWith("turned from water"));
         const from = wet.length ? wet : seen;
-        let wx = from.reduce((t, m) => t + Number(m[1]), 0) / from.length - feet.x;
-        let wz = from.reduce((t, m) => t + Number(m[3]), 0) / from.length - feet.z;
+        let wx = from.length ? from.reduce((t, m) => t + Number(m[1]), 0) / from.length - feet.x : 0;
+        let wz = from.length ? from.reduce((t, m) => t + Number(m[3]), 0) / from.length - feet.z : 0;
         if (Math.hypot(wx, wz) < 0.5) {
           // all round alike: on in the way the staircase faced (turned by one for a second try)
           const d = DIRS[ORDER[(dirIdx + moved - 1) % 4]!]!;
@@ -784,7 +786,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         }
         const len = Math.hypot(wx, wz);
         const to = { x: Math.round(feet.x - (wx / len) * 12), y: feet.y, z: Math.round(feet.z - (wz / len) * 12) };
-        ctx.log(`${wet.length ? "water" : "a drop"} on every side of the step: walking off to ${fmtPos(to)} to start the staircase there`);
+        ctx.log(`${wet.length ? "water" : seen.length ? "a drop" : "no way"} on every side of the step: walking off to ${fmtPos(to)} to start the staircase there`);
         try {
           await travel(rt, ctx, to, { reach: 3, allowSwim: false });
         } catch (err) {
