@@ -403,6 +403,12 @@ export class FakeWorld implements Bridge {
         this.calls.push("shelter");
         return { result: "armed" };
       }
+      case "control.shelterEnd": {
+        if (!this.reflex) return { result: "idle" };
+        this.reflex = null;
+        this.calls.push("shelterEnd");
+        return { result: "ended" };
+      }
       case "control.stopUsing": {
         // Releasing a drawn bow: the arrow hits the nearest crystal that is not caged.
         const held = this.slots.get(p.selected);

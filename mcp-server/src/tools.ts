@@ -468,6 +468,15 @@ export const TOOLS: ToolDef[] = [
     annotations: STEER,
   },
   {
+    name: "end_shelter",
+    method: "control.shelterEnd",
+    title: "End the shelter reflex",
+    description:
+      "Client-only; needs the mod's reflexes. Ends the respawn shelter reflex at once, leaving the hole as it is, so that movement commands are taken again. Only for something that cannot wait for the morning, such as the items of a death, which vanish five minutes after they fall: at night the hole is what keeps monsters off. Returns result \"ended\", or \"idle\" when it was not running.",
+    inputSchema: {},
+    annotations: STEER,
+  },
+  {
     name: "look",
     method: "control.look",
     title: "Set/adjust look angles",

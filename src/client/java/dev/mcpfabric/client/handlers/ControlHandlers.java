@@ -76,6 +76,15 @@ public final class ControlHandlers {
 			return o;
 		}));
 
+		// End the shelter reflex now (the hole stays as it is): a supervisor fetching a death's items, which vanish
+		// five minutes after they fall, cannot wait for the morning.
+		router.register("control.shelterEnd", ctx -> ClientMc.call(() -> {
+			Gates.playerControl();
+			JsonObject o = new JsonObject();
+			o.addProperty("result", BotController.get().endShelter());
+			return o;
+		}));
+
 		router.register("control.startUsing", ctx -> ClientMc.call(() -> {
 			Gates.playerControl();
 			ClientMc.mc().options.keyUse.setDown(true);

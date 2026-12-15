@@ -711,6 +711,13 @@ public final class BotController {
 	 * monster close. Movement, navigation and mining that run are stopped first. Returns "armed", or why
 	 * not: "off" (config {@code reflexes} disabled), "running" (it already runs), "dead".
 	 */
+	/** Ends the shelter reflex if it runs ({@code control.shelterEnd}): "ended" or "idle". */
+	public synchronized String endShelter() {
+		if (!shelter.active()) return "idle";
+		shelter.cancel("ended");
+		return "ended";
+	}
+
 	public synchronized String requestShelter(LocalPlayer p) {
 		if (!McpFabric.config().reflexes) return "off";
 		if (shelter.active()) return "running";

@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format is based on
 - A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
   monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
   and waits there until the monster has gone; the result says where and the health before and after.
+- `end_shelter` tool (`control.shelterEnd`): ends the respawn shelter reflex at once, so that a supervisor can
+  fetch a death's items at night before they vanish.
 - `blaze_stand` holds a pocket that a blaze came into in spans of the trial's length and moves the pocket closer
   once a span passes with no blaze in reach, keeping the rods it got, instead of waiting out the whole time.
 - `fight` with `hold` climbs (with a block or two under the feet) to a blaze rod or pearl that fell one to three
