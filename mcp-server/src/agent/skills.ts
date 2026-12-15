@@ -1894,6 +1894,11 @@ export interface FightOptions {
    * for food: in a real game the ones near spawn were all eaten and every hunt ended "no cow within 32").
    */
   seek?: number;
+  /**
+   * false: stop at `minHealth` even with a monster at arm's length (the caller has a better way out, such as
+   * branch_mine walling the tunnel in). Fighting on is also off when two or more are at arm's length.
+   */
+  fightOn?: boolean;
 }
 
 /** How far one `seek` leg walks before looking around again. */
@@ -2238,6 +2243,12 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           .filter((m) => !/creeper|blaze|ghast/.test(m.type) && !PROVOKABLE.test(m.type) && (!types || types.includes(m.type)));
         if (!close.length) {
           if (cornered) return summary(`stopped at health ${(await rt.body.self()).health.toFixed(0)} once nothing was at arm's length any more (limit ${minHealth}) — eat or heal before going on`);
+          throw err;
+        }
+        // Fighting on holds against one; a pack wins the trade. R2 (12-15 12:28) fought on at health 9 in a tunnel
+        // at y 6 and went from 20 to 0 in 14 s against zombies, where branch_mine would have walled the tunnel in.
+        if (opts.fightOn === false || close.length >= 2) {
+          ctx.log(`health ${(await rt.body.self()).health.toFixed(0)} with ${close.length} ${shortId(close[0]!.type)}${close.length > 1 ? "s" : ""} at arm's length: not fighting on`);
           throw err;
         }
         self = await rt.body.self();

@@ -1011,6 +1011,13 @@ test("fight fights on at low health with a wither skeleton at arm's length", asy
     // nothing close: the limit stops it as before
     world.mobs.push({ uuid: "w2", type: "minecraft:wither_skeleton", x: 5.5, y: 64, z: 0.5, health: 20 });
     assert.match(await tool("fight", { types: ["wither_skeleton"], radius: 8, minHealth: 12, maxSeconds: 20, waitSeconds: 25 }), /stopped for safety/);
+    world.mobs.length = 0;
+    // two at arm's length: a pack wins the trade, stop at the limit
+    world.player.dimension = "minecraft:overworld";
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 2.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "z2", type: "minecraft:zombie", x: 0.5, y: 64, z: 2.5, health: 20 });
+    const pack = await tool("fight", { types: ["zombie"], radius: 6, minHealth: 12, maxSeconds: 20, waitSeconds: 25 });
+    assert.match(pack, /\[failed\][\s\S]*stopped for safety[\s\S]*2 zombies at arm's length: not fighting on/, pack);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

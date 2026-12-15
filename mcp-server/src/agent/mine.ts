@@ -494,7 +494,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     if (mobs.some((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6)) {
       ctx.log("hostile mobs close: fighting them first");
       try {
-        await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: 10 });
+        await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: 10, fightOn: false });
       } catch (e) {
         if (!(e instanceof JobFailure)) throw e;
       }

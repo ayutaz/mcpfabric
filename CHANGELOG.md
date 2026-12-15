@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format is based on
 - A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
   monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
   and waits there until the monster has gone; the result says where and the health before and after.
+- `fight` no longer fights on below `minHealth` with two or more monsters at arm's length, nor with the new
+  `fightOn: false`; `branch_mine` passes it, so a hurt player walls the tunnel in instead.
 - `pick_up_items` goes back the way the player came (up to 24 blocks) when a pack of monsters, or one with the
   player below half health, is still within 12 blocks once the items are back.
 - `end_shelter` tool (`control.shelterEnd`): ends the respawn shelter reflex at once, so that a supervisor can
