@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` uses the spawner it remembers when that is within 8 blocks but hidden from sight, instead of seeking one by its bearing into the blazes.
 - Agent runtime: `blaze_stand` breaks its own wall on the side of a rod lying just outside it before walking to the rod, since the walker found no way out of the pocket on its own.
 - Agent runtime: `blaze_stand` digs out to a blaze rod lying just behind its own walls and puts the walls back once it is in again, instead of leaving every such rod as unreachable.
 - Agent runtime: `blaze_stand` walls in at once when two or more wither skeletons stop its last steps to the stand, instead of fighting them in the open.

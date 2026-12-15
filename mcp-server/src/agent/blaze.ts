@@ -274,6 +274,25 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   /** Stopped on the way by blaze fire or a crowd of blazes: no more walking, the pocket goes where the player is. */
   const stopped = { here: false };
   const world = await rt.world().catch(() => "");
+  // The spawner found before, when it is close: walls hide it from the scan even two blocks off, and the seek
+  // that followed walked into the blazes (D4 12-16 07:52 held a pocket 2 blocks from the remembered cage as "no
+  // spawner in sight", open toward a blaze 6 blocks up, and killed none in 180 s). The block itself tells.
+  const knownClose = async (): Promise<Pos | undefined> => {
+    let known: Pos | undefined;
+    try {
+      known = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
+    } catch {
+      known = undefined;
+    }
+    const me = await rt.body.self();
+    if (!known || horizontalDistance(known, me) > 8 || Math.abs(known.y - me.y) > 6) return undefined;
+    const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
+    return b && b.loaded && /spawner$/.test(b.id ?? "") ? { x: known.x, y: known.y, z: known.z } : undefined;
+  };
+  if (!cage) {
+    cage = await knownClose();
+    if (cage) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
+  }
   if (!cage && (opts.round ?? 1) === 1) {
     // The spawner found before: back to it.
     let known: (Pos & { at: number }) | undefined;
@@ -296,6 +315,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
     if (!cage) cage = await seekSpawner(rt, ctx, minHealth, stopped);
     if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);
+    else if ((cage = await knownClose())) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
   }
   if (cage) {
     try {
