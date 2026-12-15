@@ -1115,6 +1115,32 @@ test("blaze_stand walls in instead of fighting two wither skeletons on the last 
   }
 });
 
+test("blaze_stand breaks its own wall toward a rod lying just outside it and puts it back", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 8, round: 3 }));
+    for (let i = 0; i < 200 && !rt.jobs.get(job.id)!.log.some((l) => /holding this spot/.test(l)); i++) await new Promise((r) => setTimeout(r, 25));
+    // the blaze is killed; its rod lies on the floor just past the wall opposite the opening, where no walk gets
+    world.mobs.length = 0;
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 2, y: 64, z: 0 });
+    world.needsDig.add("2,64,0");
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /behind the walls: digging out to it\n[\s\S]*opened the wall at 1 64 0 toward it/, log);
+    assert.match(log, /back in the stand: [1-9]\d* of [1-9]\d* wall blocks? put back/, log);
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+    assert.match(world.blocks.get("1,64,0") ?? "", /netherrack/, "the wall is put back");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand picks up the rods left round the stand and shuts the opening when it ends", async () => {
   const h = setup();
   try {

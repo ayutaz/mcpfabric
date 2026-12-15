@@ -644,6 +644,26 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log("the wither skeleton went: opened it again");
     return true;
   };
+  // A rod just outside the walls: the walker's own digging found no way out of the pocket (D3 12-16 07:15 killed 20
+  // blazes from one pocket, every rod 2 to 3 blocks off on the floor of the spawner's room, "could not reach" each).
+  // Break the wall on the rod's side, feet and head; onBack puts it back.
+  const openFor = async (drop: { x: number; y: number; z: number }): Promise<void> => {
+    const sides = SIDES.map(([sx, sz]) => ({ sx, sz, x: stand.feet.x + sx, z: stand.feet.z + sz }))
+      .sort((a, b) => Math.hypot(a.x + 0.5 - drop.x, a.z + 0.5 - drop.z) - Math.hypot(b.x + 0.5 - drop.x, b.z + 0.5 - drop.z));
+    const side = sides[0]!;
+    if (side.sx === stand.face[0] && side.sz === stand.face[1]) return; // the opening is that way already
+    let opened = 0;
+    for (const h of [0, 1]) {
+      const cell = { x: side.x, y: stand.feet.y + h, z: side.z };
+      const [b] = await rt.body.blocks([cell], { tool: true });
+      if (!b || !b.loaded || b.air || !openable(b)) continue;
+      if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+      await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+      await rt.body.breakBlock(cell).catch(() => undefined);
+      if (await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, 5000)) opened++;
+    }
+    if (opened) ctx.log(`opened the wall at ${side.x} ${stand.feet.y} ${side.z} toward it`);
+  };
   // Back from digging out to a rod: put back the walls and the roof the walk broke (the opening stays open).
   const onBack = async (): Promise<void> => {
     const holes = (await rt.body.blocks(stand.fill)).filter((b) => b.loaded && b.air);
@@ -651,7 +671,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     for (const cell of holes) if ((await place({ x: cell.x, y: cell.y, z: cell.z })) === "ok") put++;
     if (holes.length) ctx.log(`back in the stand: ${put} of ${holes.length} wall block${holes.length === 1 ? "" : "s"} put back`);
   };
-  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, onBack };
+  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, openFor, onBack };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job

@@ -1910,6 +1910,8 @@ export interface FightOptions {
    * and `onBack` is called once the player is back on the spot (blaze_stand puts its walls back).
    */
   digToDrops?: boolean;
+  /** Before that dig: open the stand's wall on the drop's side (blaze_stand breaks it itself). */
+  openFor?: (drop: { x: number; y: number; z: number }) => Promise<void>;
   onBack?: () => Promise<void>;
   /**
    * With none of `types` in range, explore this many frontier legs looking for them before giving up (animals
@@ -2201,6 +2203,10 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         if (got <= 0 && opts.digToDrops && Math.hypot(drop.x - spot.x, drop.z - spot.z) <= 4 && Math.abs(drop.y - spot.y) <= 2) {
           ctx.log(`the ${shortId(id)} at ${fmtPos(drop)} is behind the walls: digging out to it`);
           dug = true;
+          if (opts.openFor) {
+            await lower();
+            await opts.openFor(drop);
+          }
           got = await fetch(true, true);
         }
         if (got > 0) picked += got;
