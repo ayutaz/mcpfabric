@@ -23,6 +23,12 @@ export interface BlazeStandOptions {
   pocketWaitSeconds?: number;
 }
 
+/** kv key: the blaze spawner found last ({x, y, z, at}). */
+export const SPAWNER_KEY = "blaze_spawner";
+/** Legs of SEEK_LEG blocks walked toward a spawner's bearing before giving up. */
+const SEEK_LEGS = 8;
+const SEEK_LEG = 16;
+
 /** kv key: where a blaze was last seen in the Nether ({x, y, z, at}). */
 export const BLAZE_SEEN_KEY = "blaze_seen";
 
@@ -119,6 +125,59 @@ function standCells(cage: Pos): Pos[] {
 
 const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
 
+async function seenSpawner(rt: AgentRuntime, near: Pos): Promise<Pos | undefined> {
+  const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
+  return (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, near) - horizontalDistance(b, near))[0];
+}
+
+/**
+ * Walk toward a spawner the line-of-sight scan does not show, by its bearing (what the debug screen's pie gives a
+ * player), in legs of SEEK_LEG blocks, looking for it after each. Fortress spawners stand on raised platforms in
+ * the open bridge part; in 47 blaze_stand jobs of R2 and D1 (12-12 to 12-15) the scan never saw one, and the
+ * pockets they held instead kept 6 rods. Returns the spawner when it came into sight.
+ */
+async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<Pos | undefined> {
+  let heading: number | undefined;
+  for (let leg = 0; leg < SEEK_LEGS; leg++) {
+    ctx.checkpoint();
+    const me = await rt.body.self();
+    const seen = await seenSpawner(rt, me);
+    if (seen && horizontalDistance(seen, me) <= 40) return seen;
+    const { spawners } = await rt.body.spawnerBearings().catch(() => ({ spawners: [] as { yaw: number; vertical: string }[] }));
+    if (!spawners.length) {
+      if (leg === 0) ctx.log("no spawner in the rendered chunks");
+      return undefined;
+    }
+    // Keep after the one already followed: the bearing nearest the last heading.
+    const diff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+    const b = heading === undefined ? spawners[0]! : [...spawners].sort((x, y) => diff(x.yaw, heading!) - diff(y.yaw, heading!))[0]!;
+    // A bearing that swings a lot after a leg: the spawner is close, take shorter steps.
+    const turned = heading !== undefined && diff(b.yaw, heading) > 75;
+    if (turned) ctx.log(`the spawner's bearing turned from ${heading} to ${b.yaw} degrees: it is close by`);
+    heading = b.yaw;
+    const rad = (b.yaw * Math.PI) / 180;
+    const step = turned ? SEEK_LEG / 2 : SEEK_LEG;
+    const to = {
+      x: Math.floor(me.x - Math.sin(rad) * step),
+      y: Math.floor(me.y) + (b.vertical === "above" ? 3 : b.vertical === "below" ? -3 : 0),
+      z: Math.floor(me.z + Math.cos(rad) * step),
+    };
+    ctx.log(`a spawner ${b.vertical === "level" ? "" : `${b.vertical} you `}at bearing ${b.yaw} degrees: walking ${step} blocks toward it, to ${fmtPos(to)}`);
+    ctx.progress(`toward the spawner at bearing ${b.yaw}`);
+    try {
+      await travel(rt, ctx, to, { reach: 3, minHealth });
+    } catch (err) {
+      if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+      ctx.log(`could not walk on toward it: ${err.message.slice(0, 120)}`);
+      const there = await seenSpawner(rt, await rt.body.self());
+      return there && horizontalDistance(there, await rt.body.self()) <= 40 ? there : undefined;
+    }
+  }
+  const last = await rt.body.self();
+  const seen = await seenSpawner(rt, last);
+  return seen && horizontalDistance(seen, last) <= 40 ? seen : undefined;
+}
+
 async function rods(rt: AgentRuntime): Promise<number> {
   return (await rt.body.itemCounts().catch(() => ({} as Record<string, number>)))["minecraft:blaze_rod"] ?? 0;
 }
@@ -168,12 +227,43 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const minHealth = opts.minHealth ?? 8;
   const self = await vitals(rt, minHealth);
   if (!/the_nether$/.test(self.dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
-  const scan = await rt.body.scan({ radius: 2, find: ["spawner"], findLimit: 8 });
+  const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
   const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
   const inv = await rt.body.inventory();
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
   let cage: Pos | undefined = cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  const world = await rt.world().catch(() => "");
+  if (!cage && (opts.round ?? 1) === 1) {
+    // The spawner found before: back to it.
+    let known: (Pos & { at: number }) | undefined;
+    try {
+      known = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
+    } catch {
+      known = undefined;
+    }
+    if (known && horizontalDistance(known, self) > 6 && horizontalDistance(known, self) <= 400) {
+      ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
+      ctx.progress(`to the spawner at ${fmtPos(known)}`);
+      try {
+        await travel(rt, ctx, known, { reach: 6, minHealth });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        ctx.log(`could not get back to it: ${err.message.slice(0, 120)}`);
+      }
+      const seen = await seenSpawner(rt, await rt.body.self());
+      if (seen && horizontalDistance(seen, await rt.body.self()) <= 40) cage = seen;
+    }
+    if (!cage) cage = await seekSpawner(rt, ctx, minHealth);
+    if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);
+  }
+  if (cage) {
+    try {
+      rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
+    } catch {
+      // no memory database
+    }
+  }
   const pocket = !cage;
   const round = opts.round ?? 1;
   const started = Date.now();

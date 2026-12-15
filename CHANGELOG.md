@@ -39,6 +39,12 @@ All notable changes to this project are documented here. The format is based on
 - A job that stops for safety at low health with a monster within 8 blocks (or a fight that ends low once the
   monster is a step off) has the client's shelter reflex dig the player in and seal the top before it ends,
   and waits there until the monster has gone; the result says where and the health before and after.
+- `perception.spawnerBearings` (client, vision lock, read-only token): the yaw in 15-degree steps and
+  above/level/below of each spawner in the rendered chunks, with no positions or distances (what the debug
+  screen's profiler pie gives a player).
+- `blaze_stand` looks for the spawner as `minecraft:spawner` (it asked the scan for `spawner`, which never
+  matched, so no job ever used a cage); with none in sight it walks toward a spawner's bearing in legs of 16
+  blocks, and it remembers the spawner it found and goes back to it in later jobs.
 - `blaze_stand` picks up the blaze rods left within 8 blocks of its stand when the hold ends (unless a wither
   skeleton is near), shuts its opening again before it returns, and stays shut and fails when it is hurt with
   nothing to eat instead of opening up again.

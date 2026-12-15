@@ -203,6 +203,11 @@ export class Body {
     return this.bridge.call("perception.scan", opts);
   }
 
+  /** Directions of the spawners in the rendered chunks (yaw in 15-degree steps; no positions, no distances). */
+  spawnerBearings(): Promise<{ spawners: { yaw: number; vertical: "above" | "level" | "below" }[]; renderDistance: number }> {
+    return this.bridge.call("perception.spawnerBearings", {});
+  }
+
   async blocks(positions: Pos[], opts: { tool?: boolean } = {}): Promise<BlockProbe[]> {
     const r = await this.bridge.call<{ blocks: BlockProbe[] }>("perception.blocks", { positions, ...opts });
     return r.blocks;

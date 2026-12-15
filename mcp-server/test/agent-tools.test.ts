@@ -971,6 +971,34 @@ test("blaze_stand moves on from a pocket once the blazes stop coming, keeping wh
   }
 });
 
+test("blaze_stand heads for a spawner out of sight by its bearing, then remembers it", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 66; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 60, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 4 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /a spawner at bearing -90 degrees: walking 16 blocks toward it/, log);
+    assert.match(log, /spawner in sight at 60 64 0/, log);
+    assert.match(log, /spawner at 60 64 0; stand at 5[78] 6[34] -?[01] facing it/, log);
+    assert.ok(world.player.x > 50, `went east to it (x ${world.player.x})`);
+    // the next job, started away from it, goes straight back
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    const again = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(again.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(rt.jobs.get(again.id)!.log.some((l) => /going back to the spawner found at 60 64 0/.test(l)), rt.jobs.get(again.id)!.log.join("\n"));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand picks up the rods left round the stand and shuts the opening when it ends", async () => {
   const h = setup();
   try {

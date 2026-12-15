@@ -31,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -66,7 +67,9 @@ import java.util.function.Predicate;
  *       (containers, workstations, beds, portals, spawners) and positions of requested blocks;</li>
  *   <li>{@code perception.blocks} — block ids at given positions, optionally with the best hotbar
  *       tool to mine each one;</li>
- *   <li>{@code perception.entities} — nearby dropped items, hostile and passive mobs, players.</li>
+ *   <li>{@code perception.entities} — nearby dropped items, hostile and passive mobs, players;</li>
+ *   <li>{@code perception.spawnerBearings} — the directions of the spawners in the loaded chunks, without
+ *       positions or distances.</li>
  * </ul>
  */
 public final class PerceptionHandlers {
@@ -108,6 +111,14 @@ public final class PerceptionHandlers {
 			Gates.vision();
 			double radius = Math.max(1, Math.min(64, ctx.optDouble("radius", 16)));
 			return entities(ClientMc.level(), ClientMc.player(), radius, new HashSet<>(ctx.getStringList("kinds")));
+		}));
+
+		// The directions of the spawners in the loaded chunks, as the debug screen's profiler pie gives a
+		// player ("mobSpawner" shows while one is rendered): a heading for the fortress's blaze spawner that
+		// walls and ledges hide from the line-of-sight scan. No positions and no distances.
+		router.register("perception.spawnerBearings", ctx -> ClientMc.call(() -> {
+			Gates.vision();
+			return spawnerBearings(ClientMc.level(), ClientMc.player());
 		}));
 
 		router.register("perception.blocks", ctx -> ClientMc.call(() -> {
@@ -441,6 +452,42 @@ public final class PerceptionHandlers {
 		JsonObject o = new JsonObject();
 		o.add("entities", out);
 		return o;
+	}
+
+	/** Yaw (Minecraft's: 0 south, 90 west) to each spawner in the rendered chunks, in steps of 15 degrees. */
+	private static JsonObject spawnerBearings(ClientLevel level, LocalPlayer player) {
+		int view = Math.max(2, Math.min(32, Minecraft.getInstance().options.getEffectiveRenderDistance()));
+		int pcx = player.blockPosition().getX() >> 4;
+		int pcz = player.blockPosition().getZ() >> 4;
+		List<int[]> bearings = new ArrayList<>();
+		for (int cx = pcx - view; cx <= pcx + view; cx++) {
+			for (int cz = pcz - view; cz <= pcz + view; cz++) {
+				LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+				if (chunk == null || chunk.isEmpty()) continue;
+				for (BlockEntity be : chunk.getBlockEntities().values()) {
+					if (!(be instanceof SpawnerBlockEntity)) continue;
+					BlockPos p = be.getBlockPos();
+					double dx = p.getX() + 0.5 - player.getX();
+					double dz = p.getZ() + 0.5 - player.getZ();
+					double dy = p.getY() + 0.5 - player.getEyeY();
+					int yaw = (int) (Math.round(Math.toDegrees(Math.atan2(-dx, dz)) / 15.0) * 15);
+					if (yaw >= 180) yaw -= 360;
+					bearings.add(new int[]{yaw, dy > 6 ? 1 : dy < -6 ? -1 : 0});
+				}
+			}
+		}
+		bearings.sort(Comparator.comparingInt((int[] b) -> b[0]).thenComparingInt(b -> b[1]));
+		JsonArray out = new JsonArray();
+		for (int[] b : bearings) {
+			JsonObject o = new JsonObject();
+			o.addProperty("yaw", b[0]);
+			o.addProperty("vertical", b[1] > 0 ? "above" : b[1] < 0 ? "below" : "level");
+			out.add(o);
+		}
+		JsonObject r = new JsonObject();
+		r.add("spawners", out);
+		r.addProperty("renderDistance", view);
+		return r;
 	}
 
 	private static boolean exposed(ClientLevel level, BlockPos pos) {

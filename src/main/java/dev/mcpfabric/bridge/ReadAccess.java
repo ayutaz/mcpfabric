@@ -15,7 +15,7 @@ public final class ReadAccess {
 			"chat.getRecent", "events.getRecent",
 			"player.getState", "player.getInventory", "player.getEquipment", "player.getStatusEffects",
 			"vision.screenshot", "vision.describeScene",
-			"perception.scan", "perception.blocks", "perception.entities",
+			"perception.scan", "perception.blocks", "perception.entities", "perception.spawnerBearings",
 			"recipes.query", "nav.status", "screen.get", "ui.widgets", "session.worlds", "supervised.status");
 
 	private ReadAccess() {}

@@ -218,6 +218,19 @@ export class FakeWorld implements Bridge {
         }
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found, ...(this.lineOfSight ? { lineOfSight: true, sightRange: 48 } : {}) };
       }
+      case "perception.spawnerBearings": {
+        const spawners = [];
+        for (const [k, id] of this.blocks) {
+          if (!/spawner/.test(id)) continue;
+          const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+          if (Math.hypot(x + 0.5 - p.x, z + 0.5 - p.z) > 160) continue;
+          let yaw = Math.round((Math.atan2(-(x + 0.5 - p.x), z + 0.5 - p.z) * 180) / Math.PI / 15) * 15;
+          if (yaw >= 180) yaw -= 360;
+          const dy = y + 0.5 - (p.y + 1.62);
+          spawners.push({ yaw, vertical: dy > 6 ? "above" : dy < -6 ? "below" : "level" });
+        }
+        return { spawners, renderDistance: 10 };
+      }
       case "perception.blocks": {
         this.onBlocks?.(a.positions as P[], !!a.tool);
         // As in the mod: one call takes at most 512 positions.

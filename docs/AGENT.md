@@ -48,6 +48,7 @@ tested without a game. The mod only gained what needs game access:
 | `perception.blocks` | client | block ids and full states at positions, the top of each collision box and whether it is climbable (for the walking check), optionally with the best hotbar tool and whether it can harvest the block |
 | `interact.placeAt` | client | place the held block into a cell with given properties: the mod tries every click within reach against the block's placement rules and turns the player to the one that gives them |
 | `perception.entities` | client | nearby dropped items, hostile/passive mobs and players, nearest first |
+| `perception.spawnerBearings` | client | the yaw (15-degree steps) and above/level/below of each spawner in the rendered chunks, no positions or distances: what the debug screen's profiler pie tells a player; blaze_stand heads for a fortress spawner by it |
 | `container.open/state/click/transfer/close` | client | open a block's menu, read it, click or shift-click slots, move items in bulk |
 | `recipes.query` | client | recipes producing given items: type, result, one list of accepted ids per slot, `known` (unlocked) |
 | `craft.place` | client | place a recipe into the open crafting grid through the recipe book (needs `enablePlayerControl`; capability group `crafting`) |
