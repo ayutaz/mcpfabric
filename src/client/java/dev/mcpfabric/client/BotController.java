@@ -240,6 +240,7 @@ public final class BotController {
 			}
 			// In the shelter hole too: a hit does not move the player. Not while eating or blocking (a hit stops both).
 			if (reflexes && !survival.eating() && !survival.ownsMovement()) guard.tick(mc, p);
+			if (reflexes) GazeReflex.tick(mc, p);
 			if (path != null && !survival.ownsMovement()) {
 				steer(mc, p); // while the survival reflex flees or blocks, the path waits
 			}

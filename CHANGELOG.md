@@ -372,6 +372,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- A new reflex (with `reflexes` on) tilts the view under the eyes of any calm enderman it would meet, so that
+  scripts and jobs that look level (walking into a portal, looking round) do not set it on the player. Not while an
+  item is in use, and not for an enderman that is already angry (client, both loaders).
+- `sleep_in_bed` digs the upper cells of a bed-sized space first: from the eyes the ray to a cell at your feet
+  beside you passes through the cell over it, so that one was broken instead and the dig gave up.
 - The walker (`nav.pathTo`) looks 25 degrees down while it walks, so that its gaze does not cross the eyes of
   endermen standing about, which then attack (client, both loaders).
 - `blaze_stand` puts out fire in its stand and round its feet while it holds (a fireball sets the floor
