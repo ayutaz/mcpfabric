@@ -1354,6 +1354,25 @@ test("blaze_stand strikes a wither skeleton standing in its opening, shield up b
   }
 });
 
+test("blaze_stand walls in where a crowd of blazes stops its walk up to them", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 20; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    for (let i = 0; i < 4; i++) world.mobs.push({ uuid: `bc${i}`, type: "minecraft:blaze", x: 10.5 + i, y: 65, z: 0.5, health: 200 });
+    world.navFail = "moving"; // the walk up is still under way when it looks round
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 4 });
+    world.navFail = undefined;
+    assert.doesNotMatch(out, /\[failed\]/);
+    assert.match(out, /hurt on the way up \(4 blazes within 16 blocks[^\n]*a pocket where I stand\n[\s\S]*a pocket here at 0 64 0 open toward the blaze/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("craft throws junk again from the open grid when thrown stacks come back", async () => {
   const h = setup();
   try {

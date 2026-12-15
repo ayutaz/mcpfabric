@@ -27,6 +27,8 @@ export interface BlazeStandOptions {
 export const SPAWNER_KEY = "blaze_spawner";
 /** Legs of SEEK_LEG blocks walked toward a spawner's bearing before giving up. */
 /** Mobs that shut a blaze stand's opening while they are by it, and how long to wait for one to go (s). */
+/** The walk stops that mean "wall in right here" (blaze fire at low health, a crowd of blazes): skills.ts waitNavigation. */
+const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
 const THREAT_WAIT_S = 45;
 const SEEK_LEGS = 8;
@@ -156,7 +158,7 @@ async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Promise<vo
   ctx.log(`${shortId(stack.id)} into the hotbar to climb on`);
 }
 
-async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<Pos | undefined> {
+async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean }): Promise<Pos | undefined> {
   let heading: number | undefined;
   await pillarBlocksAtHand(rt, ctx);
   for (let leg = 0; leg < SEEK_LEGS; leg++) {
@@ -194,7 +196,7 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number)
         await travel(rt, ctx, to, { reach: 3, minHealth });
         break;
       } catch (err) {
-        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
         if (tries === 0 && !err.message.startsWith("stopped") && step > 4) {
           // a wall or a drop in the way of the whole leg: half of it often goes round (then the next leg goes on)
           step = Math.floor(step / 2);
@@ -203,6 +205,7 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number)
           continue;
         }
         ctx.log(`could not walk on toward it: ${err.message.slice(0, 120)}`);
+        if (STOP_HERE.test(err.message)) stopped.here = true;
         const there = await seenSpawner(rt, await rt.body.self());
         return there && horizontalDistance(there, await rt.body.self()) <= 40 ? there : undefined;
       }
@@ -268,6 +271,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
   let cage: Pos | undefined = cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  /** Stopped on the way by blaze fire or a crowd of blazes: no more walking, the pocket goes where the player is. */
+  const stopped = { here: false };
   const world = await rt.world().catch(() => "");
   if (!cage && (opts.round ?? 1) === 1) {
     // The spawner found before: back to it.
@@ -283,13 +288,13 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       try {
         await travel(rt, ctx, known, { reach: 6, minHealth });
       } catch (err) {
-        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
         ctx.log(`could not get back to it: ${err.message.slice(0, 120)}`);
       }
       const seen = await seenSpawner(rt, await rt.body.self());
       if (seen && horizontalDistance(seen, await rt.body.self()) <= 40) cage = seen;
     }
-    if (!cage) cage = await seekSpawner(rt, ctx, minHealth);
+    if (!cage) cage = await seekSpawner(rt, ctx, minHealth, stopped);
     if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);
   }
   if (cage) {
@@ -329,7 +334,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         try {
           await travel(rt, ctx, last, { reach: 8, minHealth });
         } catch (err) {
-          if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+          if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
           ctx.log(`could not get there: ${err.message.slice(0, 120)}`);
         }
         blazes = await seen();
@@ -352,13 +357,13 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // (0 rods) while walking up to one killed 9 in 10 jobs (3 rods). Further than 16 m, a walk there first.
     const pick = blazes.find((b) => !guardedAt(b));
     if (pick && pick !== blazes[0]) blazes = [pick, ...blazes.filter((b) => b !== pick)];
-    if (pick && pick.distance > 16 && round === 1) {
+    if (pick && pick.distance > 16 && round === 1 && !stopped.here) {
       ctx.log(`blaze at ${fmtPos(pick)} (${Math.round(pick.distance)} m off, no wither skeleton by it): going closer first`);
       ctx.progress(`toward the blaze at ${fmtPos(pick)}`);
       try {
         await travel(rt, ctx, { x: Math.floor(pick.x), y: Math.floor(pick.y), z: Math.floor(pick.z) }, { reach: 10, minHealth });
       } catch (err) {
-        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
         ctx.log(`could not get closer: ${err.message.slice(0, 120)}`);
       }
       guards = await lookout();
@@ -371,7 +376,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     if (b0.distance > 6 && (b0.distance > 16 || guarded)) {
       ctx.log(`not walking up to the blaze at ${fmtPos(b0)} (${b0.distance > 16 ? `${Math.round(b0.distance)} m off` : "wither skeletons by it"}): a pocket where I stand`);
     }
-    if (b0.distance > 6 && b0.distance <= 16 && !guarded) {
+    if (stopped.here) ctx.log("stopped on the way with blazes about: a pocket where I stand");
+    else if (b0.distance > 6 && b0.distance <= 16 && !guarded) {
       const b = blazes[0]!;
       try {
         await rt.body.pathTo({ x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z) }, { reachRadius: 4, timeoutSeconds: 30, allowDig: true, allowPillar: true, allowSwim: false });
@@ -381,7 +387,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         blazes = (await seen()).length ? await seen() : blazes;
       } catch (err) {
         // Hurt under fire on the way (waitNavigation's blaze stop): wall in here instead.
-        if (err instanceof JobFailure && err.message.startsWith("stopped: health")) {
+        if (err instanceof JobFailure && STOP_HERE.test(err.message)) {
           await rt.body.navStop().catch(() => undefined);
           ctx.log(`hurt on the way up (${err.message.split(" — ")[0].replace("stopped: ", "")}): a pocket where I stand`);
         } else {
