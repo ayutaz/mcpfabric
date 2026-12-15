@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
-import type { BlockProbe } from "./body.js";
+import type { BlockProbe, NearbyEntity } from "./body.js";
 import { compilePlan, formatPlanSummary, lint, type Plan } from "./build.js";
 
 import {
@@ -17,6 +17,7 @@ import {
   fmtPos,
   fmtSeen,
   fullId,
+  horizontalDistance,
   shortDim,
   shortId,
   type Located,
@@ -867,6 +868,19 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         label = fmtPos(target);
       } else {
         throw new Error("give x and z (and optionally y), or place");
+      }
+      // Not up to the blazes: R2 (12-15 20:56) had blaze_stand refuse to walk 25 m to one, then travel_to'd there
+      // itself and died within 15 s among two blazes and the zombified piglins by them, the rods it held lost.
+      if (!retreat && (await rt.body.self()).dimension === "minecraft:the_nether") {
+        const BLAZE_KEEP_OFF = 10; // blocks, level
+        const blazes = (await rt.body.entities(48, ["hostile"]).catch(() => [] as NearbyEntity[]))
+          .filter((m) => m.type === "minecraft:blaze" && horizontalDistance(m, target) <= BLAZE_KEEP_OFF);
+        if (blazes.length) {
+          throw new Error(
+            `${blazes.length} blaze${blazes.length > 1 ? "s" : ""} within ${BLAZE_KEEP_OFF} blocks of ${label} (${blazes.map((b) => fmtPos(b)).join(", ")}): ` +
+              "walking up to blazes in the open is how the player dies; start blaze_stand where you stand (it walls a pocket in and the blazes come to it), or pick a spot farther off",
+          );
+        }
       }
       return startJob(rt, session, "travel", `to ${label}`, args.waitSeconds, (ctx) =>
         travel(rt, ctx, target, {

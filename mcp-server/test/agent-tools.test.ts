@@ -186,8 +186,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // hurt in the Nether with a blaze shooting: stop and say to wall in
     world.player.dimension = "minecraft:the_nether";
     world.player.health = 12;
-    world.mobs.push({ uuid: "b9", type: "minecraft:blaze", x: 24.5, y: 66, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "b9", type: "minecraft:blaze", x: 18.5, y: 66, z: 0.5, health: 20 });
     assert.match(await tool("travel_to", { x: 30, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: health 12 with 1 blaze shooting[\s\S]*blaze_stand right here/);
+    // not up to the blazes themselves
+    await assert.rejects(tool("travel_to", { x: 20, z: 3, waitSeconds: 30 }), /1 blaze within 10 blocks of 20 \d+ 3[\s\S]*start blaze_stand where you stand/);
     world.mobs.length = 0;
     world.player.health = 20;
     world.player.dimension = "minecraft:overworld";
