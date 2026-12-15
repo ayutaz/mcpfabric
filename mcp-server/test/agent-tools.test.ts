@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand } from "../src/agent/blaze.js";
-import { holdItem, pickUpDrops } from "../src/agent/skills.js";
+import { fight, holdItem, pickUpDrops } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 function setup(world = new FakeWorld()) {
@@ -1030,6 +1030,26 @@ test("blaze_stand climbs toward a spawner up on a bridge and halves a leg that h
     assert.match(log, /a spawner above you at bearing -90 degrees: walking 16 blocks toward it, to 16 70 0/, log);
     assert.match(log, /no way the whole leg: trying 8 blocks, to 8 70 0/, log);
     assert.ok(world.paths.some((p) => p.x === 8 && p.y === 70), "walked the half leg, up toward the bridge");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hold that douses puts out the fire a fireball left in and round its spot", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:netherrack");
+    world.give("minecraft:iron_sword", 1, 0);
+    world.set({ x: 1, y: 64, z: 0 }, "minecraft:fire").set({ x: 0, y: 65, z: 0 }, "minecraft:fire");
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["blaze"], maxSeconds: 2, douse: true }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.match(j.log.join("\n"), /put out the fire at /, j.log.join("\n"));
+    assert.match(String(j.result), /put out fire 1 time/);
+    assert.ok(!world.blocks.has("1,64,0") && !world.blocks.has("0,65,0"), "both fires are out");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -372,6 +372,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `blaze_stand` puts out fire in its stand and round its feet while it holds (a fireball sets the floor
+  alight, and standing in that fire was the most common death of the blaze hunt), and builds its walls from
+  other blocks before netherrack, on which fire never goes out. `fight` takes `douse` for this with `hold`.
 - `blaze_stand`'s walk toward a spawner's bearing climbs 6 blocks a leg when the spawner is above (the cages
   stand on the bridges, over the floor the walk starts on), tries half a leg when the whole one has no route, and
   first puts a stack of pillar blocks into the hotbar.

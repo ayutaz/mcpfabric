@@ -466,7 +466,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const now = (await rt.body.blocks([cell]))[0];
     if (solidProbe(now)) return "ok";
     const inv2 = await rt.body.inventory();
-    const item = [...inv2.hotbar, ...inv2.main].find((s) => WALL_BLOCK.test(s.id));
+    // Netherrack last: fire on top of it never goes out, and the fireballs that hit the stand light it.
+    const walls = [...inv2.hotbar, ...inv2.main].filter((s) => WALL_BLOCK.test(s.id));
+    const item = walls.find((s) => s.id !== "minecraft:netherrack") ?? walls[0];
     if (!item) return "no blocks left";
     // The guard reflex takes the sword up when a blaze comes close, between holding the block and the click
     // (R2 12-13, D1 12-13/12-14: "The main hand holds no block", and the pocket stayed open): hold it again.
@@ -582,7 +584,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`healed from ${low.toFixed(0)} to ${now.toFixed(0)} inside: opened it again`);
     return now > low;
   };
-  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10) };
+  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job

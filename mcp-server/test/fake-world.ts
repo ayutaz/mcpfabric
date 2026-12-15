@@ -460,7 +460,8 @@ export class FakeWorld implements Bridge {
       }
       case "interact.breakBlock": {
         const id = this.blockAt(a as P)?.replace(/\[.*$/, "");
-        if (id) {
+        if (id && /^minecraft:(soul_)?fire$/.test(id)) this.blocks.delete(key(a as P));
+        else if (id) {
           this.blocks.delete(key(a as P));
           this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y), z: Math.floor(a.z) + 0.5 });
         }

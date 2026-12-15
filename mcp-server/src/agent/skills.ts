@@ -1899,7 +1899,17 @@ export interface FightOptions {
    * branch_mine walling the tunnel in). Fighting on is also off when two or more are at arm's length.
    */
   fightOn?: boolean;
+  /**
+   * With `hold`: put out fire in the spot (feet and head) and on the four cells round the feet. A blaze's fireball
+   * sets the floor of a stand alight, on netherrack for good: "burned to a crisp while fighting Blaze" (standing in
+   * fire) was 7 of the 41 Nether deaths of rta-dragon by 12-16, the most of any cause with 4 more burned or walked into fire.
+   */
+  douse?: boolean;
 }
+
+/** How often a hold that douses looks for fire round its spot. */
+const DOUSE_EVERY_MS = 600;
+const FIRE = /^minecraft:(soul_)?fire$/;
 
 /** How far one `seek` leg walks before looking around again. */
 const SEEK_LEG = 64;
@@ -2024,12 +2034,14 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let picked = 0;
   let lastHit = 0;
   let lowAt = 0;
+  let doused = 0;
+  let douseAt = 0;
   const struck = new Map<string, number>(); // uuid -> when we last hit it
   const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}`;
   try {
   for (;;) {
     ctx.checkpoint();
@@ -2049,6 +2061,22 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       await lower();
       if (await opts.onLow()) {
         ({ weapon, cooldown } = await equipWeapon(rt));
+        continue;
+      }
+    }
+    if (opts.douse && Date.now() - douseAt >= DOUSE_EVERY_MS) {
+      douseAt = Date.now();
+      const [fx, fy, fz] = [Math.floor(spot.x), Math.floor(spot.y), Math.floor(spot.z)];
+      const cells = [{ x: fx, y: fy, z: fz }, { x: fx, y: fy + 1, z: fz }, { x: fx + 1, y: fy, z: fz }, { x: fx - 1, y: fy, z: fz },
+        { x: fx, y: fy, z: fz + 1 }, { x: fx, y: fy, z: fz - 1 }];
+      const fires = (await rt.body.blocks(cells).catch(() => [] as BlockProbe[])).filter((p) => !!p.id && FIRE.test(p.id));
+      if (fires.length) {
+        await lower();
+        for (const f of fires) {
+          await rt.body.lookAt(centerOf(f)).catch(() => undefined);
+          await rt.body.breakBlock(f).catch(() => undefined);
+        }
+        if (doused++ < 3) ctx.log(`put out the fire at ${fires.map((f) => fmtPos(f)).join(", ")}`);
         continue;
       }
     }
