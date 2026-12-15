@@ -1906,6 +1906,12 @@ export interface FightOptions {
   threat?: RegExp;
   onThreat?: () => Promise<boolean>;
   /**
+   * With `hold`: a drop close by that no walk or climb reaches is dug to (through the stand's own walls, mostly),
+   * and `onBack` is called once the player is back on the spot (blaze_stand puts its walls back).
+   */
+  digToDrops?: boolean;
+  onBack?: () => Promise<void>;
+  /**
    * With none of `types` in range, explore this many frontier legs looking for them before giving up (animals
    * for food: in a real game the ones near spawn were all eaten and every hunt ended "no cow within 32").
    */
@@ -2172,9 +2178,9 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         // drop is never reached (12-13, D1: eight "fetching blaze_rod" in a row from the stand, 0 rods).
         const id = drop.item!.id;
         const had = (await rt.body.itemCounts())[id] ?? 0;
-        const fetch = async (allowPillar: boolean): Promise<number> => {
+        const fetch = async (allowPillar: boolean, allowDig = false): Promise<number> => {
           let walked = true;
-          await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8, allowPillar }).catch(() => {
+          await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 8, allowPillar, ...(allowDig ? { allowDig } : {}) }).catch(() => {
             walked = false;
           });
           if (walked) await waitNavigation(rt, ctx, 12_000);
@@ -2189,6 +2195,14 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
           ctx.log(`the ${shortId(id)} at ${fmtPos(drop)} is ${Math.round(drop.y - spot.y)} up: climbing to it`);
           got = await fetch(true);
         }
+        // Behind the stand's own walls (D4 12-16 07:00: a pocket on the spawner's platform killed 10 blazes in 3
+        // minutes and every rod lay just outside it, "could not reach" each one): dig out to it, then wall in again.
+        let dug = false;
+        if (got <= 0 && opts.digToDrops && Math.hypot(drop.x - spot.x, drop.z - spot.z) <= 4 && Math.abs(drop.y - spot.y) <= 2) {
+          ctx.log(`the ${shortId(id)} at ${fmtPos(drop)} is behind the walls: digging out to it`);
+          dug = true;
+          got = await fetch(true, true);
+        }
         if (got > 0) picked += got;
         else {
           unreachable.add(drop.uuid);
@@ -2196,6 +2210,11 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         }
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         await waitNavigation(rt, ctx, 12_000);
+        if (dug && opts.onBack) {
+          await lower();
+          await opts.onBack();
+          ({ weapon, cooldown } = await equipWeapon(rt));
+        }
         continue;
       }
       // Something shooting from out of reach: hold the shield up toward it (the sword has no use, so the off hand

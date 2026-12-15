@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` digs out to a blaze rod lying just behind its own walls and puts the walls back once it is in again, instead of leaving every such rod as unreachable.
 - Agent runtime: `blaze_stand` walls in at once when two or more wither skeletons stop its last steps to the stand, instead of fighting them in the open.
 - Agent runtime: `blaze_stand` walls in where a crowd of blazes (or blaze fire at low health) stops its walk toward the spawner or a blaze, instead of failing with advice to start `blaze_stand`.
 - Agent runtime: a hold strikes a wither skeleton it cannot shut out (one standing in the opening of a blaze stand) and holds the shield toward it between swings.

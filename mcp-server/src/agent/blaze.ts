@@ -644,7 +644,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log("the wither skeleton went: opened it again");
     return true;
   };
-  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat };
+  // Back from digging out to a rod: put back the walls and the roof the walk broke (the opening stays open).
+  const onBack = async (): Promise<void> => {
+    const holes = (await rt.body.blocks(stand.fill)).filter((b) => b.loaded && b.air);
+    let put = 0;
+    for (const cell of holes) if ((await place({ x: cell.x, y: cell.y, z: cell.z })) === "ok") put++;
+    if (holes.length) ctx.log(`back in the stand: ${put} of ${holes.length} wall block${holes.length === 1 ? "" : "s"} put back`);
+  };
+  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, onBack };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job

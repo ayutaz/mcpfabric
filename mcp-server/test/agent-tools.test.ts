@@ -2037,6 +2037,30 @@ test("pickUpDrops walks to the ore's drop before the stone lying around it", asy
   }
 });
 
+test("a hold digs out to a rod behind its own walls and puts them back when it is in again", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    // the rod lies just outside the stand's wall, a block below it: no walk or climb gets there
+    world.drops.push({ uuid: "rod", id: "minecraft:blaze_rod", count: 1, x: 2, y: 63, z: 1 });
+    world.needsDig.add("2,63,1");
+    let backs = 0;
+    const job = rt.jobs.start("fight", "hold", (ctx) =>
+      fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: 4, digToDrops: true, onBack: async () => void backs++ }),
+    );
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /the blaze_rod at 2 63 1 is behind the walls: digging out to it/, log);
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+    assert.equal(backs, 1, "the walls are put back once it is in again");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("pickUpDrops digs its way to a drop no walk reaches, and passes a lost one by", async () => {
   const h = setup();
   try {
