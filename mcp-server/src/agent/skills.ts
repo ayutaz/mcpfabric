@@ -129,6 +129,9 @@ export const PROVOKABLE = /^minecraft:(zombified_piglin|piglin|enderman)$/;
 const HARD_HITTERS = /^minecraft:(wither_skeleton|piglin_brute|vindicator|ravager|warden)$/;
 /** Health at which a walk in the Nether with blazes in range stops (three fireballs take 15). */
 const BLAZE_STOP_HEALTH = 14;
+/** This many blazes within BLAZE_CROWD_R blocks stop a walk in the Nether at any health: wall in there. */
+const BLAZE_CROWD = 4;
+const BLAZE_CROWD_R = 16;
 
 /**
  * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
@@ -198,11 +201,18 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
       // open with blazes shooting (03:32: a 9 s travel_to toward them, then health 7, fireballed). Hurt with
       // blazes about, stop and wall in where the player is.
       const me = await rt.body.self().catch(() => undefined);
-      if (me && /the_nether$/.test(me.dimension) && me.health <= BLAZE_STOP_HEALTH) {
+      if (me && /the_nether$/.test(me.dimension)) {
         const blazes = (await rt.body.entities(20, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
-        if (blazes.length) {
+        if (blazes.length && me.health <= BLAZE_STOP_HEALTH) {
           await rt.body.navStop();
           throw new JobFailure(`stopped: health ${me.health.toFixed(0)} with ${blazes.length} blaze${blazes.length > 1 ? "s" : ""} shooting (nearest at ${fmtPos(blazes[0]!)}) — do not walk on in the open: blaze_stand right here walls you in (eat inside it), or go back the way you came`);
+        }
+        // Into a crowd of them, whatever the health: D4 (12-16) walked on toward a stand beside a cage with 18
+        // blazes about, stopped at health 13 right by the cage, and burned while the walls went in.
+        const close = blazes.filter((m) => m.distance <= BLAZE_CROWD_R);
+        if (close.length >= BLAZE_CROWD) {
+          await rt.body.navStop();
+          throw new JobFailure(`stopped: ${close.length} blazes within ${BLAZE_CROWD_R} blocks (nearest at ${fmtPos(close[0]!)}) — do not walk on into them: blaze_stand right here walls you in, and they come to its opening`);
         }
       }
       // Pillagers: the overworld's top killer of R2 (7 deaths, three of them in the last day). On 12-14 (04:05) a

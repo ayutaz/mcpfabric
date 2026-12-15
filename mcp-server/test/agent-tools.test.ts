@@ -195,6 +195,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // not up to the blazes themselves
     await assert.rejects(tool("travel_to", { x: 20, z: 3, waitSeconds: 30 }), /1 blaze within 10 blocks of 20 \d+ 3[\s\S]*start blaze_stand where you stand/);
     world.mobs.length = 0;
+    // nor into a crowd of them at full health
+    world.player.health = 20;
+    const px = Math.floor(world.player.x);
+    for (let i = 0; i < 4; i++) world.mobs.push({ uuid: `bc${i}`, type: "minecraft:blaze", x: px - 8.5 + i, y: 66, z: 4.5, health: 20 });
+    world.navFail = "moving"; // still under way when it looks round
+    assert.match(await tool("travel_to", { x: px + 40, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: 4 blazes within 16 blocks[\s\S]*blaze_stand right here/);
+    world.navFail = undefined;
+    world.mobs.length = 0;
     world.player.health = 20;
     world.player.dimension = "minecraft:overworld";
     // hurt with pillagers shooting: stop too
