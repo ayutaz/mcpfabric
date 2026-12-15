@@ -166,7 +166,7 @@ export class Guard {
 }
 
 /** waitNavigation stopped next to melee mobs that hit hard: their ids, for a fight. */
-class PackStop extends JobFailure {
+export class PackStop extends JobFailure {
   constructor(message: string, readonly types: string[]) {
     super(message);
   }
@@ -1994,6 +1994,8 @@ const holdAim = (type: string) => (/blaze$/.test(type) ? 0.9 : /enderman$/.test(
 /** Mobs that shoot from afar: a shield held up toward them stops the shot (12-12: blaze fireballs, 20 to 1 health in 40 s). */
 const SHOOTER = /^minecraft:(blaze|skeleton|stray|bogged|ghast|pillager|piglin)$/;
 const SHIELD = "minecraft:shield";
+/** Mobs that strike at arm's length: a shield held up between swings takes the blow (and a wither skeleton's wither). */
+const MELEE = /^minecraft:(wither_skeleton|zombie|husk|drowned|zombie_villager|zombified_piglin|piglin_brute|vindicator|hoglin|zoglin|enderman|spider|cave_spider)$/;
 /** The player-inventory index of the off hand (inventory.swapSlots). */
 const OFFHAND_SLOT = 40;
 
@@ -2220,6 +2222,18 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 
   const { weapon, cooldown } = await equipWeapon(rt);
   ctx.log(`weapon: ${weapon}`);
+  // Between swings the shield goes up toward a mob that strikes at arm's length: in the fortress wither skeletons
+  // took the player from 20 to 8 health in ten seconds on the way to the spawner, and two of them killed it at 7
+  // (drills D1 and D4, 12-16), a stone sword needing four hits each.
+  const melee = !types || types.some((t) => MELEE.test(t));
+  const shield = melee ? await shieldToOffhand(rt, ctx).catch(() => false) : false;
+  let blocking = false;
+  let raised = 0;
+  const lower = async () => {
+    if (!blocking) return;
+    blocking = false;
+    await rt.body.stopUsing().catch(() => undefined);
+  };
 
   let hits = 0;
   let gone = 0;
@@ -2253,7 +2267,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let lastPath = 0;
   let quietSince = 0;
   const summary = (why: string) =>
-    `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}`;
+    `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
   let cornered = false;
   try {
     for (;;) {
@@ -2454,6 +2468,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       target = m;
       ctx.progress(`${shortId(m.type)}${m.health !== undefined ? ` ${m.health.toFixed(0)}hp` : ""} at ${fmtDistance(m.distance)} · health ${self.health.toFixed(0)}`);
       if (m.distance > 2.9) {
+        await lower();
         if (Date.now() - lastPath > 800) {
           lastPath = Date.now();
           await rt.body.pathTo(m, { reachRadius: 2, sprint: true, timeoutSeconds: 5 }).catch(() => undefined);
@@ -2465,15 +2480,21 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       // coast while every hunt for land animals came back empty).
       await rt.body.lookAt({ x: m.x, y: m.y + (SMALL_MOB.test(m.type) ? 0.2 : 1.2), z: m.z }).catch(() => undefined);
       if (Date.now() - lastHit >= cooldown) {
+        await lower(); // a raised shield holds the swing back
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
         if (r.ok !== false) {
           hits++;
           lastHit = Date.now();
         }
+      } else if (shield && !blocking && MELEE.test(m.type)) {
+        await rt.body.startUsing().catch(() => undefined);
+        blocking = true;
+        raised++;
       }
       await ctx.sleep(100);
     }
   } finally {
+    await lower();
     await rt.body.navStop().catch(() => undefined);
   }
 }

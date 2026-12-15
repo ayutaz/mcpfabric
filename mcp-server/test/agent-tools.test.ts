@@ -177,10 +177,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     await assert.rejects(tool("travel_to", { x: 5 }), /give x and z/);
     // a wither skeleton on the way: fight it there rather than walk on past it (or hand the stop to the model)
     world.give("minecraft:iron_sword", 1, 0);
+    world.give("minecraft:shield", 1, 20);
     world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 0.5, health: 20 });
     const past = await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 });
     assert.match(past, /\[done\]/);
     assert.match(past, /wither_skeleton within 4 blocks: fighting before walking on/);
+    // the shield goes up toward it between swings
+    assert.match(past, /shield in the off hand[\s\S]*shield raised \d+ time/);
+    assert.ok(world.calls.includes("control.startUsing") && world.calls.includes("control.stopUsing"), "raised and lowered");
     assert.ok(!world.mobs.some((m) => m.uuid === "w1"), "the wither skeleton is dead");
     world.mobs.length = 0;
     // hurt in the Nether with a blaze shooting: stop and say to wall in
@@ -1051,6 +1055,27 @@ test("a hold that douses puts out the fire a fireball left in and round its spot
     assert.match(j.log.join("\n"), /put out the fire at /, j.log.join("\n"));
     assert.match(String(j.result), /put out fire 1 time/);
     assert.ok(!world.blocks.has("1,64,0") && !world.blocks.has("0,65,0"), "both fires are out");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand walls in where it is when it is hurt under fire on the last steps to the stand", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    world.player.health = 12;
+    world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 9.5, y: 66, z: 2.5, health: 20 });
+    world.navDetour = { dx: -3, dz: 0 }; // the walk stops short, still under way
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /stopped: health 12 with 1 blaze shooting[^\n]* on the way to the stand: a pocket here at /, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -12,7 +12,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { PackStop, centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -408,7 +408,23 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     if (!isNotFound(err)) throw err;
     throw new JobFailure(`no way to the stand at ${fmtPos(stand.feet)} beside the spawner at ${fmtPos(cage)}: come closer along the fortress walls and start blaze_stand again`);
   }
-  if (!onIt) await waitNavigation(rt, ctx, 50_000);
+  if (!onIt) {
+    // The last steps to the stand cross the open where the blazes gather: D4 (12-16) walked on from 15 to 1.5
+    // health toward a stand 2 blocks from the cage and was fireballed, D3 the same way. Hurt under fire, or with
+    // wither skeletons at arm's length, wall in where the player is (after fighting the skeletons off).
+    try {
+      await waitNavigation(rt, ctx, 50_000, { stopForPacks: true });
+    } catch (err) {
+      if (!(err instanceof JobFailure) || !cage) throw err;
+      if (err instanceof PackStop) ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
+      const me = await rt.body.self();
+      const feet = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
+      const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
+      const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
+      stand = pocketAt(feet, cage, (p) => probes.get(key(p)));
+      ctx.log(`${err.message.split(" — ")[0]} on the way to the stand: a pocket here at ${fmtPos(feet)} instead`);
+    }
+  }
   let at = await rt.body.self();
   // A pocket is only "where I stand": knocked a block off it (a fireball, a step on the walk up), build it where
   // the player is now. D1 (12-14 00:45) failed "did not reach the stand at 171 61 -124 (at 172 61 -123)", held the

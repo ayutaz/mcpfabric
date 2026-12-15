@@ -372,6 +372,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `fight` holds a carried shield up toward a mob that strikes at arm's length (wither skeletons, zombies and
+  the like) between swings, and lowers it to swing.
+- `blaze_stand` walls in where the player is when it is hurt under blaze fire, or stopped by wither skeletons
+  (fought off first), on the last steps to its stand, instead of walking on to the stand beside the cage.
 - A new reflex (with `reflexes` on) tilts the view under the eyes of any calm enderman it would meet, so that
   scripts and jobs that look level (walking into a portal, looking round) do not set it on the player. Not while an
   item is in use, and not for an enderman that is already angry (client, both loaders).
