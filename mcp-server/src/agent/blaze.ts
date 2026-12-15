@@ -9,7 +9,7 @@
  * itself with place_block_at; R2 found the fortress five times in 60 hours and never held a rod.
  */
 import type { BlockProbe, NearbyEntity } from "./body.js";
-import { fmtPos, horizontalDistance, type Pos } from "./format.js";
+import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
 import { centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
@@ -136,8 +136,26 @@ async function seenSpawner(rt: AgentRuntime, near: Pos): Promise<Pos | undefined
  * the open bridge part; in 47 blaze_stand jobs of R2 and D1 (12-12 to 12-15) the scan never saw one, and the
  * pockets they held instead kept 6 rods. Returns the spawner when it came into sight.
  */
+/** Blocks the walker can pillar up on (LevelNavWorld.THROWAWAY); it takes them from the hotbar only. */
+const PILLAR_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|dirt|andesite|diorite|granite|tuff|blackstone)$/;
+
+/** A stack of pillar blocks into the hotbar (a free slot, else one holding no tool, never the one in hand). */
+async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+  const inv = await rt.body.inventory().catch(() => undefined);
+  if (!inv || inv.hotbar.some((s) => PILLAR_BLOCK.test(s.id))) return;
+  const stack = inv.main.filter((s) => PILLAR_BLOCK.test(s.id)).sort((a, b) => b.count - a.count)[0];
+  if (!stack) return;
+  const used = new Set(inv.hotbar.map((s) => s.slot));
+  const slot = [...Array(9).keys()].find((i) => !used.has(i) && i !== inv.selectedSlot)
+    ?? inv.hotbar.find((s) => s.slot !== inv.selectedSlot && !/_(pickaxe|sword|axe|shovel)$|shield|food|bread|cooked|bow|arrow|bucket/.test(s.id))?.slot;
+  if (slot === undefined) return;
+  await rt.body.swapSlots(stack.slot, slot).catch(() => undefined);
+  ctx.log(`${shortId(stack.id)} into the hotbar to climb on`);
+}
+
 async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<Pos | undefined> {
   let heading: number | undefined;
+  await pillarBlocksAtHand(rt, ctx);
   for (let leg = 0; leg < SEEK_LEGS; leg++) {
     ctx.checkpoint();
     const me = await rt.body.self();
@@ -156,21 +174,35 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number)
     if (turned) ctx.log(`the spawner's bearing turned from ${heading} to ${b.yaw} degrees: it is close by`);
     heading = b.yaw;
     const rad = (b.yaw * Math.PI) / 180;
-    const step = turned ? SEEK_LEG / 2 : SEEK_LEG;
-    const to = {
-      x: Math.floor(me.x - Math.sin(rad) * step),
-      y: Math.floor(me.y) + (b.vertical === "above" ? 3 : b.vertical === "below" ? -3 : 0),
-      z: Math.floor(me.z + Math.cos(rad) * step),
-    };
+    // "above" is more than 6 blocks up: the cages stand on the bridges, well over the Nether floor the walk starts
+    // on, so each leg climbs (D1 12-16 00:40: legs at the player's height ended under the bridge, "no route").
+    const rise = b.vertical === "above" ? 6 : b.vertical === "below" ? -4 : 0;
+    const legTo = (len: number): Pos => ({
+      x: Math.floor(me.x - Math.sin(rad) * len),
+      y: Math.floor(me.y) + rise,
+      z: Math.floor(me.z + Math.cos(rad) * len),
+    });
+    let step = turned ? SEEK_LEG / 2 : SEEK_LEG;
+    let to = legTo(step);
     ctx.log(`a spawner ${b.vertical === "level" ? "" : `${b.vertical} you `}at bearing ${b.yaw} degrees: walking ${step} blocks toward it, to ${fmtPos(to)}`);
     ctx.progress(`toward the spawner at bearing ${b.yaw}`);
-    try {
-      await travel(rt, ctx, to, { reach: 3, minHealth });
-    } catch (err) {
-      if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
-      ctx.log(`could not walk on toward it: ${err.message.slice(0, 120)}`);
-      const there = await seenSpawner(rt, await rt.body.self());
-      return there && horizontalDistance(there, await rt.body.self()) <= 40 ? there : undefined;
+    for (let tries = 0; ; tries++) {
+      try {
+        await travel(rt, ctx, to, { reach: 3, minHealth });
+        break;
+      } catch (err) {
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !err.message.startsWith("stopped: health"))) throw err;
+        if (tries === 0 && !err.message.startsWith("stopped") && step > 4) {
+          // a wall or a drop in the way of the whole leg: half of it often goes round (then the next leg goes on)
+          step = Math.floor(step / 2);
+          to = legTo(step);
+          ctx.log(`no way the whole leg: trying ${step} blocks, to ${fmtPos(to)}`);
+          continue;
+        }
+        ctx.log(`could not walk on toward it: ${err.message.slice(0, 120)}`);
+        const there = await seenSpawner(rt, await rt.body.self());
+        return there && horizontalDistance(there, await rt.body.self()) <= 40 ? there : undefined;
+      }
     }
   }
   const last = await rt.body.self();

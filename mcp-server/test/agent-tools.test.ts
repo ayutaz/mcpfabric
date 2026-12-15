@@ -1015,6 +1015,27 @@ test("blaze_stand heads for a spawner out of sight by its bearing, then remember
   }
 });
 
+test("blaze_stand climbs toward a spawner up on a bridge and halves a leg that has no route", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.set({ x: 60, y: 76, z: 0 }, "minecraft:spawner");
+    world.unreachable.add("16,70,0");
+    world.give("minecraft:netherrack", 32, 12).give("minecraft:iron_sword", 1, 0);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /netherrack into the hotbar to climb on/, log);
+    assert.match(log, /a spawner above you at bearing -90 degrees: walking 16 blocks toward it, to 16 70 0/, log);
+    assert.match(log, /no way the whole leg: trying 8 blocks, to 8 70 0/, log);
+    assert.ok(world.paths.some((p) => p.x === 8 && p.y === 70), "walked the half leg, up toward the bridge");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand picks up the rods left round the stand and shuts the opening when it ends", async () => {
   const h = setup();
   try {

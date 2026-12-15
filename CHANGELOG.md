@@ -372,6 +372,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `blaze_stand`'s walk toward a spawner's bearing climbs 6 blocks a leg when the spawner is above (the cages
+  stand on the bridges, over the floor the walk starts on), tries half a leg when the whole one has no route, and
+  first puts a stack of pillar blocks into the hotbar.
 - `sleep_in_bed` no longer places a bed under a solid block (the game then refuses to let the player lie
   down, "This bed is obstructed"), and when the bed it uses is obstructed it digs the soft block over it once and
   tries again.
