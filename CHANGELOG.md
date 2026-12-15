@@ -372,6 +372,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The walker (`nav.pathTo`) looks 25 degrees down while it walks, so that its gaze does not cross the eyes of
+  endermen standing about, which then attack (client, both loaders).
 - `blaze_stand` puts out fire in its stand and round its feet while it holds (a fireball sets the floor
   alight, and standing in that fire was the most common death of the blaze hunt), and builds its walls from
   other blocks before netherrack, on which fire never goes out. `fight` takes `douse` for this with `hold`.

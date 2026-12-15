@@ -347,6 +347,9 @@ public final class BotController {
 		McpFabric.events().emit("mining_finished", d);
 	}
 
+	/** Degrees down the walker looks while it walks. */
+	static final float WALK_PITCH = 25.0F;
+
 	private void steer(Minecraft mc, LocalPlayer p) {
 		if (System.currentTimeMillis() > navDeadline) {
 			stopNavigationInternal("timeout");
@@ -409,6 +412,9 @@ public final class BotController {
 		double dz = node.getZ() + 0.5 - p.getZ();
 		double horiz = Math.sqrt(dx * dx + dz * dz);
 		face(p, dx, dz);
+		// Eyes on the ground ahead: an enderman turns on a player whose view crosses its eyes, and a level gaze does
+		// that to the ones standing about at a distance (R2 12-16 01:43, walking from a portal by a warped forest).
+		if (Math.abs(p.getXRot()) < WALK_PITCH) p.setXRot(WALK_PITCH);
 		fwd = true;
 		back = left = right = false;
 		sprint = navSprint && move != NavPlanner.Move.SWIM && !p.isInWater();
