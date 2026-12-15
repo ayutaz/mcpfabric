@@ -1152,6 +1152,25 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
       after = `; then ${err.message}`;
     }
   }
+  // A pack still about (a zombie cave, a dungeon): go back the way the player came rather than stand there.
+  // R2 (12-15 08:49 and 09:32) had its items back twice by the same zombies and died three seconds after the job.
+  const self = await rt.body.self().catch(() => undefined);
+  const pack = (await rt.body.entities(12, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/creeper|ghast/.test(m.type) && !PROVOKABLE.test(m.type));
+  if (self && pack.length && (pack.length >= 2 || self.health < 10)) {
+    const back = horizontalDistance(self, me);
+    if (back > 8) {
+      const f = Math.min(1, 24 / back);
+      const to = { x: Math.round(self.x + (me.x - self.x) * f), y: Math.floor(me.y + (self.y - me.y) * (1 - f)), z: Math.round(self.z + (me.z - self.z) * f) };
+      ctx.log(`${pack.length} ${shortId(pack[0]!.type)}${pack.length > 1 ? "s" : ""} still about at health ${self.health.toFixed(0)}: going back the way I came, to ${fmtPos(to)}`);
+      try {
+        await travel(rt, ctx, to, { reach: 3, sprint: true, minHealth: 1 });
+        after += `; then went back from ${pack.length} ${shortId(pack[0]!.type)}${pack.length > 1 ? "s" : ""} to ${fmtPos(to)}`;
+      } catch (err) {
+        if (!(err instanceof JobFailure)) throw err;
+        after += `; then could not get away (${err.message.slice(0, 100)})`;
+      }
+    }
+  }
   return `picked up ${got} item${got === 1 ? "" : "s"} around ${fmtPos(spot)}${wore.length ? `, put on ${wore.join(", ")}` : ""}${left ? `; ${left} still lying there` : "; nothing left there"}${after}`;
 }
 

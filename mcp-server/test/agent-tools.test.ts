@@ -469,6 +469,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const fought = await tool("pick_up_items", { x: 50, y: 64, z: 0, waitSeconds: 30 });
     assert.match(fought, /picked up 1 item around 50 64 0; nothing left there; then/);
     assert.ok(!world.mobs.some((m) => m.uuid === "ws"), "the wither skeleton was fought");
+    // a pack of zombies still about once the items are back: back the way the player came
+    world.drops.push({ uuid: "d5", id: "minecraft:stone_sword", count: 1, x: 80.5, y: 64, z: 0.5 });
+    world.player.x = 40.5;
+    world.player.z = 0.5;
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 89.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "z2", type: "minecraft:zombie", x: 80.5, y: 64, z: 9.5, health: 20 });
+    const ran = await tool("pick_up_items", { x: 80, y: 64, z: 0, waitSeconds: 30 });
+    assert.match(ran, /2 zombies still about at health \d+: going back the way I came, to 5[67] 64 [01]/, ran);
+    assert.ok(world.player.x < 62, `went back west: ${world.player.x}`);
+    world.mobs.length = 0;
   },
   branch_mine: async ({ world, tool }) => {
     assert.match(await tool("branch_mine", { ores: ["iron_ore"], count: 2, waitSeconds: 30 }), /\[failed\][\s\S]*no pickaxe/);
