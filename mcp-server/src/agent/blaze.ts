@@ -26,6 +26,9 @@ export interface BlazeStandOptions {
 /** kv key: the blaze spawner found last ({x, y, z, at}). */
 export const SPAWNER_KEY = "blaze_spawner";
 /** Legs of SEEK_LEG blocks walked toward a spawner's bearing before giving up. */
+/** Mobs that shut a blaze stand's opening while they are by it, and how long to wait for one to go (s). */
+const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
+const THREAT_WAIT_S = 45;
 const SEEK_LEGS = 8;
 const SEEK_LEG = 16;
 
@@ -600,7 +603,38 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`healed from ${low.toFixed(0)} to ${now.toFixed(0)} inside: opened it again`);
     return now > low;
   };
-  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true };
+  // A wither skeleton at the opening: shut it until the skeleton goes, then open it again. The hold strikes only
+  // blazes, and a stone sword loses to a wither skeleton (D1 12-16 05:07 withered away in its pocket, shield up).
+  const onThreat = async (): Promise<boolean> => {
+    let shut = 0;
+    for (const gap of gaps) if ((await place(gap)) === "ok") shut++;
+    if (shut < gaps.length) return false;
+    ctx.log("a wither skeleton at the opening: closed it until it goes");
+    const until = Date.now() + THREAT_WAIT_S * 1000;
+    let clear = 0;
+    while (Date.now() < until && clear < 3) {
+      ctx.checkpoint();
+      await ctx.sleep(1000);
+      const close = (await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).some((m) => GUARD_MOB.test(m.type) && m.distance <= 6);
+      clear = close ? 0 : clear + 1;
+      const me = await rt.body.self();
+      if (me.food < 20 && me.health < 18) await eatBest(rt, ctx);
+    }
+    if (clear < 3) {
+      throw new JobFailure(`sealed in the stand at ${fmtPos(stand.feet)}: a wither skeleton stayed by it for ${THREAT_WAIT_S}s — the pocket stays shut; fight it with the shield (fight types ["minecraft:wither_skeleton"]) or blaze_stand again later`);
+    }
+    for (const gap of gaps) {
+      const [b] = await rt.body.blocks([gap], { tool: true });
+      if (!b || b.air) continue;
+      if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+      await rt.body.lookAt(centerOf(gap)).catch(() => undefined);
+      await rt.body.breakBlock(gap).catch(() => undefined);
+      await waitFor(ctx, async () => !!(await rt.body.blocks([gap]))[0]?.air, 5000);
+    }
+    ctx.log("the wither skeleton went: opened it again");
+    return true;
+  };
+  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job

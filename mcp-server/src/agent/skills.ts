@@ -1900,6 +1900,12 @@ export interface FightOptions {
   onLow?: () => Promise<boolean>;
   lowAt?: number;
   /**
+   * With `hold`: a mob of this kind within THREAT_REACH blocks that `types` leaves out calls `onThreat` (blaze_stand
+   * shuts its opening until it goes). Not called again within 5 s.
+   */
+  threat?: RegExp;
+  onThreat?: () => Promise<boolean>;
+  /**
    * With none of `types` in range, explore this many frontier legs looking for them before giving up (animals
    * for food: in a real game the ones near spawn were all eaten and every hunt ended "no cow within 32").
    */
@@ -2006,6 +2012,8 @@ const SHOOTER = /^minecraft:(blaze|skeleton|stray|bogged|ghast|pillager|piglin)$
 const SHIELD = "minecraft:shield";
 /** Mobs that strike at arm's length: a shield held up between swings takes the blow (and a wither skeleton's wither). */
 const MELEE = /^minecraft:(wither_skeleton|zombie|husk|drowned|zombie_villager|zombified_piglin|piglin_brute|vindicator|hoglin|zoglin|enderman|spider|cave_spider)$/;
+/** How close a `threat` mob comes before a hold calls onThreat (blocks). */
+const THREAT_REACH = 4;
 /** The player-inventory index of the off hand (inventory.swapSlots). */
 const OFFHAND_SLOT = 40;
 
@@ -2046,6 +2054,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let picked = 0;
   let lastHit = 0;
   let lowAt = 0;
+  let threatAt = 0;
   let doused = 0;
   let douseAt = 0;
   const struck = new Map<string, number>(); // uuid -> when we last hit it
@@ -2059,8 +2068,20 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     ctx.checkpoint();
     if (Date.now() > deadline) return summary("time limit");
     const self = await rt.body.self();
-    const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"])).filter(want).sort((a, b) => a.distance - b.distance);
+    const seen = await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]);
+    const mobs = seen.filter(want).sort((a, b) => a.distance - b.distance);
     const near = mobs.filter((m) => m.distance <= holdReach(m.type));
+    // A blaze hold left wither skeletons alone (not one of its types) while they came into the opening: D2 and D1
+    // (12-16) died in the pocket to them, D3 fled one into lava.
+    const threat = opts.threat && opts.onThreat ? seen.find((m) => opts.threat!.test(m.type) && m.distance <= THREAT_REACH) : undefined;
+    if (threat && Date.now() - threatAt > 5000) {
+      threatAt = Date.now();
+      await lower();
+      if (await opts.onThreat!()) {
+        ({ weapon, cooldown } = await equipWeapon(rt));
+        continue;
+      }
+    }
     // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range).
     for (const [uuid, at] of [...struck]) {
       if (!mobs.some((m) => m.uuid === uuid)) {

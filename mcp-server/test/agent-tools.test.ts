@@ -1305,6 +1305,31 @@ test("blaze_stand walls a pocket in on a bridge with nothing beside it", async (
   }
 });
 
+test("blaze_stand shuts its opening while a wither skeleton stands at it, and opens it again when it goes", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 2 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 2.5, y: 64, z: 0.5, health: 20 });
+    setTimeout(() => {
+      const i = world.mobs.findIndex((m) => m.uuid === "w1");
+      if (i >= 0) world.mobs.splice(i, 1);
+    }, 2500);
+    let later = "";
+    for (let i = 0; i < 8 && !/opened it again/.test(later); i++) later = await tool("job_status", { waitSeconds: 2 });
+    assert.match(later, /a wither skeleton at the opening: closed it until it goes[\s\S]*the wither skeleton went: opened it again/);
+    assert.ok(!/netherrack/.test(world.blocks.get("1,64,0") ?? "air"), "the opening is open again");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("craft throws junk again from the open grid when thrown stacks come back", async () => {
   const h = setup();
   try {
