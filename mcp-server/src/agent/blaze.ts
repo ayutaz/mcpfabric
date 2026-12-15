@@ -8,7 +8,7 @@
  * blazes the spawner puts beside it, and they come into the sword. Here the model was asked to build that spot
  * itself with place_block_at; R2 found the fortress five times in 60 hours and never held a rod.
  */
-import type { BlockProbe } from "./body.js";
+import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -44,6 +44,8 @@ const POCKET_WAIT_S = 90;
 const POCKET_ROUNDS = 3;
 /** How long a hurt player heals in its closed pocket before it opens it again (s). */
 const HEAL_IN_S = 90;
+/** How far from the stand (blocks, level) the rods left lying are picked up when the hold ends. */
+const SWEEP_RADIUS = 8;
 
 const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
 const DANGER = /lava|fire|magma|soul_sand_fire/;
@@ -119,6 +121,47 @@ const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
 
 async function rods(rt: AgentRuntime): Promise<number> {
   return (await rt.body.itemCounts().catch(() => ({} as Record<string, number>)))["minecraft:blaze_rod"] ?? 0;
+}
+
+/**
+ * The rods a hold left lying round the stand, picked up before the job ends. Over 12-12 to 12-15 R2 and D1 killed
+ * about 31 blazes from stands and kept 6 rods: the hold fetches a drop only with every blaze 8 m off, and a rod
+ * left there was walked away from when the job ended.
+ */
+async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<number> {
+  if ((await rt.body.self()).health < 10) return 0;
+  const guards = (await rt.body.entities(10, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /wither_skeleton|piglin_brute/.test(m.type));
+  const drops = (await rt.body.entities(14, ["item"]).catch(() => [] as NearbyEntity[]))
+    .filter((e) => e.item?.id === "minecraft:blaze_rod" && horizontalDistance(e, feet) <= SWEEP_RADIUS && Math.abs(e.y - feet.y) <= 4)
+    .sort((a, b) => horizontalDistance(a, feet) - horizontalDistance(b, feet))
+    .slice(0, 4);
+  if (!drops.length) return 0;
+  if (guards.length) {
+    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${guards[0]!.type.replace("minecraft:", "")} is within 10 blocks: left there`);
+    return 0;
+  }
+  const start = await rods(rt);
+  ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} left by the stand: picking ${drops.length > 1 ? "them" : "it"} up`);
+  for (const d of drops) {
+    ctx.checkpoint();
+    try {
+      await rt.body.pathTo({ x: d.x, y: d.y, z: d.z }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: d.y > feet.y + 0.9, allowSwim: false });
+      await waitNavigation(rt, ctx, 12_000);
+    } catch (err) {
+      if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+    }
+    await ctx.sleep(400);
+    if ((await rt.body.self()).health < 10) break;
+  }
+  try {
+    await rt.body.pathTo({ x: feet.x + 0.5, y: feet.y, z: feet.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar: false, allowSwim: false });
+    await waitNavigation(rt, ctx, 10_000);
+  } catch (err) {
+    if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+  }
+  const got = (await rods(rt)) - start;
+  ctx.log(`picked up ${got} of the ${drops.length} rod drop${drops.length > 1 ? "s" : ""} round the stand`);
+  return got;
 }
 
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
@@ -385,15 +428,27 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const low = (await rt.body.self()).health;
     ctx.log(`health ${low.toFixed(0)}: closed the opening to heal inside`);
     const until = Date.now() + HEAL_IN_S * 1000;
+    let starving = false;
     while (Date.now() < until) {
       ctx.checkpoint();
       const me = await rt.body.self();
       if (me.health >= 18) break;
       if (me.food < 20 && (await eatBest(rt, ctx))) continue;
-      if (me.food < 18) break; // nothing left to eat: health will not come back here
+      if (me.food < 18) {
+        starving = true; // nothing left to eat: health will not come back here
+        break;
+      }
       await ctx.sleep(1000);
     }
     const now = (await rt.body.self()).health;
+    // Opening it again at low health with nothing to eat is how the hunt burned to death (R2 12-14 17:14 waited at
+    // health 5 for 57 s after the heal found no food). Stay shut and say so.
+    if (starving && now < 14) {
+      throw new JobFailure(
+        `sealed in the stand at ${fmtPos(stand.feet)} at health ${now.toFixed(0)} with nothing to eat: health does not come back below food 18 — ` +
+          "the pocket stays shut; go back through the portal for food (travel_to the portal)",
+      );
+    }
     for (const gap of gaps) {
       const [b] = await rt.body.blocks([gap], { tool: true });
       if (!b || b.air) continue;
@@ -423,6 +478,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       if (/\b0 killed\b/.test(last) || !/time limit/.test(last)) break;
     }
   }
+  await sweepRods(rt, ctx, stand.feet);
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;
   const quiet = last === held ? after === before && /\b0 killed\b/.test(held) : /\b0 killed\b/.test(last) && /time limit/.test(last);
@@ -437,5 +493,12 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const got = (await rods(rt)) - before;
     return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the stand at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   }
-  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${after >= 7 ? "; you have the 7 rods" : ""}`;
+  // Shut again: between jobs the model thinks for seconds to minutes, and an open pocket is a target (R2 12-14
+  // 17:23 waited in the open by its stand and burned). The next blaze_stand opens it again.
+  const me = await rt.body.self();
+  let shut = false;
+  if (Math.floor(me.x) === stand.feet.x && Math.floor(me.z) === stand.feet.z && Math.abs(Math.floor(me.y) - stand.feet.y) <= 0) {
+    shut = (await Promise.all(gaps.map((g) => place(g)))).every((r) => r === "ok");
+  }
+  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${shut ? "; the opening is shut again (blaze_stand opens it)" : ""}${after >= 7 ? "; you have the 7 rods" : ""}`;
 }
