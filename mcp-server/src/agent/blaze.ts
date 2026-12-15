@@ -29,6 +29,8 @@ export const SPAWNER_KEY = "blaze_spawner";
 /** Mobs that shut a blaze stand's opening while they are by it, and how long to wait for one to go (s). */
 /** The walk stops that mean "wall in right here" (blaze fire at low health, a crowd of blazes): skills.ts waitNavigation. */
 const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
+/** Health below which blaze_stand walls in rather than fight even one wither skeleton on the way. */
+const FIGHT_GUARD_HEALTH = 14;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
 const THREAT_WAIT_S = 45;
 const SEEK_LEGS = 8;
@@ -447,7 +449,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       if (!(err instanceof JobFailure) || !cage) throw err;
       // One of them: fight it. Two or more: a stone sword loses (D3 12-16 06:48 fought three wither skeletons on the
       // way to the stand, health 20 to 0 in 12 s); wall in at once, and the hold strikes the one in the opening.
-      const many = err instanceof PackStop && Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2;
+      // Hurt already, not even one: D4 (12-16 08:35) fought one at health 11 on the way and walled in at 5, burned.
+      const many = err instanceof PackStop && (Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2 || (await rt.body.self()).health < FIGHT_GUARD_HEALTH);
       if (err instanceof PackStop && !many) ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
       else if (many) ctx.log(`${err.message.split(" — ")[0]}: not fighting them in the open`);
       const me = await rt.body.self();

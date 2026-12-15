@@ -1139,6 +1139,31 @@ test("blaze_stand walls in instead of fighting two wither skeletons on the last 
   }
 });
 
+test("blaze_stand walls in instead of fighting one wither skeleton when it is hurt already", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:stone_sword", 1, 0);
+    world.player.health = 11;
+    world.navDetour = { dx: -3, dz: 0 }; // the walk stops short, still under way
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    // one wither skeleton wherever the player is on the way
+    for (let i = 0; i < 40 && !world.calls.some((c) => c.startsWith("nav")); i++) await new Promise((r) => setTimeout(r, 25));
+    const p = world.player;
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: p.x + 2, y: p.y, z: p.z + 1.5, health: 20 });
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /stopped: 1 wither_skeleton within 4 blocks[^\n]*: not fighting them in the open/, log);
+    assert.match(log, /on the way to the stand: a pocket here at /, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand breaks its own wall toward a rod lying just outside it and puts it back", async () => {
   const h = setup();
   try {
