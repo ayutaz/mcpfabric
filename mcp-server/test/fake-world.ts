@@ -83,6 +83,8 @@ export class FakeWorld implements Bridge {
   pillarUp = false;
   /** interact.placeAt needs a block next to the cell to set it against, as in the game. */
   needsSupport = false;
+  /** Breaking a block at your feet beside you hits the solid block over it first (the ray from your eyes passes there). */
+  rayBreaks = false;
   /** The player lies in a bed (player.getState `sleeping`). */
   sleeping = false;
   /** The shelter reflex: "off" refuses it; else a request digs in 3 down, holds while a hostile is within 6, then ends. */
@@ -459,6 +461,10 @@ export class FakeWorld implements Bridge {
         return "ok";
       }
       case "interact.breakBlock": {
+        if (this.rayBreaks && Math.floor(a.y) === Math.floor(p.y) && Math.abs(Math.floor(a.x) - Math.floor(p.x)) + Math.abs(Math.floor(a.z) - Math.floor(p.z)) === 1) {
+          const over = { x: a.x, y: a.y + 1, z: a.z };
+          if (this.blockAt(over)) a = { ...a, ...over };
+        }
         const id = this.blockAt(a as P)?.replace(/\[.*$/, "");
         if (id && /^minecraft:(soul_)?fire$/.test(id)) this.blocks.delete(key(a as P));
         else if (id) {

@@ -654,6 +654,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     }
     hole.world.set({ x: 0, y: 64, z: -3 }, "minecraft:water");
     hole.world.give("minecraft:white_bed", 1, 12);
+    hole.world.rayBreaks = true; // as in the game: the cell over the one at your feet takes the first hit
     const dug = await hole.tool("sleep_in_bed", { waitSeconds: 50 });
     assert.match(dug, /\[done\][\s\S]*sleeping in the white_bed at 0 64 1/);
     assert.match(dug, /no bed room to the north: water or lava[\s\S]*digging a bed-sized space \(4 blocks\)[\s\S]*placed white_bed at 0 64 1 facing south/);

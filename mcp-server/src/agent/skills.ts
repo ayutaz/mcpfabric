@@ -2583,7 +2583,9 @@ async function makeRoomForBed(rt: AgentRuntime, ctx: JobContext, self: Pos): Pro
       ctx.log(`no bed room to the ${name}: you stand over its edge`);
       continue;
     }
-    const cells = [foot, { ...foot, y: fy + 1 }, head, { ...head, y: fy + 1 }];
+    // Upper cells first: from your eyes the ray to a cell at your feet beside you passes through the cell over it,
+    // so the game breaks that one instead and the lower cell never goes (all three digs in the game failed so).
+    const cells = [{ ...foot, y: fy + 1 }, foot, { ...head, y: fy + 1 }, head];
     const floor = [{ ...foot, y: fy - 1 }, { ...head, y: fy - 1 }];
     const near: Pos[] = [];
     for (const c of cells) {
