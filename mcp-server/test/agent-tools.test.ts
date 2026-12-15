@@ -1151,8 +1151,8 @@ test("blaze_stand breaks its own wall toward a rod lying just outside it and put
     for (let i = 0; i < 200 && !rt.jobs.get(job.id)!.log.some((l) => /holding this spot/.test(l)); i++) await new Promise((r) => setTimeout(r, 25));
     // the blaze is killed; its rod lies on the floor just past the wall opposite the opening, where no walk gets
     world.mobs.length = 0;
-    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 2, y: 64, z: 0 });
-    world.needsDig.add("2,64,0");
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 2.5, y: 64, z: 0.5 });
+    world.unreachable.add("2,64,0"); // no walk, not even digging: a step straight at it
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /behind the walls: digging out to it\n[\s\S]*opened the wall at 1 64 0 toward it/, log);

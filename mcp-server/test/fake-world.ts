@@ -400,6 +400,13 @@ export class FakeWorld implements Bridge {
             p.x += (dx / d) * step;
             p.z += (dz / d) * step;
           }
+          // Like vanilla: an item within about a block is picked up.
+          for (const dr of [...this.drops]) {
+            if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1) {
+              this.addItem(dr.id, dr.count);
+              this.drops.splice(this.drops.indexOf(dr), 1);
+            }
+          }
         }
         return "ok";
       }

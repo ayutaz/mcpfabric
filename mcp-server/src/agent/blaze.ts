@@ -671,9 +671,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const sides = SIDES.map(([sx, sz]) => ({ sx, sz, x: stand.feet.x + sx, z: stand.feet.z + sz }))
       .sort((a, b) => Math.hypot(a.x + 0.5 - drop.x, a.z + 0.5 - drop.z) - Math.hypot(b.x + 0.5 - drop.x, b.z + 0.5 - drop.z));
     const side = sides[0]!;
-    if (side.sx === stand.face[0] && side.sz === stand.face[1]) return; // the opening is that way already
+    const open = side.sx === stand.face[0] && side.sz === stand.face[1]; // the opening is that way already
     let opened = 0;
-    for (const h of [0, 1]) {
+    for (const h of open ? [] : [0, 1]) {
       const cell = { x: side.x, y: stand.feet.y + h, z: side.z };
       const [b] = await rt.body.blocks([cell], { tool: true });
       if (!b || !b.loaded || b.air || !openable(b)) continue;
@@ -683,6 +683,23 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       if (await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, 5000)) opened++;
     }
     if (opened) ctx.log(`opened the wall at ${side.x} ${stand.feet.y} ${side.z} toward it`);
+    // Then straight at it, not by the walker: it found no way even through the open wall (D1 12-16 08:14, a rod
+    // 2 blocks off and one down). An item is picked up within about a block, so a step or two is enough.
+    if (!open && !opened) return;
+    const [under] = await rt.body.blocks([{ x: Math.floor(drop.x), y: Math.floor(drop.y) - 1, z: Math.floor(drop.z) }]).catch(() => [] as BlockProbe[]);
+    if (under && DANGER.test(under.id ?? "")) return;
+    const had = (await rt.body.itemCounts())["minecraft:blaze_rod"] ?? 0;
+    try {
+      for (let i = 0; i < 12; i++) {
+        const me = await rt.body.self();
+        if (((await rt.body.itemCounts())["minecraft:blaze_rod"] ?? 0) > had || Math.hypot(me.x - drop.x, me.z - drop.z) < 0.5) break;
+        await rt.body.lookAt({ x: drop.x, y: me.y + 1.62, z: drop.z }).catch(() => undefined);
+        await rt.body.setMovement({ forward: true });
+        await ctx.sleep(150);
+      }
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
   };
   // Back from digging out to a rod: put back the walls and the roof the walk broke (the opening stays open).
   const onBack = async (): Promise<void> => {
