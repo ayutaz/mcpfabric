@@ -1330,6 +1330,30 @@ test("blaze_stand shuts its opening while a wither skeleton stands at it, and op
   }
 });
 
+test("blaze_stand strikes a wither skeleton standing in its opening, shield up between swings", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.give("minecraft:shield", 1, 20);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 2 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    // in the opening itself: no block goes there
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 1.5, y: 64, z: 0.5, health: 200 });
+    let later = "";
+    for (let i = 0; i < 4; i++) later = await tool("job_status", { waitSeconds: 1 });
+    assert.doesNotMatch(later, /closed it until it goes/);
+    assert.ok(world.calls.includes("attack:w1"), "struck the skeleton");
+    assert.ok(world.calls.includes("control.startUsing"), "raised the shield");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("craft throws junk again from the open grid when thrown stacks come back", async () => {
   const h = setup();
   try {

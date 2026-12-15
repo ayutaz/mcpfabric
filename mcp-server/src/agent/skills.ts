@@ -2082,6 +2082,19 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         continue;
       }
     }
+    // Not shut out (it stands in the opening, where no block goes: D1 12-16 06:17 died so with the change above in
+    // place): strike it like a blaze, and hold the shield toward it between swings.
+    if (threat && !near.some((m) => m.uuid === threat.uuid)) near.unshift(threat);
+    if (threat && shield && Date.now() - lastHit < cooldown) {
+      await rt.body.lookAt({ x: threat.x, y: threat.y + 1.2, z: threat.z }).catch(() => undefined);
+      if (!blocking) {
+        await rt.body.startUsing().catch(() => undefined);
+        blocking = true;
+        raised++;
+      }
+      await ctx.sleep(100);
+      continue;
+    }
     // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range).
     for (const [uuid, at] of [...struck]) {
       if (!mobs.some((m) => m.uuid === uuid)) {

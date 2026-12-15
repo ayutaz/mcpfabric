@@ -497,6 +497,10 @@ export class FakeWorld implements Bridge {
         if (p.x + 0.3 > a.x + e && p.x - 0.3 < a.x + 1 - e && p.z + 0.3 > a.z + e && p.z - 0.3 < a.z + 1 - e && p.y + 1.8 > a.y + e && p.y < a.y + 1 - e) {
           return { result: "CANNOT_PLACE", placed: false };
         }
+        // ... and one a mob stands in.
+        if (this.mobs.some((m) => (m.kind ?? "hostile") !== "object" && Math.floor(m.x) === a.x && Math.floor(m.z) === a.z && a.y >= Math.floor(m.y) && a.y <= Math.floor(m.y) + 1)) {
+          return { result: "CANNOT_PLACE", placed: false };
+        }
         const wanted = String(a.state).includes(":") ? String(a.state) : `minecraft:${a.state}`;
         const base = wanted.replace(/\[.*$/, "");
         if (base.replace(/wall_torch$/, "torch") !== held.id) return { result: "NO_CLICK_GIVES_THAT_STATE", placed: false, reachable: [held.id] };

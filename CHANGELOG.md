@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: a hold strikes a wither skeleton it cannot shut out (one standing in the opening of a blaze stand) and holds the shield toward it between swings.
 - Agent runtime: `blaze_stand` shuts its opening while a wither skeleton or piglin brute stands by it and opens it again when it goes; the hold strikes only blazes and used to leave them free to hit.
 - Agent runtime: a walk in the Nether now stops when four or more blazes are within 16 blocks, at any health, so the bot walls itself in there instead of walking on into the crowd beside a spawner.
 - `fight` holds a carried shield up toward a mob that strikes at arm's length (wither skeletons, zombies and
