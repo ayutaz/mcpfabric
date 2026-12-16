@@ -2169,6 +2169,9 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     if (near.length && Date.now() - lastHit >= cooldown) {
       await lower();
       for (const m of near.slice(0, 3)) {
+        // A sword's sweep strikes what stands within a block of the target, and one zombified piglin struck turns its
+        // whole group: D4 (12-16 14:58, 16:26, 16:41) was slain by them three times at its blaze stand.
+        if (!PROVOKABLE.test(m.type) && seen.some((c) => PROVOKABLE.test(c.type) && !want(c) && Math.hypot(c.x - m.x, c.z - m.z) <= 2.2 && Math.abs(c.y - m.y) <= 1.5)) continue;
         await rt.body.lookAt({ x: m.x, y: m.y + holdAim(m.type), z: m.z }).catch(() => undefined);
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
         if (r.ok !== false) {

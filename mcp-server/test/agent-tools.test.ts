@@ -1738,6 +1738,29 @@ test("blaze_stand shuts its opening while a wither skeleton stands at it, and op
   }
 });
 
+test("blaze_stand does not swing at a blaze with a zombified piglin beside it", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 2 });
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 1.5, y: 64, z: 0.5, health: 200 });
+    world.mobs.push({ uuid: "zp", type: "minecraft:zombified_piglin", x: 1.5, y: 64, z: 1.5, health: 200 });
+    for (let i = 0; i < 2; i++) await tool("job_status", { waitSeconds: 1 });
+    assert.ok(!world.calls.includes("attack:b2"), "no swing at the blaze beside the piglin");
+    assert.ok(!world.calls.includes("attack:zp"), "nor at the piglin");
+    world.mobs = world.mobs.filter((m) => m.uuid !== "zp");
+    for (let i = 0; i < 2; i++) await tool("job_status", { waitSeconds: 1 });
+    assert.ok(world.calls.includes("attack:b2"), "struck the blaze once the piglin was gone");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand raises the shield toward the blazes between swings", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
