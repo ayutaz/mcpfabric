@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand } from "../src/agent/blaze.js";
-import { fight, holdItem, pickUpDrops } from "../src/agent/skills.js";
+import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 function setup(world = new FakeWorld()) {
@@ -1260,6 +1260,58 @@ test("blaze_stand digs up from the open under the fortress before it tunnels to 
     assert.equal(world.blocks.get(`0,${level},0`), undefined, "dug up to the tunnel's level");
     assert.equal(world.blocks.get(`0,${level + 1},0`), undefined, "and the head room over it");
     assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("travel away from a crowded blaze spawner is not stopped by the crowd", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let i = 0; i < 10; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 2.5 + (i % 5), y: 66, z: 2.5 + Math.floor(i / 5), health: 20 });
+    world.navFail = "moving";
+    const run = (opts: { awayFrom?: { x: number; y: number; z: number } }) => rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: -60, y: 64, z: 0 }, { reach: 4, ...opts }));
+    const into = run({});
+    for (let i = 0; i < 60 && rt.jobs.get(into.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(String(rt.jobs.get(into.id)!.result ?? ""), /do not walk on into them/);
+    const away = run({ awayFrom: { x: 4, y: 64, z: 3 } });
+    await new Promise((r) => setTimeout(r, 2500));
+    const job = rt.jobs.get(away.id)!;
+    assert.equal(job.state, "running", String(job.result ?? ""));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand backs out of a crowd of blazes at the spawner and waits for it to despawn", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 106; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    world.player = { ...world.player, x: 92.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 20, maxSeconds: 2 }));
+    let out = false;
+    for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!out && rt.jobs.get(job.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) {
+        assert.ok(world.player.x < 50, `backed well out (x ${world.player.x})`);
+        world.mobs = world.mobs.slice(0, 2);
+        out = true;
+      }
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /14 blazes within 16 blocks of the spawner at 100 64 0: backing out 56 blocks/, log);
+    assert.match(log, /seen from 56 blocks off: 14 → 2/, log);
+    assert.match(log, /going back to the spawner found at 100 64 0/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

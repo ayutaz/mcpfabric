@@ -66,6 +66,8 @@ const THIN_FROM = 24;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;
+/** Blazes within 16 blocks of the spawner that send the hunt back out to THIN_AT first. */
+const HORDE_BLAZES = 12;
 /** perception.entities returns at most this many, nearest first. */
 const ENTITY_LIST_CAP = 64;
 /** Health at which a held stand shuts its opening and heals inside. */
@@ -530,10 +532,12 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
   if (seconds <= 0) return;
   // To a point THIN_AT off it on the way in: travel's own reach is checked only between its legs.
   const me = await rt.body.self();
-  const d = Math.max(1, horizontalDistance(cage, me));
-  const at = { x: Math.floor(cage.x + ((me.x - cage.x) * THIN_AT) / d), y: cage.y, z: Math.floor(cage.z + ((me.z - cage.z) * THIN_AT) / d) };
+  const d = horizontalDistance(cage, me);
+  // Right by (or under) the cage the line out has no direction: along x then.
+  const [ux, uz] = d >= 2 ? [(me.x - cage.x) / d, (me.z - cage.z) / d] : [1, 0];
+  const at = { x: Math.floor(cage.x + ux * THIN_AT), y: cage.y, z: Math.floor(cage.z + uz * THIN_AT) };
   try {
-    await travel(rt, ctx, at, { reach: 4, minHealth });
+    await travel(rt, ctx, at, { reach: 4, minHealth, awayFrom: cage });
   } catch (err) {
     if (!(err instanceof JobFailure)) throw err;
     ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
@@ -677,6 +681,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     cage = await knownClose();
     if (cage) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
   }
+  // A crowd already at the spawner: back out for it to despawn, then come back as from afar (R2 12-16 23:50 met 35
+  // within 16 blocks on its way up the tunnel and held a pocket under the floor with no kill; D2 died among 43).
+  let backedOut = false;
+  if (cage && (opts.round ?? 1) === 1) {
+    const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
+    if (crowd >= HORDE_BLAZES) {
+      ctx.log(`${crowd} blazes within 16 blocks of the spawner at ${fmtPos(cage)}: backing out ${THIN_AT} blocks for them to despawn first`);
+      await thinOut(rt, ctx, cage, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+      rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
+      cage = undefined;
+      backedOut = true;
+    }
+  }
   if (!cage && (opts.round ?? 1) === 1) {
     // The spawner found before: back to it.
     let known: (Pos & { at: number }) | undefined;
@@ -685,11 +702,12 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     } catch {
       known = undefined;
     }
-    if (known && horizontalDistance(known, self) > 6 && horizontalDistance(known, self) <= 400) {
+    const from = backedOut ? await rt.body.self() : self;
+    if (known && horizontalDistance(known, from) > 6 && horizontalDistance(known, from) <= 400) {
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
-        if ((opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+        if ((opts.round ?? 1) === 1 && !backedOut && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
         // Stop 14 blocks short: the rest goes under the floor (tunnelTo) when blazes are about.
         await travel(rt, ctx, known, { reach: 14, minHealth });
       } catch (err) {

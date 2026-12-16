@@ -176,7 +176,7 @@ export class PackStop extends JobFailure {
 }
 
 /** Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. */
-export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean } = {}): Promise<string> {
+export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
   let best = Infinity;
@@ -210,7 +210,10 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
         // Into a crowd of them, whatever the health: D4 (12-16) walked on toward a stand beside a cage with 18
         // blazes about, stopped at health 13 right by the cage, and burned while the walls went in.
         const close = blazes.filter((m) => m.distance <= BLAZE_CROWD_R);
-        if (close.length >= BLAZE_CROWD) {
+        // Walking away from them is what this stop would say to do (R2 12-17 00:03 backed out of 48 about the cage
+        // and was stopped by 35 of them, walled in there and burned).
+        const leaving = opts.awayFrom !== undefined;
+        if (close.length >= BLAZE_CROWD && !leaving) {
           await rt.body.navStop();
           throw new JobFailure(`stopped: ${close.length} blazes within ${BLAZE_CROWD_R} blocks (nearest at ${fmtPos(close[0]!)}) — do not walk on into them: blaze_stand right here walls you in, and they come to its opening`);
         }
@@ -334,6 +337,8 @@ export interface TravelOptions extends NavMoves {
   minHealth?: number;
   /** A long walk to the surface that starts underground climbs out first (the travel_to tool; jobs moving about a mine do not). */
   climbFirst?: boolean;
+  /** Walking away from here (a crowded blaze spawner): a crowd of blazes about does not stop the walk. */
+  awayFrom?: Pos;
 }
 
 /** The walker's move flags, all on unless the caller turned one off. */
@@ -455,7 +460,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     }
     let end: string;
     try {
-      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true });
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom });
     } catch (err) {
       // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
       // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,

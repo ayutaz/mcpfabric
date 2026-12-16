@@ -372,6 +372,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: walking away from a crowded blaze spawner (`travel` with `awayFrom`) is not stopped by the crowd of blazes about.
+- Agent runtime: `blaze_stand` that finds 12 or more blazes within 16 blocks of the spawner backs out 56 blocks for them to despawn, then comes back as from afar.
 - Agent runtime: `blaze_stand` waits off a crowded spawner also when the 64 nearest monsters fill the entity list and hide its blazes.
 - Agent runtime: the tunnel to a blaze stand steps into each dug cell by itself, straight at its middle, before it asks the walker (which stopped at the cell's edge).
 - Agent runtime: `blaze_stand` coming from far off a remembered spawner waits 56 blocks off it, up to 150 s, for the blazes crowding it to despawn before it walks in (`thinOutSeconds`).
