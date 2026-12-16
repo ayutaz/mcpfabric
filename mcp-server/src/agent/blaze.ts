@@ -401,7 +401,10 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
       // checked by where the player is
     }
     const s = await rt.body.self();
-    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.floor(s.y) === cell.y;
+    const there = Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.floor(s.y) === cell.y;
+    // Where the step ended, for the record: 30 of the 60 tunnels of 12-16 stopped "on the step to" or "climbing".
+    if (!there) ctx.log(`the step to ${fmtPos(cell)} ended at ${s.x.toFixed(1)} ${s.y.toFixed(1)} ${s.z.toFixed(1)}`);
+    return there;
   };
   const floorAt = async (cell: Pos): Promise<boolean> => {
     const inv = await rt.body.inventory();
@@ -529,7 +532,9 @@ async function climbTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<bool
     await ctx.sleep(250);
   }
   const s = await rt.body.self();
-  return Math.floor(s.y) >= to.y && Math.floor(s.x) === to.x && Math.floor(s.z) === to.z;
+  const up = Math.floor(s.y) >= to.y && Math.floor(s.x) === to.x && Math.floor(s.z) === to.z;
+  if (!up) ctx.log(`climbing to ${fmtPos(to)} ended at ${s.x.toFixed(1)} ${s.y.toFixed(1)} ${s.z.toFixed(1)}`);
+  return up;
 }
 
 /**
