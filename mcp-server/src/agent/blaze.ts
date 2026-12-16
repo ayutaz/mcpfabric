@@ -420,6 +420,24 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     if (!there) ctx.log(`the step to ${fmtPos(cell)} ended at ${s.x.toFixed(1)} ${s.y.toFixed(1)} ${s.z.toFixed(1)}`);
     return there;
   };
+  // One step along the dug tunnel, straight at the cell's middle: the walker stopped at the cell's edge (x 210.0 for
+  // the cell at 210, "the step to 210 57 -162 ended at 210.0 57.0 -161.5", D1 D3 D4 R2 12-16 21:00-22:30).
+  const stepInto = async (cell: Pos): Promise<boolean> => {
+    const mid = { x: cell.x + 0.5, z: cell.z + 0.5 };
+    try {
+      for (let i = 0; i < 24; i++) {
+        const s = await rt.body.self();
+        if (Math.hypot(s.x - mid.x, s.z - mid.z) < 0.3) break;
+        await rt.body.lookAt({ x: mid.x, y: s.y + 1.62, z: mid.z }).catch(() => undefined);
+        await rt.body.setMovement({ forward: true });
+        await ctx.sleep(100);
+      }
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
+    const s = await rt.body.self();
+    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.floor(s.y) === cell.y;
+  };
   const floorAt = async (cell: Pos): Promise<boolean> => {
     const inv = await rt.body.inventory();
     const item = [...inv.hotbar, ...inv.main].find((st) => WALL_BLOCK.test(st.id));
@@ -486,7 +504,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     }
     if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
-    if (!(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
+    if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
   }
   // Up into the stand.
   const up: Pos[] = [];

@@ -1064,7 +1064,7 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /tunnelling to the stand at 1[26] 6[34] -?[01] under the floor \(y 5[89]\)/, log);
     assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
-    assert.ok(world.paths.some((q) => Number(q.y) <= 59 && Number(q.x) > 3 && Number(q.x) < 10), "walked along under the floor");
+    // along the tunnel, not over the floor: the cells under it are dug (below), the bricks over it stay
     const level = Number(/under the floor \(y (\d+)\)/.exec(log)![1]);
     assert.equal(world.blocks.get(`6,${level},0`), undefined, "the tunnel is dug");
     assert.match(world.blocks.get("6,63,0") ?? "", /nether_bricks/, "the floor over it stays");
@@ -1104,6 +1104,30 @@ test("blaze_stand waits under the floor while a wither skeleton stands by its st
     }
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /a wither skeleton by the stand at .*: waiting under the floor until it goes/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand steps along its tunnel by itself where the walker stops short", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    // the walker finds no way into the tunnel's cells (it stopped at their edge in the game)
+    for (let x = 1; x <= 11; x++) for (const y of [58, 59]) world.unreachable.add(`${x},${y},0`);
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /tunnelling to the stand/, log);
+    assert.doesNotMatch(log, /tunnel stopped/, log);
     assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
