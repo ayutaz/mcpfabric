@@ -1281,6 +1281,12 @@ test("travel away from a crowded blaze spawner is not stopped by the crowd", asy
     await new Promise((r) => setTimeout(r, 2500));
     const job = rt.jobs.get(away.id)!;
     assert.equal(job.state, "running", String(job.result ?? ""));
+    // nor by blaze fire at low health
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.player = { ...world.player, health: 9 };
+    const hurt = run({ awayFrom: { x: 4, y: 64, z: 3 } });
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(rt.jobs.get(hurt.id)!.state, "running", String(rt.jobs.get(hurt.id)!.result ?? ""));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
@@ -1312,6 +1318,15 @@ test("blaze_stand backs out of a crowd of blazes at the spawner and waits for it
     assert.match(log, /14 blazes within 16 blocks of the spawner at 100 64 0: backing out 56 blocks/, log);
     assert.match(log, /seen from 56 blocks off: 14 → 2/, log);
     assert.match(log, /going back to the spawner found at 100 64 0/, log);
+    // hurt, it stays and walls in rather than walk out under their fire
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.player = { ...world.player, x: 92.5, y: 64, z: 0.5, health: 10 };
+    for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bh${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
+    const hurt = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
+    for (let i = 0; i < 600 && rt.jobs.get(hurt.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log2 = rt.jobs.get(hurt.id)!.log.join("\n");
+    assert.match(log2, /health is under 14: not walking out/, log2);
+    assert.doesNotMatch(log2, /backing out/, log2);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -203,7 +203,8 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
       const me = await rt.body.self().catch(() => undefined);
       if (me && /the_nether$/.test(me.dimension)) {
         const blazes = (await rt.body.entities(20, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
-        if (blazes.length && me.health <= BLAZE_STOP_HEALTH) {
+        // Not while walking away from them (D3 12-17 00:33 backed out of 28 at health 11 and was stopped among them).
+        if (blazes.length && me.health <= BLAZE_STOP_HEALTH && opts.awayFrom === undefined) {
           await rt.body.navStop();
           throw new JobFailure(`stopped: health ${me.health.toFixed(0)} with ${blazes.length} blaze${blazes.length > 1 ? "s" : ""} shooting (nearest at ${fmtPos(blazes[0]!)}) — do not walk on in the open: blaze_stand right here walls you in (eat inside it), or go back the way you came`);
         }
