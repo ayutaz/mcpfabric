@@ -684,6 +684,13 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
     ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
     return;
   }
+  // Under the floor there, not in the open: blazes roam that far along the fortress, and four players died where they
+  // waited or dug in 40-56 blocks west of the spawners (R2 12-17 06:27, D4 06:46, D3 07:34 and 07:59).
+  const here = await rt.body.self();
+  if (/the_nether$/.test(here.dimension ?? "")) {
+    const spot = { x: Math.floor(here.x), y: Math.floor(here.y), z: Math.floor(here.z) };
+    if (await tunnelTo(rt, ctx, spot, { stayUnder: true }).catch(() => false)) ctx.log(`waiting under the floor at ${fmtPos(await rt.body.self())}`);
+  }
   await waitDespawn(rt, ctx, cage, seconds, `${THIN_AT} blocks off`);
 }
 

@@ -1424,6 +1424,35 @@ test("blaze_stand walls a drop beside its tunnel before it steps on", async () =
   }
 });
 
+test("blaze_stand waits far off a crowded spawner under the floor where there is rock", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 106; x++) for (let z = -4; z <= 4; z++) for (let y = 52; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 8; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 20, maxSeconds: 1 }));
+    let under = false;
+    for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!under && rt.jobs.get(job.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) {
+        under = world.player.y < 63;
+        world.mobs = world.mobs.slice(0, 2);
+      }
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /waiting under the floor at -?\d+ 59 -?\d+[\s\S]*waiting 56 blocks off/, log);
+    assert.ok(under, `under the floor while it waited${"\n"}${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits far off a crowded spawner for its blazes to despawn", async () => {
   const h = setup();
   try {
