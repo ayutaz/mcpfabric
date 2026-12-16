@@ -66,10 +66,8 @@ const THIN_FROM = 24;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;
-/** Blazes within 16 blocks of the spawner that send the hunt back out to THIN_AT first. */
+/** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
-/** Health needed to walk out of such a crowd. */
-const HORDE_MIN_HEALTH = 14;
 /** perception.entities returns at most this many, nearest first. */
 const ENTITY_LIST_CAP = 64;
 /** Health at which a held stand shuts its opening and heals inside. */
@@ -683,27 +681,18 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     cage = await knownClose();
     if (cage) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
   }
-  // A crowd already at the spawner: back out for it to despawn, then come back as from afar (R2 12-16 23:50 met 35
-  // within 16 blocks on its way up the tunnel and held a pocket under the floor with no kill; D2 died among 43).
-  let backedOut = false;
+  // A crowd already at the spawner: a pocket where the player stands, neither on in to the stand nor out under their
+  // fire. On in: D3 (12-17 01:10) went up the tunnel to the stand with 13 about and burned. Out (back off 56 blocks
+  // for them to despawn): they follow and shoot; D1 burned 41 blocks out (00:50) and 21 blocks out (01:47), R2 and
+  // D3 were stopped among them; not one got out.
   let holdHere = false;
   if (cage && (opts.round ?? 1) === 1) {
     const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
-    // Only with the health to walk out under their fire: D1 (12-17 00:50) backed out of 25 at health 10 and
-    // burned 41 blocks on. Lower, the pocket here heals first and the next job backs out.
-    const fit = (await rt.body.self()).health >= HORDE_MIN_HEALTH;
-    // Nor on in to the stand (D3 01:10 went on by the tunnel with 13 about at health 13 and burned): a pocket here.
-    if (crowd >= HORDE_BLAZES && !fit) {
-      ctx.log(`${crowd} blazes within 16 blocks of the spawner, but health is under ${HORDE_MIN_HEALTH}: not walking out under their fire, nor on in to the stand`);
+    if (crowd >= HORDE_BLAZES) {
+      ctx.log(`${crowd} blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire`);
       cage = undefined;
       stopped.here = true;
       holdHere = true;
-    } else if (crowd >= HORDE_BLAZES) {
-      ctx.log(`${crowd} blazes within 16 blocks of the spawner at ${fmtPos(cage)}: backing out ${THIN_AT} blocks for them to despawn first`);
-      await thinOut(rt, ctx, cage, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
-      rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
-      cage = undefined;
-      backedOut = true;
     }
   }
   if (!cage && !holdHere && (opts.round ?? 1) === 1) {
@@ -714,12 +703,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     } catch {
       known = undefined;
     }
-    const from = backedOut ? await rt.body.self() : self;
-    if (known && horizontalDistance(known, from) > 6 && horizontalDistance(known, from) <= 400) {
+    if (known && horizontalDistance(known, self) > 6 && horizontalDistance(known, self) <= 400) {
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
-        if ((opts.round ?? 1) === 1 && !backedOut && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+        if ((opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
         // Stop 14 blocks short: the rest goes under the floor (tunnelTo) when blazes are about.
         await travel(rt, ctx, known, { reach: 14, minHealth });
       } catch (err) {

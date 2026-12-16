@@ -1293,7 +1293,7 @@ test("travel away from a crowded blaze spawner is not stopped by the crowd", asy
   }
 });
 
-test("blaze_stand backs out of a crowd of blazes at the spawner and waits for it to despawn", async () => {
+test("blaze_stand holds a pocket where it stands in a crowd of blazes at the spawner", async () => {
   const h = setup();
   try {
     const { world, rt } = h;
@@ -1304,31 +1304,13 @@ test("blaze_stand backs out of a crowd of blazes at the spawner and waits for it
     world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
     world.player = { ...world.player, x: 92.5, y: 64, z: 0.5 };
     for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
-    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 20, maxSeconds: 2 }));
-    let out = false;
-    for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      if (!out && rt.jobs.get(job.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) {
-        assert.ok(world.player.x < 50, `backed well out (x ${world.player.x})`);
-        world.mobs = world.mobs.slice(0, 2);
-        out = true;
-      }
-    }
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
-    assert.match(log, /14 blazes within 16 blocks of the spawner at 100 64 0: backing out 56 blocks/, log);
-    assert.match(log, /seen from 56 blocks off: 14 → 2/, log);
-    assert.match(log, /going back to the spawner found at 100 64 0/, log);
-    // hurt, it stays and walls in rather than walk out under their fire
-    await h.rt.jobs.cancel().catch(() => undefined);
-    world.player = { ...world.player, x: 92.5, y: 64, z: 0.5, health: 10 };
-    for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bh${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
-    const hurt = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
-    for (let i = 0; i < 600 && rt.jobs.get(hurt.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
-    const log2 = rt.jobs.get(hurt.id)!.log.join("\n");
-    assert.match(log2, /health is under 14: not walking out/, log2);
-    assert.doesNotMatch(log2, /backing out/, log2);
-    assert.match(log2, /a pocket where I stand/, log2);
-    assert.doesNotMatch(log2, /tunnelling|stand at 1/, log2);
+    assert.match(log, /14 blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire/, log);
+    assert.match(log, /a pocket where I stand/, log);
+    assert.doesNotMatch(log, /tunnelling|stand at 1|56 blocks off/, log);
+    assert.ok(world.player.x > 85, `stayed where it was (x ${world.player.x})`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
