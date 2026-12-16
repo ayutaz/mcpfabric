@@ -58,9 +58,11 @@ const HEAL_FIRST_S = 45;
  * Blazes from a spawner despawn a while after no player is within 32 blocks of them, and the spawner spawns none with
  * no player within 16. 44 to 58 of them hung about the spawner at 212 63 -165 in the drill worlds (12-16 20:00-21:00)
  * and all 11 Nether deaths of 15:00-21:00 were there. Coming from further than THIN_FROM, wait THIN_AT blocks off for
- * up to THIN_WAIT_S until at most THIN_LEFT are left.
+ * up to THIN_WAIT_S until at most THIN_LEFT are left (walking back out to it when closer).
  */
-const THIN_FROM = 64;
+// From further than THIN_FROM, back out to THIN_AT if need be: R2 (12-16 21:53) walked to the fortress with
+// travel_to first and started blaze_stand 50 blocks off the spawner.
+const THIN_FROM = 24;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;

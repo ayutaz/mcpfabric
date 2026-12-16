@@ -1265,6 +1265,17 @@ test("blaze_stand waits far off a crowded spawner for its blazes to despawn", as
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /8 blazes about the spawner at 100 64 0: waiting 56 blocks off/, log);
     assert.match(log, /blazes about the spawner seen from 56 blocks off: 8 → 2/, log);
+    // started 40 blocks off it (walked close first), it backs out to wait
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.player = { ...world.player, x: 60.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 8; i++) world.mobs.push({ uuid: `bb${i}`, type: "minecraft:blaze", x: 96.5 + i, y: 67, z: 2.5, health: 200 });
+    const again = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1 }));
+    let backed = false;
+    for (let i = 0; i < 600 && rt.jobs.get(again.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (rt.jobs.get(again.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) backed ||= world.player.x < 50;
+    }
+    assert.ok(backed, rt.jobs.get(again.id)!.log.join("\n"));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
