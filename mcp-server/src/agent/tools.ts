@@ -295,7 +295,9 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         // in the furnace beside it, went on with nothing, and dug a staircase by hand at 50 seconds a step.
         const noPickaxe = !Object.entries(counts as Record<string, number>).some(([id, n]) => /_pickaxe$/.test(id) && n > 0);
         const kit = noPickaxe ? stocked.find((s) => s.memory.pos && /_pickaxe|_planks|_log|stick/.test(s.memory.body ?? "")) : undefined;
-        if (kit) {
+        // Still there: R2 (12-17 03:24 and 03:50) went twice to a furnace that was gone.
+        const still = kit ? (await rt.body.blocks([kit.memory.pos!]).catch(() => []))[0] : undefined;
+        if (kit && still && still.loaded && /chest|barrel|furnace|smoker|shulker|hopper|dropper|dispenser/.test(still.id ?? "")) {
           lines.push(`no pickaxe, but the ${kit.memory.title} @ ${fmtPos(kit.memory.pos!)} holds what makes one: open_container there and container_transfer {"direction": "take"}, then craft a wooden_pickaxe (3 planks, 2 sticks) before anything else; never dig by hand`);
         }
       }

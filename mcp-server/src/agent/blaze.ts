@@ -75,6 +75,11 @@ const HORDE_BLAZES = 12;
  */
 const ESCAPE_AT = 44;
 const ESCAPE_WAIT_S = 240;
+/** Cells along the way out probed for rock, and the levels tried (down from TUNNEL_UNDER under the feet). */
+const ESCAPE_PROBE = 10;
+const ESCAPE_LEVELS = 9;
+/** More open cells than this along the way out at the best level: no tunnel away. */
+const ESCAPE_GAPS_MAX = 4;
 /** perception.entities returns at most this many, nearest first. */
 const ENTITY_LIST_CAP = 64;
 /** Health at which a held stand shuts its opening and heals inside. */
@@ -278,16 +283,44 @@ async function digCell(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<bo
   if ((b.hardness ?? 0) < 0 || DANGER.test(b.id ?? "")) return false;
   // A pickaxe kept in the main inventory is no best slot: D4 (12-16 10:32) stood over nether bricks with its
   // sword in hand and gave up after 6 s. Take one into the hand.
+  let byHand = false;
   if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
   else {
     const inv = await rt.body.inventory();
     const pick = [...inv.hotbar, ...inv.main].find((st) => /_pickaxe$/.test(st.id));
     if (pick) await holdItem(rt, pick.id).catch(() => undefined);
+    byHand = !pick;
   }
-  await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
-  await rt.body.breakBlock(cell).catch(() => undefined);
-  const gone = await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000));
-  if (!gone) await rt.body.stopBreaking().catch(() => undefined);
+  // Under fire the client's shield reflex takes the use key and turns the head to each fireball, and no block breaks
+  // (D2, D3, D4 12-17 03:20-03:50 each stopped at the first cell of the tunnel away from 13 to 32 blazes): aim and
+  // swing again in each gap it leaves.
+  // Only after the shield went up: a new swing starts the block's breaking over.
+  let cut = false;
+  const swing = async (): Promise<void> => {
+    await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+    await rt.body.breakBlock(cell).catch(() => undefined);
+  };
+  await swing();
+  const gone = await waitFor(ctx, async () => {
+    if ((await rt.body.blocks([cell]))[0]?.air) return true;
+    const shielding = /shield/.test((await rt.body.self()).reflex ?? "");
+    if (shielding) cut = true;
+    else if (cut) {
+      cut = false;
+      await swing();
+    }
+    return false;
+    // By hand a block takes five times its hardness in seconds: D4 (12-17 03:55), its pickaxe worn out, gave up on
+    // nether bricks (10 s) after 10 s.
+  }, byHand ? Math.min(30_000, 3000 + (b.hardness ?? 1) * 5500) : Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000), 150);
+  if (!gone) {
+    await rt.body.stopBreaking().catch(() => undefined);
+    // Why, for the record: D2 and D4 (12-17 03:20) each stopped "digging at 212 64 -176", their own cobbled_deepslate
+    // wall, with a wooden pickaxe in the inventory.
+    const eq = (await rt.body.equipment().catch(() => undefined)) as { mainHand?: { id?: string } } | undefined;
+    const me = await rt.body.self().catch(() => undefined);
+    ctx.log(`${shortId(b.id ?? "?")} at ${fmtPos(cell)} did not break (holding ${shortId(eq?.mainHand?.id ?? "nothing")}${me ? `, at ${me.x.toFixed(1)} ${me.y.toFixed(1)} ${me.z.toFixed(1)}` : ""})`);
+  }
   return gone;
 }
 
@@ -485,12 +518,30 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   if (start.y >= level && !solidProbe(m.get(key({ ...start, y: level - 1 })))) return stop(`before it began: no floor at y ${level - 1} under ${start.x} ${start.z}`);
   const hot = lava(m, cellsOf(m));
   if (hot) return stop(`before it began: lava at ${fmtPos(hot)}`);
-  for (const c of shaft) if (!(await dig(c))) return stop(`digging ${start.y >= level ? "down" : "up"} at ${fmtPos(c)}`);
+  // In the middle of the column first: on its edge the player stays up on the next block as the shaft goes down and
+  // reaches no further (D4 12-17 04:20 at 212.5 58.0 -162.0, the cell 5 under it "did not break"; D4 03:55 at 198.0).
+  if (start.y >= level) await stepInto(start);
+  for (const c of shaft) {
+    // Up: climb as it goes, a cell more than three over the feet is out of reach (D3 12-17 04:25 from y 56 "did not
+    // break" 201 64 -169, eight up).
+    if (start.y < level && c.y > Math.floor((await rt.body.self()).y) + 3) {
+      await pillarBlocksAtHand(rt, ctx);
+      const step = { ...start, y: c.y - 3 }; // a jump there wants the two cells over the head clear
+      if (!(await goTo(step, true)) && !(await climbTo(rt, ctx, step))) return stop(`climbing up to ${fmtPos(step)}`);
+    }
+    if (!(await dig(c))) return stop(`digging ${start.y >= level ? "down" : "up"} at ${fmtPos(c)}`);
+  }
   if (start.y < level) {
     await pillarBlocksAtHand(rt, ctx);
     const top = { ...start, y: level };
     if (!(await goTo(top, true)) && !(await climbTo(rt, ctx, top))) return stop(`climbing up to y ${level}`);
   } else if (!(await goTo({ ...start, y: level }))) return stop(`getting down to y ${level}`);
+  // The shaft shut over the head: the blazes about the spawner shoot down it (D2 12-17 03:58 burned to death at
+  // 198 58 -165, two cells into its tunnel away from 13 of them).
+  if (start.y >= level + 3) {
+    const lid = { ...start, y: level + 2 };
+    if (await floorAt(lid)) ctx.log(`shut the shaft over my head at ${fmtPos(lid)}`);
+  }
   // Along x, then z.
   const steps: Pos[] = [];
   for (let x = start.x; x !== to.x; ) steps.push({ x: (x += Math.sign(to.x - x)), y: level, z: start.z });
@@ -548,9 +599,33 @@ async function digAway(rt: AgentRuntime, ctx: JobContext, cage: Pos, seconds: nu
   const me = await rt.body.self();
   const dx = me.x - (cage.x + 0.5);
   const dz = me.z - (cage.z + 0.5);
-  const away = Math.abs(dx) >= Math.abs(dz)
-    ? { x: cage.x + (dx < 0 ? -1 : 1) * ESCAPE_AT, y: cage.y, z: cage.z }
-    : { x: cage.x, y: cage.y, z: cage.z + (dz < 0 ? -1 : 1) * ESCAPE_AT };
+  const alongX = Math.abs(dx) >= Math.abs(dz);
+  const sign = (alongX ? dx : dz) < 0 ? -1 : 1;
+  // The level: the first one down from TUNNEL_UNDER under the feet with rock all along the first ESCAPE_PROBE cells.
+  // Under the spawner at 216 69 -176, 5 under the cage was the floor of the fortress's lower rooms: D3 (12-17 03:20)
+  // came to "open space at 201 64 -171".
+  const feet = Math.floor(me.y);
+  const sx = Math.floor(me.x);
+  const sz = Math.floor(me.z);
+  const lane = (lv: number): Pos[] => Array.from({ length: ESCAPE_PROBE }, (_, i) => (alongX ? { x: sx + sign * (i + 1), y: lv, z: sz } : { x: sx, y: lv, z: sz + sign * (i + 1) }))
+    .flatMap((c) => [{ ...c, y: lv - 1 }, c, { ...c, y: lv + 1 }])
+    // and a floor under the foot of the shaft (D4 12-17 04:10: "no floor at y 49 under 212 -162")
+    .concat([{ x: sx, y: lv - 1, z: sz }]);
+  const levels = Array.from({ length: ESCAPE_LEVELS }, (_, i) => feet - TUNNEL_UNDER - i);
+  const seen = new Map((await rt.body.blocks(levels.flatMap(lane)).catch(() => [] as BlockProbe[])).map((b) => [key(b), b]));
+  // With rock all along at none, the level with the fewest gaps (D3 12-17 04:05 took the first and met open space
+  // five cells on).
+  const gaps = (lv: number) => lane(lv).filter((c) => !solidProbe(seen.get(key(c)))).length;
+  const level = levels.find((lv) => gaps(lv) === 0) ?? [...levels].sort((a, b) => gaps(a) - gaps(b))[0]!;
+  // Open under the floor all the way down: no tunnel (D4 12-17 04:20 found 23 gaps in 31 cells at its best level).
+  if (gaps(level) > ESCAPE_GAPS_MAX) {
+    ctx.log(`open under the floor on the way out (${gaps(level)} gaps at the best level, y ${level}): no tunnel away`);
+    return false;
+  }
+  if (level !== levels[0]) ctx.log(`${gaps(level) === 0 ? "rock all along" : `fewest gaps (${gaps(level)})`} at y ${level}, not ${levels[0]}: the tunnel goes there`);
+  const away = alongX
+    ? { x: cage.x + sign * ESCAPE_AT, y: level + TUNNEL_UNDER, z: cage.z }
+    : { x: cage.x, y: level + TUNNEL_UNDER, z: cage.z + sign * ESCAPE_AT };
   // In line with the cage: the way back to the stand is then within the tunnel's TUNNEL_MAX.
   if (!(await tunnelTo(rt, ctx, away, { stayUnder: true }))) return false;
   await waitDespawn(rt, ctx, cage, seconds, "under the floor");

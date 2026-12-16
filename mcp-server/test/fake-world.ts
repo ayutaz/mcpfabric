@@ -470,6 +470,8 @@ export class FakeWorld implements Bridge {
         return "ok";
       }
       case "interact.breakBlock": {
+        // The shield reflex holds the use key: nothing breaks while it is up.
+        if (this.reflex === "survival_shield") return { started: false };
         if (this.rayBreaks && Math.floor(a.y) === Math.floor(p.y) && Math.abs(Math.floor(a.x) - Math.floor(p.x)) + Math.abs(Math.floor(a.z) - Math.floor(p.z)) === 1) {
           const over = { x: a.x, y: a.y + 1, z: a.z };
           if (this.blockAt(over)) a = { ...a, ...over };

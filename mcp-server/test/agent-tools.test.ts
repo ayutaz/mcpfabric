@@ -810,6 +810,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     await tool("open_container", { x: 2, y: 64, z: 1 });
     await tool("close_container");
     assert.match(await tool("agent_brief"), /no pickaxe, but the chest @ 2 64 1 holds what makes one: open_container there/);
+    // a container that is gone is not named
+    world.blocks.delete("2,64,1");
+    assert.doesNotMatch(await tool("agent_brief"), /no pickaxe, but/);
+    world.set({ x: 2, y: 64, z: 1 }, "minecraft:chest");
     world.containers.set("2,64,1", new Map([[0, { id: "minecraft:raw_iron", count: 5 }]]));
     // contents that arrive a moment after the menu opens are still read
     world.containerLag = 2;
@@ -1159,7 +1163,8 @@ test("blaze_stand starts its tunnel beside a gap under its feet", async () => {
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.doesNotMatch(log, /no floor at/, log);
     assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
-    assert.equal(world.blocks.get("1,60,0"), undefined, "the shaft went down beside the gap");
+    assert.equal(world.blocks.get("1,59,0"), undefined, "the shaft went down beside the gap");
+    assert.match(world.blocks.get("1,60,0") ?? "", /netherrack/, "and was shut over the head");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
@@ -1312,6 +1317,9 @@ test("blaze_stand digs away under the floor from a crowd of blazes at the spawne
     world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
     world.player = { ...world.player, x: 92.5, y: 64, z: 0.5 };
     for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
+    // the shield is up against their fire as the digging begins, and drops a moment later
+    world.reflex = "survival_shield";
+    setTimeout(() => (world.reflex = null), 600);
     const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
     let far = false;
     for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) {
@@ -1322,6 +1330,7 @@ test("blaze_stand digs away under the floor from a crowd of blazes at the spawne
     assert.match(log, /14 blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire/, log);
     assert.match(log, /tunnelling away from the spawner at 56 64 0 under the floor/, log);
     assert.match(log, /dug away under the floor to 56 59 0/, log);
+    assert.match(log, /shut the shaft over my head at 92 61 0/, log);
     assert.match(log, /seen from under the floor: 14/, log);
     assert.match(log, /back to the stand by the tunnel/, log);
     assert.ok(far, "it was under the floor, 40 blocks off");
@@ -1333,8 +1342,33 @@ test("blaze_stand digs away under the floor from a crowd of blazes at the spawne
     const again = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
     for (let i = 0; i < 600 && rt.jobs.get(again.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const log2 = rt.jobs.get(again.id)!.log.join("\n");
-    assert.match(log2, /tunnel stopped before it began: [\s\S]*a pocket where I stand/, log2);
+    assert.match(log2, /no tunnel away[\s\S]*a pocket where I stand/, log2);
     assert.doesNotMatch(log2, /back to the stand by the tunnel/, log2);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand digs away from a crowd under the rooms below, where there is rock all along", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = 40; x <= 106; x++) for (let z = -4; z <= 4; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // a room under the floor on the way out, y 58 to 60
+    for (let x = 80; x <= 91; x++) for (let z = -2; z <= 2; z++) for (let y = 58; y <= 60; y++) world.blocks.delete(`${x},${y},${z}`);
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 92.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /rock all along at y 56, not 59: the tunnel goes there/, log);
+    assert.match(log, /dug away under the floor to 56 56 0/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

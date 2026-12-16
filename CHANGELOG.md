@@ -372,8 +372,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` digging away from a crowd picks the first level under the feet with rock all along the way out, else the one with the fewest gaps, and none where more than four cells are open (rooms under the spawner stopped it), a tunnel shuts its shaft over the head once down (blazes shot down it), a block it digs is swung at again once the shield reflex lowers the shield (no block broke under fire), a shaft starts from the middle of its column and one dug up climbs as it goes (cells over reach were left), one that would not break is logged with what was held, and with no pickaxe it waits as long as breaking by hand takes.
 - Agent runtime: `blaze_stand` started at or below its health limit in the Nether walls the player in right where it stands and heals inside, instead of refusing to start.
-- Agent runtime: `agent_brief` with no pickaxe in the inventory and planks, logs, sticks or a pickaxe in a remembered container nearby says to take them and craft a pickaxe first.
+- Agent runtime: `agent_brief` with no pickaxe in the inventory and planks, logs, sticks or a pickaxe in a remembered container nearby says to take them and craft a pickaxe first, once it has checked that the container is still there.
 - Agent runtime: `blaze_stand` putting its walls back after a rod may step back to the middle each time (it had only two for the whole job), places the block under a wall cell with nothing under it first (as when the walls first go up), and logs why a block would not go in.
 - Agent runtime: walking away from a crowded blaze spawner (`travel` with `awayFrom`) is not stopped by the crowd of blazes about, nor by their fire at low health.
 - Agent runtime: `blaze_stand` that finds 12 or more blazes within 16 blocks of the spawner digs away under the floor 44 blocks off it, out of their sight, waits there up to 240 s for them to despawn and comes back to the stand by the tunnel; where the tunnel cannot go it holds a pocket where it stands. It no longer walks out under their fire.
