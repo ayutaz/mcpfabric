@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` waits off a crowded spawner also when the 64 nearest monsters fill the entity list and hide its blazes.
 - Agent runtime: the tunnel to a blaze stand steps into each dug cell by itself, straight at its middle, before it asks the walker (which stopped at the cell's edge).
 - Agent runtime: `blaze_stand` coming from far off a remembered spawner waits 56 blocks off it, up to 150 s, for the blazes crowding it to despawn before it walks in (`thinOutSeconds`).
 - Agent runtime: `blaze_stand` deep under the spawner it found before tunnels up to its stand (up to 14 blocks) instead of walking the open under the fortress by the spawner's bearing.

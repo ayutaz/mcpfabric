@@ -316,7 +316,9 @@ export class FakeWorld implements Bridge {
         ]
           .map((e) => ({ ...e, distance: Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) }))
           .filter((e) => e.distance <= (a.radius ?? 16) && (kinds.length === 0 || kinds.includes(e.kind)))
-          .sort((x, y) => x.distance - y.distance);
+          .sort((x, y) => x.distance - y.distance)
+          // like the mod: the 64 nearest
+          .slice(0, 64);
         return { entities: all };
       }
       case "interact.attackEntity": {

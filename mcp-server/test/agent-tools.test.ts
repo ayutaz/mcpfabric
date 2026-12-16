@@ -1300,6 +1300,16 @@ test("blaze_stand waits far off a crowded spawner for its blazes to despawn", as
       if (rt.jobs.get(again.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) backed ||= world.player.x < 50;
     }
     assert.ok(backed, rt.jobs.get(again.id)!.log.join("\n"));
+    // a full list of nearer monsters hides the blazes: it waits all the same
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.mobs = world.mobs.filter((m) => !/blaze$/.test(m.type));
+    world.player = { ...world.player, x: -60.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 70; i++) world.mobs.push({ uuid: `zp${i}`, type: "minecraft:zombified_piglin", x: 30.5 + (i % 10), y: 64, z: 20.5 + Math.floor(i / 10), health: 20 });
+    for (let i = 0; i < 8; i++) world.mobs.push({ uuid: `bc${i}`, type: "minecraft:blaze", x: 100.5 + i, y: 67, z: 2.5, health: 200 });
+    const third = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1 }));
+    for (let i = 0; i < 600 && rt.jobs.get(third.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log3 = rt.jobs.get(third.id)!.log.join("\n");
+    assert.match(log3, /monsters hide the rest.*waiting 56 blocks off/, log3);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

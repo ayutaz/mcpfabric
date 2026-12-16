@@ -66,6 +66,8 @@ const THIN_FROM = 24;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;
+/** perception.entities returns at most this many, nearest first. */
+const ENTITY_LIST_CAP = 64;
 /** Health at which a held stand shuts its opening and heals inside. */
 const LOW_AT = 12;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
@@ -537,18 +539,23 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
     ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
     return;
   }
-  const count = async () =>
-    (await rt.body.entities(96, ["hostile"]).catch(() => [] as NearbyEntity[])).filter(
-      (m) => /blaze$/.test(m.type) && Math.hypot(m.x - (cage.x + 0.5), m.z - (cage.z + 0.5)) <= 24,
-    ).length;
+  // The game hands over the 64 nearest entities: with zombified piglins about, the blazes 56 blocks off are left
+  // out (D2 12-16 23:05 counted 1 there and RCON 53 a minute later). A full list says nothing: wait all the same.
+  let full = false;
+  const count = async (): Promise<number> => {
+    const seen = await rt.body.entities(96, ["hostile"]).catch(() => [] as NearbyEntity[]);
+    full = seen.length >= ENTITY_LIST_CAP;
+    return seen.filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - (cage.x + 0.5), m.z - (cage.z + 0.5)) <= 24).length;
+  };
   const was = await count();
   let n = was;
-  if (n > THIN_LEFT) {
-    ctx.log(`${n} blazes about the spawner at ${fmtPos(cage)}: waiting ${THIN_AT} blocks off, out of their reach, for them to despawn (up to ${seconds}s)`);
+  if (n > THIN_LEFT || full) {
+    const what = full ? `${n} blazes and more (the ${ENTITY_LIST_CAP} nearest monsters hide the rest)` : `${n} blazes`;
+    ctx.log(`${what} about the spawner at ${fmtPos(cage)}: waiting ${THIN_AT} blocks off, out of their reach, for them to despawn (up to ${seconds}s)`);
     ctx.progress(`${n} blazes about the spawner: waiting for them to despawn`);
     const until = Date.now() + seconds * 1000;
     let best = (await rt.body.self()).health;
-    while (Date.now() < until && n > THIN_LEFT) {
+    while (Date.now() < until && (n > THIN_LEFT || full)) {
       ctx.checkpoint();
       await ctx.sleep(3000);
       const me = await rt.body.self();
@@ -561,7 +568,7 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
       n = await count();
     }
   }
-  ctx.log(`blazes about the spawner seen from ${THIN_AT} blocks off: ${was}${n !== was ? ` → ${n}` : ""}`);
+  ctx.log(`blazes about the spawner seen from ${THIN_AT} blocks off: ${was}${n !== was ? ` → ${n}` : ""}${full ? " (list full)" : ""}`);
 }
 
 /** Waits (up to THREAT_WAIT_S) until no wither skeleton or brute is by `at`; true when none is. */
