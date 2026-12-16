@@ -16,6 +16,8 @@ import { PackStop, centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, t
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
+  /** The hold's spans between rod sweeps (SWEEP_EVERY_S). */
+  sweepEverySeconds?: number;
   minHealth?: number;
   /** Pockets tried so far in this job (a pocket that sees no blaze come close is moved). */
   round?: number;
@@ -39,6 +41,8 @@ const START_HEALTH = 16;
 /** The tunnel runs this far under the stand's feet (the stand stands on the room's floor). */
 const TUNNEL_UNDER = 5;
 const TUNNEL_MAX = 40;
+/** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
+const SWEEP_EVERY_S = 120;
 /** Blazes about the spawner that send the walk in under the floor. */
 const TUNNEL_BLAZES = 2;
 const HEAL_FIRST_S = 45;
@@ -891,7 +895,34 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // 12, not 10: a fireball and the fire after it take 6 to 8 at once, and five pockets of 12-16 (D2 06:36 and 07:28,
   // D4 06:47 and 08:52, D1 08:13) burned to death, D4 closing its opening at health 5 and burning on inside.
   const hurt = { onLow, lowAt: Math.max(minHealth + 4, LOW_AT), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, openFor, onBack };
-  let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
+  // In spans of SWEEP_EVERY_S, the rods swept up between them: a dropped item is gone after five minutes, and the
+  // hold fetches a drop only with every blaze 8 m off, never by a spawner. D4 (12-16 10:10) held 624 s by the
+  // spawner, killed 16 blazes and found 1 rod at the end; over the morning 40-odd kills by the cage kept 3 rods.
+  const hold = async (seconds: number): Promise<string> => {
+    const end = Date.now() + seconds * 1000;
+    let kills = 0;
+    let hits = 0;
+    let swept = 0;
+    let spans = 0;
+    for (;;) {
+      const r = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: Math.max(1, Math.min((end - Date.now()) / 1000, opts.sweepEverySeconds ?? SWEEP_EVERY_S)), minHealth, ...hurt });
+      spans++;
+      const k = Number(/(\d+) killed/.exec(r)?.[1] ?? 0);
+      kills += k;
+      hits += Number(/(\d+) hits? with/.exec(r)?.[1] ?? 0);
+      const left = (end - Date.now()) / 1000;
+      if (!/time limit/.test(r) || left <= 1) {
+        if (spans === 1) return r;
+        return `${r.replace(/\d+ killed, \d+ hits?/, `${kills} killed, ${hits} hit${hits === 1 ? "" : "s"}`)}${swept ? `, ${swept} rod${swept === 1 ? "" : "s"} swept up between spans` : ""}`;
+      }
+      if (k > 0) {
+        const got = await sweepRods(rt, ctx, stand.feet);
+        swept += got;
+        if (got > 0 || (await rt.body.blocks(stand.fill)).some((b) => b.loaded && b.air)) await onBack();
+      }
+    }
+  };
+  let held = await hold(spend);
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
   // after the trial (12-14: ten jobs of about 100 s, 13 blazes killed, each job a new walk and a new pocket).
@@ -902,7 +933,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`a blaze came into reach: holding this pocket for the remaining ${Math.round(rest)}s`);
     const span = Math.max(spend, opts.pocketWaitSeconds ?? POCKET_WAIT_S);
     while (rest > 10) {
-      last = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: Math.min(rest, span), minHealth, ...hurt });
+      last = await hold(Math.min(rest, span));
       held = `${held}; then held on: ${last}`;
       rest = total - (Date.now() - started) / 1000;
       if (/\b0 killed\b/.test(last) || !/time limit/.test(last)) break;

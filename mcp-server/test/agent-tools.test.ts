@@ -1264,6 +1264,30 @@ test("blaze_stand breaks its own wall toward a rod lying just outside it and put
   }
 });
 
+test("blaze_stand sweeps up the rods between spans of a long hold", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    // one blaze in reach dies in the first span and its rod falls 7 blocks off, past the hold's reach; another
+    // hovers 5 m off all the time, so the hold itself never fetches
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -1.5, y: 65, z: 0.5, health: 5, drop: "minecraft:blaze_rod", dropAt: { x: 0, y: -1, z: 6 } });
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: -4.5, y: 66, z: 0.5, health: 2000 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 6, sweepEverySeconds: 2, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+    assert.match(String(j.result), /1 killed[\s\S]*1 rod swept up between spans/, String(j.result));
+    assert.match(log, /picked up 1 of the 1 rod drop round the stand/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand picks up the rods left round the stand and shuts the opening when it ends", async () => {
   const h = setup();
   try {
