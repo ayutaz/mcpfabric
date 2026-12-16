@@ -35,8 +35,9 @@ const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
 const FIGHT_GUARD_HEALTH = 14;
 /** Health blaze_stand waits for (eating) before it walks in, and how long at most. */
 const START_HEALTH = 16;
-/** Tunnel to the stand this far under the lower of the player's and the stand's level, and at most this long. */
-const TUNNEL_DEPTH = 3;
+/** At most this long a tunnel to the stand (blocks along x and z). */
+/** The tunnel runs this far under the stand's feet (the stand stands on the room's floor). */
+const TUNNEL_UNDER = 5;
 const TUNNEL_MAX = 40;
 /** Blazes about the spawner that send the walk in under the floor. */
 const TUNNEL_BLAZES = 2;
@@ -276,7 +277,7 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
 }
 
 /**
- * Under the floor to the stand, out of the blazes' sight: down TUNNEL_DEPTH blocks where the player stands, along x
+ * Under the floor to the stand, out of the blazes' sight: down to TUNNEL_UNDER blocks under the stand, along x
  * then z at that level, then up into the stand. The fortress floors are two or three blocks of brick over brick
  * pillars and netherrack (D4's world, 12-16: x 191 to 214 under the spawner's corridor solid at y 57-58), and 16 of
  * the 20 Nether deaths of 12-16 06:00-10:00 fell in that open corridor and room (x 199-216), on the walk in or while
@@ -286,7 +287,9 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
 async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
   const me = await rt.body.self();
   const start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
-  const level = Math.min(start.y, to.y) - TUNNEL_DEPTH;
+  // Under the stand's floor, not under the player: D1 and D3 (12-16 10:25) started from y 57 and dug to 54 and 52,
+  // into the open gaps between the brick pillars under the corridor. A player already lower tunnels at its own level.
+  const level = Math.min(start.y, to.y - TUNNEL_UNDER);
   if (Math.abs(to.x - start.x) + Math.abs(to.z - start.z) > TUNNEL_MAX) return false;
   const probe = async (cells: Pos[]) => new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
   const around = (c: Pos): Pos[] => [
@@ -298,10 +301,20 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     const [b] = await rt.body.blocks([cell], { tool: true });
     if (!b || !b.loaded) return false;
     if (b.air || (b.height ?? 1) === 0) return true;
+    if ((b.hardness ?? 0) < 0) return false;
+    // A pickaxe kept in the main inventory is no best slot: D4 (12-16 10:32) stood over nether bricks with its
+    // sword in hand and gave up after 6 s. Take one into the hand.
     if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+    else {
+      const inv = await rt.body.inventory();
+      const pick = [...inv.hotbar, ...inv.main].find((st) => /_pickaxe$/.test(st.id));
+      if (pick) await holdItem(rt, pick.id).catch(() => undefined);
+    }
     await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
     await rt.body.breakBlock(cell).catch(() => undefined);
-    return waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, 6000);
+    const gone = await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000));
+    if (!gone) await rt.body.stopBreaking().catch(() => undefined);
+    return gone;
   };
   const goTo = async (cell: Pos, allowPillar = false): Promise<boolean> => {
     try {
@@ -358,9 +371,37 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   const hotUp = lava(m, [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; }));
   if (hotUp) return stop(`under the stand: lava at ${fmtPos(hotUp)}`);
   for (const c of up) if (!(await dig(c))) return stop(`digging up at ${fmtPos(c)}`);
-  if (!(await goTo(to, true))) return stop(`climbing into the stand`);
+  // The walker pillars only with blocks in the hotbar (D3 12-16 10:27 came under the stand and could not climb).
+  await pillarBlocksAtHand(rt, ctx);
+  if (!(await goTo(to, true)) && !(await climbTo(rt, ctx, to))) return stop(`climbing into the stand`);
   ctx.log(`came up into the stand at ${fmtPos(to)} by the tunnel`);
   return true;
+}
+
+/** Up a dug shaft to `to` by jumping and placing a block under the feet, as a player does. */
+async function climbTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
+  for (let i = 0; i < 2 * (TUNNEL_UNDER + 4); i++) {
+    ctx.checkpoint();
+    const me = await rt.body.self();
+    const fy = Math.floor(me.y);
+    if (fy >= to.y) break;
+    const inv = await rt.body.inventory();
+    const item = [...inv.hotbar, ...inv.main].find((st) => WALL_BLOCK.test(st.id));
+    if (!item) return false;
+    await holdItem(rt, item.id);
+    const under = { x: to.x, y: fy, z: to.z };
+    await rt.body.lookAt({ x: to.x + 0.5, y: fy, z: to.z + 0.5 }).catch(() => undefined);
+    try {
+      await rt.body.setMovement({ jump: true });
+      await ctx.sleep(280);
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
+    await rt.body.placeAt(under, item.id).catch(() => undefined);
+    await ctx.sleep(250);
+  }
+  const s = await rt.body.self();
+  return Math.floor(s.y) >= to.y && Math.floor(s.x) === to.x && Math.floor(s.z) === to.z;
 }
 
 /**
