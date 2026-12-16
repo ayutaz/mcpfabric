@@ -1128,7 +1128,7 @@ test("blaze_stand walls in where it is when it is hurt under fire on the last st
     world.player.health = 12;
     world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 9.5, y: 66, z: 2.5, health: 20 });
     world.navDetour = { dx: -3, dz: 0 }; // the walk stops short, still under way
-    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
     for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /stopped: health 12 with 1 blaze shooting[^\n]* on the way to the stand: a pocket here at /, log);
@@ -1173,7 +1173,7 @@ test("blaze_stand walls in instead of fighting one wither skeleton when it is hu
     world.give("minecraft:netherrack", 32, 2).give("minecraft:stone_sword", 1, 0);
     world.player.health = 11;
     world.navDetour = { dx: -3, dz: 0 }; // the walk stops short, still under way
-    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
     // one wither skeleton wherever the player is on the way
     for (let i = 0; i < 40 && !world.calls.some((c) => c.startsWith("nav")); i++) await new Promise((r) => setTimeout(r, 25));
     const p = world.player;
@@ -1248,7 +1248,7 @@ test("blaze_stand stays shut and stops when it is hurt with nothing to eat", asy
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
     world.player.health = 9;
     world.player.food = 12;
-    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 12, pocketWaitSeconds: 12, minHealth: 4 }));
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 12, pocketWaitSeconds: 12, minHealth: 4 }));
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const j = rt.jobs.get(job.id)!;
     assert.equal(j.state, "failed", String(j.result));
@@ -1335,6 +1335,33 @@ test("travel_to a remembered portal goes on at low health (a retreat)", async ()
   }
 });
 
+test("blaze_stand eats and waits for health 16 before it walks in among the blazes", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:cooked_beef", 3, 3);
+    world.player.health = 11;
+    world.player.food = 14;
+    let walkedAt: number | undefined;
+    const regen = setInterval(() => {
+      if (world.player.food >= 18) world.player.health = Math.min(20, world.player.health + 2);
+      if (walkedAt === undefined && world.paths.length) walkedAt = world.player.health;
+    }, 100);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(regen);
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /health 11: eating and waiting for 16 before walking in among the blazes/, log);
+    assert.ok(walkedAt === undefined || walkedAt >= 16, `walked in at health ${walkedAt}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand closes its opening to heal inside when hurt, then opens it again", async () => {
   const h = setup();
   try {
@@ -1352,7 +1379,7 @@ test("blaze_stand closes its opening to heal inside when hurt, then opens it aga
       if (shut) sealedSeen = true;
       if (shut && world.player.food >= 18) world.player.health = Math.min(20, world.player.health + 3);
     }, 100);
-    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 12, pocketWaitSeconds: 12 }));
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 12, pocketWaitSeconds: 12 }));
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     clearInterval(regen);
     const j = rt.jobs.get(job.id)!;

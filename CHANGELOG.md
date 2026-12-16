@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` eats and waits (up to 45 s) for health 16 before it walks in among the blazes.
 - Agent runtime: `blaze_stand` uses a remembered spawner up to 16 blocks off (was 8).
 - Agent runtime: a held `blaze_stand` shuts its opening to heal at health 12 instead of 10, since a fireball and the fire after it take 6 to 8 at once.
 - Agent runtime: `blaze_stand` walls in instead of fighting even one wither skeleton on the way to its stand when health is below 14.

@@ -21,6 +21,8 @@ export interface BlazeStandOptions {
   round?: number;
   /** How long a pocket is given before it is moved (s); tests shorten it. */
   pocketWaitSeconds?: number;
+  /** How long it eats and waits for START_HEALTH before walking in (s); tests shorten it. */
+  healFirstSeconds?: number;
 }
 
 /** kv key: the blaze spawner found last ({x, y, z, at}). */
@@ -31,6 +33,9 @@ export const SPAWNER_KEY = "blaze_spawner";
 const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
 /** Health below which blaze_stand walls in rather than fight even one wither skeleton on the way. */
 const FIGHT_GUARD_HEALTH = 14;
+/** Health blaze_stand waits for (eating) before it walks in, and how long at most. */
+const START_HEALTH = 16;
+const HEAL_FIRST_S = 45;
 /** Health at which a held stand shuts its opening and heals inside. */
 const LOW_AT = 12;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
@@ -265,10 +270,37 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
   return got;
 }
 
+/**
+ * Eat and wait for START_HEALTH before walking in among the blazes; stops waiting when something hurts the player.
+ * D4 (12-16 08:35 and 08:52) started at health 11 and 12 and died on the way or while the pocket went up.
+ */
+async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Promise<void> {
+  let me = await rt.body.self();
+  if (me.health >= START_HEALTH) return;
+  ctx.log(`health ${me.health.toFixed(0)}: eating and waiting for ${START_HEALTH} before walking in among the blazes`);
+  ctx.progress(`healing to ${START_HEALTH} first`);
+  const until = Date.now() + seconds * 1000;
+  let last = me.health;
+  while (Date.now() < until) {
+    ctx.checkpoint();
+    me = await rt.body.self();
+    if (me.health >= START_HEALTH) return;
+    if (me.health < last - 0.5) {
+      ctx.log(`hurt while waiting (health ${me.health.toFixed(0)}): going on`);
+      return;
+    }
+    if (me.food < 20) await eatBest(rt, ctx).catch(() => undefined);
+    last = Math.max(last, (await rt.body.self()).health);
+    await ctx.sleep(1000);
+  }
+  ctx.log(`health ${(await rt.body.self()).health.toFixed(0)} after ${seconds}s: going on`);
+}
+
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
   const minHealth = opts.minHealth ?? 8;
+  if (!/the_nether$/.test((await vitals(rt, minHealth)).dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
+  if ((opts.round ?? 1) === 1) await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S);
   const self = await vitals(rt, minHealth);
-  if (!/the_nether$/.test(self.dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
   const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
   const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
   const inv = await rt.body.inventory();
