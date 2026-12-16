@@ -1242,6 +1242,35 @@ test("blaze_stand digs up from the open under the fortress before it tunnels to 
   }
 });
 
+test("blaze_stand waits far off a crowded spawner for its blazes to despawn", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 106; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    for (let i = 0; i < 8; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 20, maxSeconds: 2 }));
+    let gone = false;
+    for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!gone && rt.jobs.get(job.id)!.log.some((l) => /waiting 56 blocks off/.test(l))) {
+        assert.ok(world.player.x < 50, `stopped well short of the spawner (x ${world.player.x})`);
+        world.mobs = world.mobs.slice(0, 2);
+        gone = true;
+      }
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /8 blazes about the spawner at 100 64 0: waiting 56 blocks off/, log);
+    assert.match(log, /blazes about the spawner seen from 56 blocks off: 8 → 2/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand heads for a spawner out of sight by its bearing, then remembers it", async () => {
   const h = setup();
   try {

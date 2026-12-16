@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` coming from far off a remembered spawner waits 56 blocks off it, up to 150 s, for the blazes crowding it to despawn before it walks in (`thinOutSeconds`).
 - Agent runtime: `blaze_stand` deep under the spawner it found before tunnels up to its stand (up to 14 blocks) instead of walking the open under the fortress by the spawner's bearing.
 - Agent runtime: a hold does not swing at a mob with a zombified piglin, piglin or enderman beside it, out of the sword's sweep.
 - Agent runtime: `blaze_stand` leaves rod drops lying rather than walk out for them with three or more blazes within 16 blocks.

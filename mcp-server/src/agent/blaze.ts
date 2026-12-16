@@ -23,6 +23,8 @@ export interface BlazeStandOptions {
   round?: number;
   /** How long a pocket is given before it is moved (s); tests shorten it. */
   pocketWaitSeconds?: number;
+  /** How long it waits, THIN_AT blocks off, for the blazes about the spawner to despawn (s); tests shorten it. */
+  thinOutSeconds?: number;
   /** How long it eats and waits for START_HEALTH before walking in (s); tests shorten it. */
   healFirstSeconds?: number;
 }
@@ -52,6 +54,16 @@ const TUNNEL_FROM = 7;
 /** Blazes about the spawner that send the walk in under the floor. */
 const TUNNEL_BLAZES = 2;
 const HEAL_FIRST_S = 45;
+/**
+ * Blazes from a spawner despawn a while after no player is within 32 blocks of them, and the spawner spawns none with
+ * no player within 16. 44 to 58 of them hung about the spawner at 212 63 -165 in the drill worlds (12-16 20:00-21:00)
+ * and all 11 Nether deaths of 15:00-21:00 were there. Coming from further than THIN_FROM, wait THIN_AT blocks off for
+ * up to THIN_WAIT_S until at most THIN_LEFT are left.
+ */
+const THIN_FROM = 64;
+const THIN_AT = 56;
+const THIN_WAIT_S = 150;
+const THIN_LEFT = 4;
 /** Health at which a held stand shuts its opening and heals inside. */
 const LOW_AT = 12;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
@@ -491,6 +503,47 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   return true;
 }
 
+/** THIN_AT blocks off the spawner, waits for the blazes about it to despawn (see THIN_FROM). */
+async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: number, seconds: number): Promise<void> {
+  if (seconds <= 0) return;
+  // To a point THIN_AT off it on the way in: travel's own reach is checked only between its legs.
+  const me = await rt.body.self();
+  const d = Math.max(1, horizontalDistance(cage, me));
+  const at = { x: Math.floor(cage.x + ((me.x - cage.x) * THIN_AT) / d), y: cage.y, z: Math.floor(cage.z + ((me.z - cage.z) * THIN_AT) / d) };
+  try {
+    await travel(rt, ctx, at, { reach: 4, minHealth });
+  } catch (err) {
+    if (!(err instanceof JobFailure)) throw err;
+    ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
+    return;
+  }
+  const count = async () =>
+    (await rt.body.entities(96, ["hostile"]).catch(() => [] as NearbyEntity[])).filter(
+      (m) => /blaze$/.test(m.type) && Math.hypot(m.x - (cage.x + 0.5), m.z - (cage.z + 0.5)) <= 24,
+    ).length;
+  const was = await count();
+  let n = was;
+  if (n > THIN_LEFT) {
+    ctx.log(`${n} blazes about the spawner at ${fmtPos(cage)}: waiting ${THIN_AT} blocks off, out of their reach, for them to despawn (up to ${seconds}s)`);
+    ctx.progress(`${n} blazes about the spawner: waiting for them to despawn`);
+    const until = Date.now() + seconds * 1000;
+    let best = (await rt.body.self()).health;
+    while (Date.now() < until && n > THIN_LEFT) {
+      ctx.checkpoint();
+      await ctx.sleep(3000);
+      const me = await rt.body.self();
+      if (me.health < best - 3) {
+        ctx.log(`hurt while waiting (health ${me.health.toFixed(0)}): going on`);
+        break;
+      }
+      best = Math.max(best, me.health);
+      if (me.food < 20 && me.health < 20) await eatBest(rt, ctx);
+      n = await count();
+    }
+  }
+  ctx.log(`blazes about the spawner seen from ${THIN_AT} blocks off: ${was}${n !== was ? ` → ${n}` : ""}`);
+}
+
 /** Waits (up to THREAT_WAIT_S) until no wither skeleton or brute is by `at`; true when none is. */
 async function guardGone(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<boolean> {
   const near = async () =>
@@ -609,6 +662,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
+        if ((opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
         // Stop 14 blocks short: the rest goes under the floor (tunnelTo) when blazes are about.
         await travel(rt, ctx, known, { reach: 14, minHealth });
       } catch (err) {
