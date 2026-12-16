@@ -1327,6 +1327,8 @@ test("blaze_stand backs out of a crowd of blazes at the spawner and waits for it
     const log2 = rt.jobs.get(hurt.id)!.log.join("\n");
     assert.match(log2, /health is under 14: not walking out/, log2);
     assert.doesNotMatch(log2, /backing out/, log2);
+    assert.match(log2, /a pocket where I stand/, log2);
+    assert.doesNotMatch(log2, /tunnelling|stand at 1/, log2);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
