@@ -444,7 +444,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   // Under the stand's floor, not under the player: D1 and D3 (12-16 10:25) started from y 57 and dug to 54 and 52,
   // into the open gaps between the brick pillars under the corridor. A player lower than that, in the open under the
   // fortress, digs up to it first: D1 (12-16 10:55-11:12) tunnelled from y 55 five times into the same open space.
-  const level = to.y - TUNNEL_UNDER;
+  let level = to.y - TUNNEL_UNDER;
   if (Math.abs(to.x - start.x) + Math.abs(to.z - start.z) > TUNNEL_MAX) return false;
   if (level - start.y > TUNNEL_CLIMB_MAX) return false;
   const probe = async (cells: Pos[]) => new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
@@ -507,7 +507,15 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   if (start.y >= level) {
     const cols = [start, ...SIDES.map(([sx, sz]) => ({ x: start.x + sx, y: start.y, z: start.z + sz }))]
       .sort((a, b) => Math.abs(a.x - to.x) + Math.abs(a.z - to.z) - (Math.abs(b.x - to.x) + Math.abs(b.z - to.z)));
-    const floors = await probe(cols.flatMap((c) => [{ ...c, y: level - 1 }, c, { ...c, y: c.y + 1 }]));
+    // Up to two higher, still under the stand's floor, when nothing holds at the usual level: the rooms under the
+    // second spawner are open from y 63 down (D1 12-17 06:21 and 06:24 "no floor at y 62 under 202 -172", D4 06:00).
+    const levels = [level, level + 1, level + 2].filter((l) => l <= to.y - 3 && l <= start.y);
+    const floors = await probe(cols.flatMap((c) => [...levels.map((l) => ({ ...c, y: l - 1 })), c, { ...c, y: c.y + 1 }]));
+    const held = levels.find((l) => cols.some((c) => solidProbe(floors.get(key({ ...c, y: l - 1 })))));
+    if (held !== undefined && held !== level) {
+      ctx.log(`no floor at y ${level - 1} here: the tunnel at y ${held} instead`);
+      level = held;
+    }
     const under = (c: Pos) => solidProbe(floors.get(key({ ...c, y: level - 1 })));
     if (!under(start)) {
       const col = cols.find((c) => c !== start && under(c) && !DANGER.test(floors.get(key(c))?.id ?? "") && !DANGER.test(floors.get(key({ ...c, y: c.y + 1 }))?.id ?? ""));

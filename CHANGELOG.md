@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: a `blaze_stand` tunnel goes one or two blocks higher, still under the stand's floor, when there is no floor at its usual level where it starts.
 - Agent runtime: `blaze_stand` tunnels wall a drop beside the next step before stepping on, and dig with a pickaxe from the main inventory when the best hotbar slot holds no tool.
 - Agent runtime: `blaze_stand` digging away from a crowd picks the first level under the feet with rock all along the way out, else the one with the fewest gaps, and none where more than four cells are open (rooms under the spawner stopped it), a tunnel shuts its shaft over the head once down (blazes shot down it), a block it digs is swung at again once the shield reflex lowers the shield (no block broke under fire), a shaft starts from the middle of its column, one dug down lets the player fall (or walk) into it before digging past reach, one dug up climbs as it goes (cells over reach were left), one that would not break is logged with what was held, and with no pickaxe it waits as long as breaking by hand takes.
 - Agent runtime: `blaze_stand` started at or below its health limit in the Nether walls the player in right where it stands and heals inside, instead of refusing to start.
