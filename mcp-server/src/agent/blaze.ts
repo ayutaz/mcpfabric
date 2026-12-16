@@ -45,6 +45,8 @@ const TUNNEL_CLIMB_MAX = 8;
 const TUNNEL_MAX = 40;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
+/** No sweep out of the stand with this many blazes about. */
+const SWEEP_MAX_BLAZES = 3;
 /** A tunnel begins at least this far from the cage (horizontally), out of the blazes' cloud. */
 const TUNNEL_FROM = 7;
 /** Blazes about the spawner that send the walk in under the floor. */
@@ -312,7 +314,11 @@ async function straightTo(rt: AgentRuntime, ctx: JobContext, drop: { x: number; 
  */
 async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<number> {
   if ((await rt.body.self()).health < 10) return 0;
-  const guards = (await rt.body.entities(10, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /wither_skeleton|piglin_brute/.test(m.type));
+  const about = await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[]);
+  const guards = about.filter((m) => /wither_skeleton|piglin_brute/.test(m.type) && m.distance <= 10);
+  // Not out among a swarm: D4 (12-16 15:52, 16:26) walked out of its pocket for a rod with 22 and 31 blazes about and
+  // died within seconds, burnt once and once beaten down from 20 health by zombified piglins on the way.
+  const blazes = about.filter((m) => /blaze$/.test(m.type)).length;
   const drops = (await rt.body.entities(14, ["item"]).catch(() => [] as NearbyEntity[]))
     .filter((e) => e.item?.id === "minecraft:blaze_rod" && horizontalDistance(e, feet) <= SWEEP_RADIUS && Math.abs(e.y - feet.y) <= 4)
     .sort((a, b) => horizontalDistance(a, feet) - horizontalDistance(b, feet))
@@ -320,6 +326,10 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
   if (!drops.length) return 0;
   if (guards.length) {
     ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${guards[0]!.type.replace("minecraft:", "")} is within 10 blocks: left there`);
+    return 0;
+  }
+  if (blazes >= SWEEP_MAX_BLAZES) {
+    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but ${blazes} blazes are within 16 blocks: left there`);
     return 0;
   }
   const start = await rods(rt);

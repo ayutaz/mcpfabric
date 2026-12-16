@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` leaves rod drops lying rather than walk out for them with three or more blazes within 16 blocks.
 - Agent runtime: the tunnel to a blaze stand waits under the floor while a wither skeleton or brute stands by the stand.
 - Agent runtime: the tunnel to a blaze stand goes on through a roofed room under the floor instead of stopping at it.
 - Agent runtime: `blaze_stand` started under a fortress floor, close to the cage, tunnels up to its stand instead of walling in a pocket out of the blazes' reach.

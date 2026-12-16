@@ -1428,6 +1428,26 @@ test("blaze_stand sweeps up the rods between spans of a long hold", async () => 
   }
 });
 
+test("blaze_stand leaves a rod lying while many blazes are about", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    for (let i = 0; i < 4; i++) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: -4.5 - i, y: 66, z: 0.5, health: 2000 });
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 0.5, y: 64, z: 6.5 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /1 blaze rod drop by the stand, but 4 blazes are within 16 blocks: left there/, log);
+    assert.equal(world.count("minecraft:blaze_rod"), 0, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
   const h = setup();
   try {
