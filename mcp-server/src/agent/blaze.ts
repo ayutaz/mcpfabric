@@ -284,11 +284,16 @@ async function digCell(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<bo
   // A pickaxe kept in the main inventory is no best slot: D4 (12-16 10:32) stood over nether bricks with its
   // sword in hand and gave up after 6 s. Take one into the hand.
   let byHand = false;
-  if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+  // The best slot is a tool's only when a tool is in the hotbar: with the pickaxe in the main inventory it named the
+  // netherrack in hand (D4 12-17 05:30 "nether_quartz_ore ... did not break (holding netherrack)", a wooden pickaxe
+  // in the main inventory).
+  const inv = await rt.body.inventory();
+  const best = b.bestSlot !== undefined ? inv.hotbar.find((st) => st.slot === b.bestSlot) : undefined;
+  if (best && /_(pickaxe|shovel|axe|hoe)$|shears/.test(best.id)) await rt.body.selectHotbar(b.bestSlot!).catch(() => undefined);
   else {
-    const inv = await rt.body.inventory();
     const pick = [...inv.hotbar, ...inv.main].find((st) => /_pickaxe$/.test(st.id));
     if (pick) await holdItem(rt, pick.id).catch(() => undefined);
+    else if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
     byHand = !pick;
   }
   // Under fire the client's shield reflex takes the use key and turns the head to each fireball, and no block breaks
@@ -529,6 +534,16 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       const step = { ...start, y: c.y - 3 }; // a jump there wants the two cells over the head clear
       if (!(await goTo(step, true)) && !(await climbTo(rt, ctx, step))) return stop(`climbing up to ${fmtPos(step)}`);
     }
+    // Down: let the player fall into what is dug before digging past reach (D2 12-17 04:55 stood at y 70.0 in the
+    // middle of its column and "did not break" the cell at y 65).
+    if (start.y >= level && c.y < Math.floor((await rt.body.self()).y) - 3) {
+      const fell = async () => c.y >= Math.floor((await rt.body.self()).y) - 3;
+      // Not fallen: to the middle, else walk down the shaft dug so far.
+      if (!(await waitFor(ctx, fell, 1500, 100))) {
+        await stepInto(start);
+        if (!(await waitFor(ctx, fell, 1500, 100))) await goTo({ ...start, y: c.y + 1 });
+      }
+    }
     if (!(await dig(c))) return stop(`digging ${start.y >= level ? "down" : "up"} at ${fmtPos(c)}`);
   }
   if (start.y < level) {
@@ -566,6 +581,19 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       if (!dug && !roofed) return stop(`at open space at ${fmtPos(next)}`);
     }
     if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
+    // A drop beside the step: wall it at the feet first. D3 (12-17 05:01) and D2 (05:20) each fell from y 63 to 37,
+    // "the step to" 211 63 -172 and 210 63 -171 over the room under the second spawner.
+    {
+      const prev = steps.indexOf(next) > 0 ? steps[steps.indexOf(next) - 1]! : { ...start, y: level };
+      const across: [number, number][] = next.x !== prev.x ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
+      for (const [ax, az] of across) {
+        const side = { x: next.x + ax, y: level, z: next.z + az };
+        const sideFloor = { ...side, y: level - 1 };
+        if (solidProbe(m.get(key(side)))) continue;
+        if (solidProbe((await rt.body.blocks([sideFloor]).catch(() => [] as BlockProbe[]))[0])) continue;
+        if (!(await floorAt(side)) && !(await floorAt(sideFloor))) return stop(`by a drop at ${fmtPos(sideFloor)} it could not wall`);
+      }
+    }
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
     if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
   }

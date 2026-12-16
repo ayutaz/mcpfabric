@@ -1375,6 +1375,31 @@ test("blaze_stand digs away from a crowd under the rooms below, where there is r
   }
 });
 
+test("blaze_stand walls a drop beside its tunnel before it steps on", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = 40; x <= 106; x++) for (let z = -4; z <= 4; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // a deep hole right beside the way out at the tunnel's level
+    for (let x = 84; x <= 87; x++) for (let y = 50; y <= 61; y++) world.blocks.delete(`${x},${y},1`);
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 92.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 14; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 96.5 + (i % 7), y: 67, z: 2.5 + Math.floor(i / 7), health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, thinOutSeconds: 1, maxSeconds: 1, minHealth: 4 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /dug away under the floor to 56 59 0/, log);
+    for (let x = 84; x <= 87; x++) assert.match(world.blocks.get(`${x},59,1`) ?? "", /netherrack/, `walled at ${x} 59 1`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits far off a crowded spawner for its blazes to despawn", async () => {
   const h = setup();
   try {
