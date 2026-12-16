@@ -1319,7 +1319,7 @@ test("blaze_stand closes its opening to heal inside when hurt, then opens it aga
     for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
     world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:cooked_beef", 3, 3);
     world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
-    world.player.health = 9;
+    world.player.health = 11.5; // at 12 already: one fireball and the fire after it take 6 to 8
     world.player.food = 14;
     // health comes back with a full food bar, but only with the opening closed (else a fireball takes it again)
     let sealedSeen = false;

@@ -31,6 +31,8 @@ export const SPAWNER_KEY = "blaze_spawner";
 const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
 /** Health below which blaze_stand walls in rather than fight even one wither skeleton on the way. */
 const FIGHT_GUARD_HEALTH = 14;
+/** Health at which a held stand shuts its opening and heals inside. */
+const LOW_AT = 12;
 const GUARD_MOB = /^minecraft:(wither_skeleton|piglin_brute)$/;
 const THREAT_WAIT_S = 45;
 const SEEK_LEGS = 8;
@@ -711,7 +713,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     for (const cell of holes) if ((await place({ x: cell.x, y: cell.y, z: cell.z })) === "ok") put++;
     if (holes.length) ctx.log(`back in the stand: ${put} of ${holes.length} wall block${holes.length === 1 ? "" : "s"} put back`);
   };
-  const hurt = { onLow, lowAt: Math.max(minHealth + 2, 10), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, openFor, onBack };
+  // 12, not 10: a fireball and the fire after it take 6 to 8 at once, and five pockets of 12-16 (D2 06:36 and 07:28,
+  // D4 06:47 and 08:52, D1 08:13) burned to death, D4 closing its opening at health 5 and burning on inside.
+  const hurt = { onLow, lowAt: Math.max(minHealth + 4, LOW_AT), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, openFor, onBack };
   let held = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: spend, minHealth, ...hurt });
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
