@@ -695,8 +695,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   let here = await rt.body.self();
   // A spawner with blazes about it and the stand more than a few blocks off: under the floor to it.
   // Not from among them: D1 (12-16 11:49) stood 2 blocks from the cage, began a shaft there and was killed in it
-  // 8 s later, the blazes over its open top.
-  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > 4 && horizontalDistance(cage!, here) > TUNNEL_FROM) {
+  // 8 s later, the blazes over its open top. Under the floor already it is out of their sight: R2 (12-16 14:00-14:55)
+  // stood at 215 57 -169, 5 blocks from the cage and 6 under it, and walled in there eight times running, the walk
+  // up to the stand stopped by 19 blazes each time.
+  const under = here.y <= cage!.y - 4;
+  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > (under ? 1 : 4) && (under || horizontalDistance(cage!, here) > TUNNEL_FROM)) {
     const about = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - cage!.x, m.z - cage!.z) <= 20);
     if (about.length >= TUNNEL_BLAZES && (await tunnelTo(rt, ctx, stand.feet))) here = await rt.body.self();
   }
