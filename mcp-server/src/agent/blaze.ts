@@ -35,6 +35,11 @@ const STOP_HERE = /^stopped: (health \d+ with \d+ blaze|\d+ blazes within)/;
 const FIGHT_GUARD_HEALTH = 14;
 /** Health blaze_stand waits for (eating) before it walks in, and how long at most. */
 const START_HEALTH = 16;
+/** Tunnel to the stand this far under the lower of the player's and the stand's level, and at most this long. */
+const TUNNEL_DEPTH = 3;
+const TUNNEL_MAX = 40;
+/** Blazes about the spawner that send the walk in under the floor. */
+const TUNNEL_BLAZES = 2;
 const HEAL_FIRST_S = 45;
 /** Health at which a held stand shuts its opening and heals inside. */
 const LOW_AT = 12;
@@ -271,6 +276,94 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
 }
 
 /**
+ * Under the floor to the stand, out of the blazes' sight: down TUNNEL_DEPTH blocks where the player stands, along x
+ * then z at that level, then up into the stand. The fortress floors are two or three blocks of brick over brick
+ * pillars and netherrack (D4's world, 12-16: x 191 to 214 under the spawner's corridor solid at y 57-58), and 16 of
+ * the 20 Nether deaths of 12-16 06:00-10:00 fell in that open corridor and room (x 199-216), on the walk in or while
+ * a pocket went up there. Gives up (false) at lava, at open space ahead, or when a step is not taken; the walk in
+ * then goes on from where the tunnel ended.
+ */
+async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
+  const me = await rt.body.self();
+  const start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
+  const level = Math.min(start.y, to.y) - TUNNEL_DEPTH;
+  if (Math.abs(to.x - start.x) + Math.abs(to.z - start.z) > TUNNEL_MAX) return false;
+  const probe = async (cells: Pos[]) => new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
+  const around = (c: Pos): Pos[] => [
+    { ...c, y: c.y - 1 }, { ...c, y: c.y + 2 },
+    ...[0, 1].flatMap((h) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y + h, z: c.z + sz }))),
+  ];
+  const lava = (m: Map<string, BlockProbe>, cells: Pos[]) => cells.find((c) => DANGER.test(m.get(key(c))?.id ?? ""));
+  const dig = async (cell: Pos): Promise<boolean> => {
+    const [b] = await rt.body.blocks([cell], { tool: true });
+    if (!b || !b.loaded) return false;
+    if (b.air || (b.height ?? 1) === 0) return true;
+    if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+    await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+    await rt.body.breakBlock(cell).catch(() => undefined);
+    return waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, 6000);
+  };
+  const goTo = async (cell: Pos, allowPillar = false): Promise<boolean> => {
+    try {
+      await rt.body.pathTo(cell, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar, allowSwim: false });
+      await waitNavigation(rt, ctx, 12_000);
+    } catch {
+      // checked by where the player is
+    }
+    const s = await rt.body.self();
+    return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.floor(s.y) === cell.y;
+  };
+  const floorAt = async (cell: Pos): Promise<boolean> => {
+    const inv = await rt.body.inventory();
+    const item = [...inv.hotbar, ...inv.main].find((st) => WALL_BLOCK.test(st.id));
+    if (!item) return false;
+    await holdItem(rt, item.id);
+    const r = await rt.body.placeAt(cell, item.id).catch(() => ({ result: "failed", placed: false }));
+    return /ok|success/i.test(r.result) || r.placed === true || solidProbe((await rt.body.blocks([cell]))[0]);
+  };
+  const stop = (why: string) => {
+    ctx.log(`tunnel stopped ${why}: walking on from here`);
+    return false;
+  };
+  ctx.log(`tunnelling to the stand at ${fmtPos(to)} under the floor (y ${level}), out of the blazes' sight`);
+  ctx.progress(`tunnelling to the stand at ${fmtPos(to)}`);
+  // Down where the player stands.
+  const shaft: Pos[] = [];
+  for (let y = start.y - 1; y >= level; y--) shaft.push({ x: start.x, y, z: start.z });
+  let m = await probe([...shaft, { ...start, y: level - 1 }, ...shaft.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })))]);
+  if (!solidProbe(m.get(key({ ...start, y: level - 1 })))) return stop(`before it began: no floor at y ${level - 1} under ${start.x} ${start.z}`);
+  const hot = lava(m, [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; }));
+  if (hot) return stop(`before it began: lava at ${fmtPos(hot)}`);
+  for (const c of shaft) if (!(await dig(c))) return stop(`digging down at ${fmtPos(c)}`);
+  if (!(await goTo({ ...start, y: level }))) return stop(`getting down to y ${level}`);
+  // Along x, then z.
+  const steps: Pos[] = [];
+  for (let x = start.x; x !== to.x; ) steps.push({ x: (x += Math.sign(to.x - x)), y: level, z: start.z });
+  for (let z = start.z; z !== to.z; ) steps.push({ x: to.x, y: level, z: (z += Math.sign(to.z - z)) });
+  for (const next of steps) {
+    ctx.checkpoint();
+    const head = { ...next, y: level + 1 };
+    m = await probe([next, head, ...around(next)]);
+    const hit = lava(m, [next, head, ...around(next)]);
+    if (hit) return stop(`at lava by ${fmtPos(hit)}`);
+    if (m.get(key(next))?.air && m.get(key(head))?.air) return stop(`at open space at ${fmtPos(next)}`);
+    if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
+    if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
+    if (!(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
+  }
+  // Up into the stand.
+  const up: Pos[] = [];
+  for (let y = level + 2; y <= to.y + 1; y++) up.push({ x: to.x, y, z: to.z });
+  m = await probe([...up, ...up.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })))]);
+  const hotUp = lava(m, [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; }));
+  if (hotUp) return stop(`under the stand: lava at ${fmtPos(hotUp)}`);
+  for (const c of up) if (!(await dig(c))) return stop(`digging up at ${fmtPos(c)}`);
+  if (!(await goTo(to, true))) return stop(`climbing into the stand`);
+  ctx.log(`came up into the stand at ${fmtPos(to)} by the tunnel`);
+  return true;
+}
+
+/**
  * Eat and wait for START_HEALTH before walking in among the blazes; stops waiting when something hurts the player.
  * D4 (12-16 08:35 and 08:52) started at health 11 and 12 and died on the way or while the pocket went up.
  */
@@ -342,7 +435,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
-        await travel(rt, ctx, known, { reach: 6, minHealth });
+        // Stop 14 blocks short: the rest goes under the floor (tunnelTo) when blazes are about.
+        await travel(rt, ctx, known, { reach: 14, minHealth });
       } catch (err) {
         if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
         ctx.log(`could not get back to it: ${err.message.slice(0, 120)}`);
@@ -464,7 +558,12 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
 
   // Into the stand: the walker digs the pocket where it is rock.
   ctx.progress(`to the stand at ${fmtPos(stand.feet)}`);
-  const here = await rt.body.self();
+  let here = await rt.body.self();
+  // A spawner with blazes about it and the stand more than a few blocks off: under the floor to it.
+  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > 4) {
+    const about = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - cage!.x, m.z - cage!.z) <= 20);
+    if (about.length >= TUNNEL_BLAZES && (await tunnelTo(rt, ctx, stand.feet))) here = await rt.body.self();
+  }
   // Already on it (the pocket where the player stands): asking the walker for the cell it stands in failed
   // "no way to the stand" twice in D1 on 12-13.
   const onIt = Math.floor(here.x) === stand.feet.x && Math.floor(here.z) === stand.feet.z && Math.floor(here.y) === stand.feet.y;

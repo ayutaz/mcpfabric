@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: with two or more blazes about the spawner, `blaze_stand` tunnels under the floor to its stand (down three blocks, along, up into the stand) instead of walking across the open room, and stops 14 blocks short when it goes back to a remembered spawner; it walks on as before at lava, open space or a missed step.
 - Agent runtime: `blaze_stand` walls in instead of fighting any wither skeleton that stops its walk to the stand, whatever the health.
 - Agent runtime: `blaze_stand` eats and waits (up to 45 s) for health 16 before it walks in among the blazes.
 - Agent runtime: `blaze_stand` uses a remembered spawner up to 16 blocks off (was 8).
