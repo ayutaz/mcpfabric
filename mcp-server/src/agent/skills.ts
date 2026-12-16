@@ -2149,6 +2149,22 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       }
     }
     ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed`);
+    // Between swings at a mob in reach, the shield toward the nearest shooter: a blaze's fireball sets the player
+    // alight, and 20 of the 30 Nether deaths of 12-16 06:00-12:00 were fire, most of them in a stand striking blazes
+    // with the shield down for the whole of the sword's cooldown.
+    if (shield && near.length && Date.now() - lastHit < cooldown - 100) {
+      const shooter = mobs.find((m) => SHOOTER.test(m.type));
+      if (shooter) {
+        await rt.body.lookAt({ x: shooter.x, y: shooter.y + holdAim(shooter.type), z: shooter.z }).catch(() => undefined);
+        if (!blocking) {
+          await rt.body.startUsing().catch(() => undefined);
+          blocking = true;
+          raised++;
+        }
+        await ctx.sleep(50);
+        continue;
+      }
+    }
     let swung = false;
     if (near.length && Date.now() - lastHit >= cooldown) {
       await lower();

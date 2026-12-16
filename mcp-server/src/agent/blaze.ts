@@ -40,9 +40,13 @@ const START_HEALTH = 16;
 /** At most this long a tunnel to the stand (blocks along x and z). */
 /** The tunnel runs this far under the stand's feet (the stand stands on the room's floor). */
 const TUNNEL_UNDER = 5;
+/** At most this far below the tunnel's level, a player digs up to it first. */
+const TUNNEL_CLIMB_MAX = 8;
 const TUNNEL_MAX = 40;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
+/** A tunnel begins at least this far from the cage (horizontally), out of the blazes' cloud. */
+const TUNNEL_FROM = 7;
 /** Blazes about the spawner that send the walk in under the floor. */
 const TUNNEL_BLAZES = 2;
 const HEAL_FIRST_S = 45;
@@ -239,6 +243,68 @@ async function rods(rt: AgentRuntime): Promise<number> {
   return (await rt.body.itemCounts().catch(() => ({} as Record<string, number>)))["minecraft:blaze_rod"] ?? 0;
 }
 
+/** Break one cell with a pickaxe in hand; whether it is air now. */
+async function digCell(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<boolean> {
+  const [b] = await rt.body.blocks([cell], { tool: true });
+  if (!b || !b.loaded) return false;
+  if (b.air || (b.height ?? 1) === 0) return true;
+  if ((b.hardness ?? 0) < 0 || DANGER.test(b.id ?? "")) return false;
+  // A pickaxe kept in the main inventory is no best slot: D4 (12-16 10:32) stood over nether bricks with its
+  // sword in hand and gave up after 6 s. Take one into the hand.
+  if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+  else {
+    const inv = await rt.body.inventory();
+    const pick = [...inv.hotbar, ...inv.main].find((st) => /_pickaxe$/.test(st.id));
+    if (pick) await holdItem(rt, pick.id).catch(() => undefined);
+  }
+  await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+  await rt.body.breakBlock(cell).catch(() => undefined);
+  const gone = await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000));
+  if (!gone) await rt.body.stopBreaking().catch(() => undefined);
+  return gone;
+}
+
+/**
+ * A drop straight over the player's head (the walker took the tunnel under the floor: D4 12-16 12:30 stood 0.3 m
+ * under three rods, each on the floor two blocks up): break what lies between, and the rod falls in.
+ */
+async function dropItDown(rt: AgentRuntime, ctx: JobContext, drop: { x: number; y: number; z: number }): Promise<boolean> {
+  const me = await rt.body.self();
+  if (Math.hypot(me.x - drop.x, me.z - drop.z) > 1 || drop.y < me.y + 1.5 || drop.y > me.y + 5) return false;
+  const had = await rods(rt);
+  const col = { x: Math.floor(me.x), z: Math.floor(me.z) };
+  for (let y = Math.floor(me.y) + 2; y < Math.floor(drop.y); y++) if (!(await digCell(rt, ctx, { ...col, y }))) break;
+  await waitFor(ctx, async () => (await rods(rt)) > had, 2500);
+  return (await rods(rt)) > had;
+}
+
+/**
+ * Straight at a drop a few blocks off, not by the walker, jumping when it lies higher: the walker found no way to
+ * a rod 2 blocks off and one down (D1 12-16 08:14), nor to rods on the spawner's platform one up (D1 11:33, three
+ * of them, "picked up 0 of the 3"). An item is picked up within about a block, so a few steps are enough.
+ */
+async function straightTo(rt: AgentRuntime, ctx: JobContext, drop: { x: number; y: number; z: number }): Promise<boolean> {
+  const [under] = await rt.body.blocks([{ x: Math.floor(drop.x), y: Math.floor(drop.y) - 1, z: Math.floor(drop.z) }]).catch(() => [] as BlockProbe[]);
+  if (under && DANGER.test(under.id ?? "")) return false;
+  const start = await rt.body.self();
+  if (Math.hypot(start.x - drop.x, start.z - drop.z) > SWEEP_RADIUS) return false;
+  const had = await rods(rt);
+  try {
+    for (let i = 0; i < 40; i++) {
+      const me = await rt.body.self();
+      if ((await rods(rt)) > had) return true;
+      if (Math.hypot(me.x - drop.x, me.z - drop.z) < 0.5) break;
+      await rt.body.lookAt({ x: drop.x, y: me.y + 1.62, z: drop.z }).catch(() => undefined);
+      await rt.body.setMovement({ forward: true, jump: drop.y > me.y + 0.5 });
+      await ctx.sleep(150);
+    }
+  } finally {
+    await rt.body.stopMovement().catch(() => undefined);
+  }
+  await ctx.sleep(250);
+  return (await rods(rt)) > had;
+}
+
 /**
  * The rods a hold left lying round the stand, picked up before the job ends. Over 12-12 to 12-15 R2 and D1 killed
  * about 31 blazes from stands and kept 6 rods: the hold fetches a drop only with every blaze 8 m off, and a rod
@@ -258,17 +324,28 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
   }
   const start = await rods(rt);
   ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} left by the stand: picking ${drops.length > 1 ? "them" : "it"} up`);
+  const misses: string[] = [];
   for (const d of drops) {
     ctx.checkpoint();
+    const had = await rods(rt);
+    let why = "";
     try {
       await rt.body.pathTo({ x: d.x, y: d.y, z: d.z }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: d.y > feet.y + 0.9, allowSwim: false });
       await waitNavigation(rt, ctx, 12_000);
     } catch (err) {
       if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+      why = String((err as Error).message ?? err).slice(0, 80);
     }
     await ctx.sleep(400);
+    if ((await rods(rt)) <= had) await dropItDown(rt, ctx, d);
+    if ((await rods(rt)) <= had) await straightTo(rt, ctx, d);
+    if ((await rods(rt)) <= had) {
+      const me = await rt.body.self();
+      misses.push(`${fmtPos(d)} (${why || `walked to ${Math.hypot(me.x - d.x, me.z - d.z).toFixed(1)} m of it`})`);
+    }
     if ((await rt.body.self()).health < 10) break;
   }
+  if (misses.length) ctx.log(`rod drops not reached: ${misses.join("; ")}`);
   try {
     await rt.body.pathTo({ x: feet.x + 0.5, y: feet.y, z: feet.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar: false, allowSwim: false });
     await waitNavigation(rt, ctx, 10_000);
@@ -290,39 +367,25 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
  */
 async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
   const me = await rt.body.self();
-  const start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
+  let start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
   // Under the stand's floor, not under the player: D1 and D3 (12-16 10:25) started from y 57 and dug to 54 and 52,
-  // into the open gaps between the brick pillars under the corridor. A player already lower tunnels at its own level.
-  const level = Math.min(start.y, to.y - TUNNEL_UNDER);
+  // into the open gaps between the brick pillars under the corridor. A player lower than that, in the open under the
+  // fortress, digs up to it first: D1 (12-16 10:55-11:12) tunnelled from y 55 five times into the same open space.
+  const level = to.y - TUNNEL_UNDER;
   if (Math.abs(to.x - start.x) + Math.abs(to.z - start.z) > TUNNEL_MAX) return false;
+  if (level - start.y > TUNNEL_CLIMB_MAX) return false;
   const probe = async (cells: Pos[]) => new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
   const around = (c: Pos): Pos[] => [
     { ...c, y: c.y - 1 }, { ...c, y: c.y + 2 },
     ...[0, 1].flatMap((h) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y + h, z: c.z + sz }))),
   ];
   const lava = (m: Map<string, BlockProbe>, cells: Pos[]) => cells.find((c) => DANGER.test(m.get(key(c))?.id ?? ""));
-  const dig = async (cell: Pos): Promise<boolean> => {
-    const [b] = await rt.body.blocks([cell], { tool: true });
-    if (!b || !b.loaded) return false;
-    if (b.air || (b.height ?? 1) === 0) return true;
-    if ((b.hardness ?? 0) < 0) return false;
-    // A pickaxe kept in the main inventory is no best slot: D4 (12-16 10:32) stood over nether bricks with its
-    // sword in hand and gave up after 6 s. Take one into the hand.
-    if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
-    else {
-      const inv = await rt.body.inventory();
-      const pick = [...inv.hotbar, ...inv.main].find((st) => /_pickaxe$/.test(st.id));
-      if (pick) await holdItem(rt, pick.id).catch(() => undefined);
-    }
-    await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
-    await rt.body.breakBlock(cell).catch(() => undefined);
-    const gone = await waitFor(ctx, async () => !!(await rt.body.blocks([cell]))[0]?.air, Math.min(20_000, 2000 + (b.hardness ?? 1) * 4000));
-    if (!gone) await rt.body.stopBreaking().catch(() => undefined);
-    return gone;
-  };
+  const dig = (cell: Pos) => digCell(rt, ctx, cell);
   const goTo = async (cell: Pos, allowPillar = false): Promise<boolean> => {
     try {
-      await rt.body.pathTo(cell, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar, allowSwim: false });
+      // To the middle of the cell: a target at its corner left D4 (12-16 12:20) at x 201.98 for the cell at 202, and
+      // the step counted as not taken (D2 11:40 the same).
+      await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar, allowSwim: false });
       await waitNavigation(rt, ctx, 12_000);
     } catch {
       // checked by where the player is
@@ -344,15 +407,33 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   };
   ctx.log(`tunnelling to the stand at ${fmtPos(to)} under the floor (y ${level}), out of the blazes' sight`);
   ctx.progress(`tunnelling to the stand at ${fmtPos(to)}`);
-  // Down where the player stands.
+  // Down where the player stands, or beside it: the corridor's floor stands on brick pillars with open gaps under it
+  // (R2 12-16 12:02: "no floor at y 56 under 200 -163", the next column had one).
+  if (start.y >= level) {
+    const cols = [start, ...SIDES.map(([sx, sz]) => ({ x: start.x + sx, y: start.y, z: start.z + sz }))]
+      .sort((a, b) => Math.abs(a.x - to.x) + Math.abs(a.z - to.z) - (Math.abs(b.x - to.x) + Math.abs(b.z - to.z)));
+    const floors = await probe(cols.flatMap((c) => [{ ...c, y: level - 1 }, c, { ...c, y: c.y + 1 }]));
+    const under = (c: Pos) => solidProbe(floors.get(key({ ...c, y: level - 1 })));
+    if (!under(start)) {
+      const col = cols.find((c) => c !== start && under(c) && !DANGER.test(floors.get(key(c))?.id ?? "") && !DANGER.test(floors.get(key({ ...c, y: c.y + 1 }))?.id ?? ""));
+      if (col && (await goTo(col))) start = col;
+    }
+  }
+  // Down where the player stands, or up from the open below.
   const shaft: Pos[] = [];
-  for (let y = start.y - 1; y >= level; y--) shaft.push({ x: start.x, y, z: start.z });
+  if (start.y >= level) for (let y = start.y - 1; y >= level; y--) shaft.push({ x: start.x, y, z: start.z });
+  else for (let y = start.y + 2; y <= level + 1; y++) shaft.push({ x: start.x, y, z: start.z });
+  const cellsOf = (m: Map<string, BlockProbe>) => [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; });
   let m = await probe([...shaft, { ...start, y: level - 1 }, ...shaft.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })))]);
-  if (!solidProbe(m.get(key({ ...start, y: level - 1 })))) return stop(`before it began: no floor at y ${level - 1} under ${start.x} ${start.z}`);
-  const hot = lava(m, [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; }));
+  if (start.y >= level && !solidProbe(m.get(key({ ...start, y: level - 1 })))) return stop(`before it began: no floor at y ${level - 1} under ${start.x} ${start.z}`);
+  const hot = lava(m, cellsOf(m));
   if (hot) return stop(`before it began: lava at ${fmtPos(hot)}`);
-  for (const c of shaft) if (!(await dig(c))) return stop(`digging down at ${fmtPos(c)}`);
-  if (!(await goTo({ ...start, y: level }))) return stop(`getting down to y ${level}`);
+  for (const c of shaft) if (!(await dig(c))) return stop(`digging ${start.y >= level ? "down" : "up"} at ${fmtPos(c)}`);
+  if (start.y < level) {
+    await pillarBlocksAtHand(rt, ctx);
+    const top = { ...start, y: level };
+    if (!(await goTo(top, true)) && !(await climbTo(rt, ctx, top))) return stop(`climbing up to y ${level}`);
+  } else if (!(await goTo({ ...start, y: level }))) return stop(`getting down to y ${level}`);
   // Along x, then z.
   const steps: Pos[] = [];
   for (let x = start.x; x !== to.x; ) steps.push({ x: (x += Math.sign(to.x - x)), y: level, z: start.z });
@@ -363,7 +444,15 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     m = await probe([next, head, ...around(next)]);
     const hit = lava(m, [next, head, ...around(next)]);
     if (hit) return stop(`at lava by ${fmtPos(hit)}`);
-    if (m.get(key(next))?.air && m.get(key(head))?.air) return stop(`at open space at ${fmtPos(next)}`);
+    // Open ahead: a cave or a room, unless it is a tunnel dug before (walls both sides, a floor): D2 (12-16 11:20)
+    // came back along its own tunnel and stopped at it.
+    if (m.get(key(next))?.air && m.get(key(head))?.air) {
+      const prev = steps.indexOf(next) > 0 ? steps[steps.indexOf(next) - 1]! : { ...start, y: level };
+      const across: [number, number][] = next.x !== prev.x ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
+      const walls = [0, 1].flatMap((hy) => across.map(([ax, az]) => ({ x: next.x + ax, y: level + hy, z: next.z + az })));
+      const dug = walls.every((c) => solidProbe(m.get(key(c)))) && solidProbe(m.get(key({ ...next, y: level - 1 })));
+      if (!dug) return stop(`at open space at ${fmtPos(next)}`);
+    }
     if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
     if (!(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
@@ -372,7 +461,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   const up: Pos[] = [];
   for (let y = level + 2; y <= to.y + 1; y++) up.push({ x: to.x, y, z: to.z });
   m = await probe([...up, ...up.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })))]);
-  const hotUp = lava(m, [...m.keys()].map((k) => { const [x, y, z] = k.split(",").map(Number); return { x: x!, y: y!, z: z! }; }));
+  const hotUp = lava(m, cellsOf(m));
   if (hotUp) return stop(`under the stand: lava at ${fmtPos(hotUp)}`);
   for (const c of up) if (!(await dig(c))) return stop(`digging up at ${fmtPos(c)}`);
   // The walker pillars only with blocks in the hotbar (D3 12-16 10:27 came under the stand and could not climb).
@@ -605,7 +694,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   ctx.progress(`to the stand at ${fmtPos(stand.feet)}`);
   let here = await rt.body.self();
   // A spawner with blazes about it and the stand more than a few blocks off: under the floor to it.
-  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > 4) {
+  // Not from among them: D1 (12-16 11:49) stood 2 blocks from the cage, began a shaft there and was killed in it
+  // 8 s later, the blazes over its open top.
+  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > 4 && horizontalDistance(cage!, here) > TUNNEL_FROM) {
     const about = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - cage!.x, m.z - cage!.z) <= 20);
     if (about.length >= TUNNEL_BLAZES && (await tunnelTo(rt, ctx, stand.feet))) here = await rt.body.self();
   }
@@ -870,20 +961,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // Then straight at it, not by the walker: it found no way even through the open wall (D1 12-16 08:14, a rod
     // 2 blocks off and one down). An item is picked up within about a block, so a step or two is enough.
     if (!open && !opened) return;
-    const [under] = await rt.body.blocks([{ x: Math.floor(drop.x), y: Math.floor(drop.y) - 1, z: Math.floor(drop.z) }]).catch(() => [] as BlockProbe[]);
-    if (under && DANGER.test(under.id ?? "")) return;
-    const had = (await rt.body.itemCounts())["minecraft:blaze_rod"] ?? 0;
-    try {
-      for (let i = 0; i < 12; i++) {
-        const me = await rt.body.self();
-        if (((await rt.body.itemCounts())["minecraft:blaze_rod"] ?? 0) > had || Math.hypot(me.x - drop.x, me.z - drop.z) < 0.5) break;
-        await rt.body.lookAt({ x: drop.x, y: me.y + 1.62, z: drop.z }).catch(() => undefined);
-        await rt.body.setMovement({ forward: true });
-        await ctx.sleep(150);
-      }
-    } finally {
-      await rt.body.stopMovement().catch(() => undefined);
-    }
+    await straightTo(rt, ctx, drop);
   };
   // Back from digging out to a rod: put back the walls and the roof the walk broke (the opening stays open).
   const onBack = async (): Promise<void> => {

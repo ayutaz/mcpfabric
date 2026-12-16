@@ -1074,6 +1074,83 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand starts its tunnel beside a gap under its feet", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    // an open gap between the pillars right under the player, at the tunnel's floor
+    for (const y of [55, 56, 57]) world.blocks.delete(`0,${y},0`);
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.doesNotMatch(log, /no floor at/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+    assert.equal(world.blocks.get("1,60,0"), undefined, "the shaft went down beside the gap");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand goes on along a tunnel it dug before", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    // the tunnel of an earlier try, five blocks under the stand
+    for (let x = 3; x <= 6; x++) for (const y of [58, 59]) world.blocks.delete(`${x},${y},0`);
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /under the floor \(y 58\)/, log);
+    assert.doesNotMatch(log, /tunnel stopped/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand digs up from the open under the fortress before it tunnels to its stand", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // the open under the corridor, where the player stands
+    for (let x = -3; x <= 1; x++) for (let z = -1; z <= 1; z++) for (let y = 52; y <= 55; y++) world.blocks.delete(`${x},${y},${z}`);
+    world.player.x = 0.5;
+    world.player.y = 52;
+    world.player.z = 0.5;
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    const level = Number(/under the floor \(y (\d+)\)/.exec(log)?.[1]);
+    assert.ok(level === 58 || level === 59, log);
+    assert.equal(world.blocks.get(`0,${level},0`), undefined, "dug up to the tunnel's level");
+    assert.equal(world.blocks.get(`0,${level + 1},0`), undefined, "and the head room over it");
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand heads for a spawner out of sight by its bearing, then remembers it", async () => {
   const h = setup();
   try {
@@ -1281,6 +1358,29 @@ test("blaze_stand sweeps up the rods between spans of a long hold", async () => 
     const log = j.log.join("\n");
     assert.equal(world.count("minecraft:blaze_rod"), 1, log);
     assert.match(String(j.result), /1 killed[\s\S]*1 rod swept up between spans/, String(j.result));
+    assert.match(log, /picked up 1 of the 1 rod drop round the stand/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    // a rod 7 blocks off on the spawner's platform, past the hold's reach: no path to it
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 0.5, y: 64, z: 7.5 });
+    world.unreachable.add("0,64,7");
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
     assert.match(log, /picked up 1 of the 1 rod drop round the stand/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
@@ -1549,6 +1649,27 @@ test("blaze_stand shuts its opening while a wither skeleton stands at it, and op
     for (let i = 0; i < 8 && !/opened it again/.test(later); i++) later = await tool("job_status", { waitSeconds: 2 });
     assert.match(later, /a wither skeleton at the opening: closed it until it goes[\s\S]*the wither skeleton went: opened it again/);
     assert.ok(!/netherrack/.test(world.blocks.get("1,64,0") ?? "air"), "the opening is open again");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand raises the shield toward the blazes between swings", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.give("minecraft:shield", 1, 20);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 2 });
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 1.5, y: 65, z: 0.5, health: 200 });
+    for (let i = 0; i < 3; i++) await tool("job_status", { waitSeconds: 1 });
+    const first = world.calls.indexOf("attack:b2");
+    assert.ok(first >= 0, "struck the blaze in reach");
+    assert.ok(world.calls.slice(first).includes("control.startUsing"), "the shield went up after the swing");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

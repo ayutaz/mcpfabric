@@ -372,6 +372,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: a hold raises the shield toward the nearest shooter between sword swings, not only toward a wither skeleton.
+- Agent runtime: the tunnel to a blaze stand digs up first from the open under a fortress, goes on along a tunnel dug before, starts beside a gap under the player's feet, steps to the middle of each cell, and never begins within 7 blocks of the cage.
+- Agent runtime: `blaze_stand` walks straight at a rod the walker finds no way to (jumping when it lies higher), breaks the floor under a rod lying right over the player's head, and logs where each rod it could not reach lay.
 - Agent runtime: `blaze_stand` holds in spans of 120 s and sweeps up the rods round the stand after each span with a kill, then puts its walls back; a drop lasts five minutes and a ten-minute hold by the spawner lost most of its rods.
 - Agent runtime: the tunnel to a blaze stand runs five blocks under the stand rather than three under the player, takes a pickaxe into the hand before digging, and climbs into the stand by placing blocks under its feet when the walker will not pillar there.
 - Agent runtime: with two or more blazes about the spawner, `blaze_stand` tunnels under the floor to its stand (down three blocks, along, up into the stand) instead of walking across the open room, and stops 14 blocks short when it goes back to a remembered spawner; it walks on as before at lava, open space or a missed step.
