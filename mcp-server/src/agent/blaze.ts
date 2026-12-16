@@ -41,7 +41,7 @@ const START_HEALTH = 16;
 /** The tunnel runs this far under the stand's feet (the stand stands on the room's floor). */
 const TUNNEL_UNDER = 5;
 /** At most this far below the tunnel's level, a player digs up to it first. */
-const TUNNEL_CLIMB_MAX = 8;
+const TUNNEL_CLIMB_MAX = 14;
 const TUNNEL_MAX = 40;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
@@ -612,6 +612,16 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       }
       const seen = await seenSpawner(rt, await rt.body.self());
       if (seen && horizontalDistance(seen, await rt.body.self()) <= 40) cage = seen;
+    }
+    // Under it, in the open under the fortress: not by its bearing through that open (D4 12-16 19:04 walked so from
+    // 208 45 -171 and fell to y 30; D1 13:24 and R2 15:18 fell there too), but up by the tunnel to the stand.
+    const me = await rt.body.self();
+    if (!cage && known && me.y <= known.y - 4 && horizontalDistance(known, me) <= 24) {
+      const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
+      if (b && b.loaded && /spawner$/.test(b.id ?? "")) {
+        cage = { x: known.x, y: known.y, z: known.z };
+        ctx.log(`the spawner found before is ${Math.round(known.y - me.y)} blocks over you at ${fmtPos(cage)}: not walking the open under it`);
+      }
     }
     if (!cage) cage = await seekSpawner(rt, ctx, minHealth, stopped);
     if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);

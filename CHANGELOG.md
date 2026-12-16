@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` deep under the spawner it found before tunnels up to its stand (up to 14 blocks) instead of walking the open under the fortress by the spawner's bearing.
 - Agent runtime: a hold does not swing at a mob with a zombified piglin, piglin or enderman beside it, out of the sword's sweep.
 - Agent runtime: `blaze_stand` leaves rod drops lying rather than walk out for them with three or more blazes within 16 blocks.
 - Agent runtime: the tunnel to a blaze stand waits under the floor while a wither skeleton or brute stands by the stand.
