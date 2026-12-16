@@ -450,8 +450,12 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
       const prev = steps.indexOf(next) > 0 ? steps[steps.indexOf(next) - 1]! : { ...start, y: level };
       const across: [number, number][] = next.x !== prev.x ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
       const walls = [0, 1].flatMap((hy) => across.map(([ax, az]) => ({ x: next.x + ax, y: level + hy, z: next.z + az })));
-      const dug = walls.every((c) => solidProbe(m.get(key(c)))) && solidProbe(m.get(key({ ...next, y: level - 1 })));
-      if (!dug) return stop(`at open space at ${fmtPos(next)}`);
+      const floored = solidProbe(m.get(key({ ...next, y: level - 1 })));
+      const dug = walls.every((c) => solidProbe(m.get(key(c)))) && floored;
+      // A room under the floor, roofed over: out of the blazes' sight as well (R2 12-16 15:18 started in one at
+      // 215 57 -169 and stopped on its first step, at 214 57 -169).
+      const roofed = floored && solidProbe(m.get(key({ ...next, y: level + 2 })));
+      if (!dug && !roofed) return stop(`at open space at ${fmtPos(next)}`);
     }
     if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
@@ -463,12 +467,33 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   m = await probe([...up, ...up.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })))]);
   const hotUp = lava(m, cellsOf(m));
   if (hotUp) return stop(`under the stand: lava at ${fmtPos(hotUp)}`);
+  // A wither skeleton on the stand: wait under the floor until it goes. D3 and D4 (12-16 15:14, 15:17) came up by a
+  // wither skeleton at 215 63 -164 and died there within a minute.
+  if (!(await guardGone(rt, ctx, to))) return stop(`under the stand: a wither skeleton stayed by it for ${THREAT_WAIT_S}s`);
   for (const c of up) if (!(await dig(c))) return stop(`digging up at ${fmtPos(c)}`);
   // The walker pillars only with blocks in the hotbar (D3 12-16 10:27 came under the stand and could not climb).
   await pillarBlocksAtHand(rt, ctx);
   if (!(await goTo(to, true)) && !(await climbTo(rt, ctx, to))) return stop(`climbing into the stand`);
   ctx.log(`came up into the stand at ${fmtPos(to)} by the tunnel`);
   return true;
+}
+
+/** Waits (up to THREAT_WAIT_S) until no wither skeleton or brute is by `at`; true when none is. */
+async function guardGone(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<boolean> {
+  const near = async () =>
+    (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).some(
+      (m) => GUARD_MOB.test(m.type) && Math.hypot(m.x - (at.x + 0.5), m.z - (at.z + 0.5)) <= 5 && Math.abs(m.y - at.y) <= 3,
+    );
+  if (!(await near())) return true;
+  ctx.log(`a wither skeleton by the stand at ${fmtPos(at)}: waiting under the floor until it goes`);
+  const until = Date.now() + THREAT_WAIT_S * 1000;
+  let clear = 0;
+  while (Date.now() < until && clear < 2) {
+    ctx.checkpoint();
+    await ctx.sleep(1000);
+    clear = (await near()) ? 0 : clear + 1;
+  }
+  return clear >= 2;
 }
 
 /** Up a dug shaft to `to` by jumping and placing a block under the feet, as a player does. */

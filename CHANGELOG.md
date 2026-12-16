@@ -372,6 +372,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: the tunnel to a blaze stand waits under the floor while a wither skeleton or brute stands by the stand.
+- Agent runtime: the tunnel to a blaze stand goes on through a roofed room under the floor instead of stopping at it.
 - Agent runtime: `blaze_stand` started under a fortress floor, close to the cage, tunnels up to its stand instead of walling in a pocket out of the blazes' reach.
 - Agent runtime: a hold raises the shield toward the nearest shooter between sword swings, not only toward a wither skeleton.
 - Agent runtime: the tunnel to a blaze stand digs up first from the open under a fortress, goes on along a tunnel dug before, starts beside a gap under the player's feet, steps to the middle of each cell, and never begins within 7 blocks of the cage.

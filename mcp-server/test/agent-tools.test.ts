@@ -1074,6 +1074,43 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand waits under the floor while a wither skeleton stands by its stand", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    let placed = false;
+    let left = false;
+    for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const log = rt.jobs.get(job.id)!.log.join("\n");
+      if (!placed && /tunnelling to the stand/.test(log)) {
+        const stand = /tunnelling to the stand at (-?\d+) (-?\d+) (-?\d+)/.exec(log)!;
+        world.mobs.push({ uuid: "ws", type: "minecraft:wither_skeleton", x: Number(stand[1]) + 1.5, y: Number(stand[2]), z: Number(stand[3]) + 0.5, health: 200 });
+        placed = true;
+      }
+      if (placed && !left && /waiting under the floor until it goes/.test(log)) {
+        assert.doesNotMatch(log, /came up into the stand/, log);
+        await new Promise((r) => setTimeout(r, 1500));
+        world.mobs = world.mobs.filter((m) => m.uuid !== "ws");
+        left = true;
+      }
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /a wither skeleton by the stand at .*: waiting under the floor until it goes/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand starts its tunnel beside a gap under its feet", async () => {
   const h = setup();
   try {
@@ -1106,10 +1143,10 @@ test("blaze_stand tunnels up to its stand from under the floor right by the cage
     world.followY = true;
     for (let x = -3; x <= 20; x++) for (let z = -3; z <= 3; z++) for (let y = 50; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
     world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
-    // a small room under the floor, a block from the cage's column and six under it
-    for (const y of [57, 58]) world.blocks.delete(`15,${y},0`);
+    // a small room under the floor at the tunnel's level, a block from the cage's column, roofed over
+    for (const x of [14, 15, 16]) for (const z of [-1, 0, 1]) for (const y of [58, 59]) world.blocks.delete(`${x},${y},${z}`);
     world.player.x = 15.5;
-    world.player.y = 57;
+    world.player.y = 58;
     world.player.z = 0.5;
     world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
     for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
