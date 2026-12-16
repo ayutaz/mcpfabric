@@ -289,7 +289,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       known = undefined;
     }
     const me = await rt.body.self();
-    if (!known || horizontalDistance(known, me) > 8 || Math.abs(known.y - me.y) > 6) return undefined;
+    // 16: D3 (08:45) held a pocket 10 blocks off the remembered cage, open toward a blaze 5 blocks up, 1 kill in 560 s.
+    if (!known || horizontalDistance(known, me) > 16 || Math.abs(known.y - me.y) > 8) return undefined;
     const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
     return b && b.loaded && /spawner$/.test(b.id ?? "") ? { x: known.x, y: known.y, z: known.z } : undefined;
   };
