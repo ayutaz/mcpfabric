@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` putting its walls back after a rod may step back to the middle each time (it had only two for the whole job), and logs why a block would not go in.
 - Agent runtime: walking away from a crowded blaze spawner (`travel` with `awayFrom`) is not stopped by the crowd of blazes about, nor by their fire at low health.
 - Agent runtime: `blaze_stand` that finds 12 or more blazes within 16 blocks of the spawner holds a pocket where it stands, neither going on in to the stand nor walking out under their fire.
 - Agent runtime: `blaze_stand` waits off a crowded spawner also when the 64 nearest monsters fill the entity list and hide its blazes.

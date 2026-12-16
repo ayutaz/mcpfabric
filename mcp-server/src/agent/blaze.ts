@@ -1119,8 +1119,16 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const onBack = async (): Promise<void> => {
     const holes = (await rt.body.blocks(stand.fill)).filter((b) => b.loaded && b.air);
     let put = 0;
-    for (const cell of holes) if ((await place({ x: cell.x, y: cell.y, z: cell.z })) === "ok") put++;
-    if (holes.length) ctx.log(`back in the stand: ${put} of ${holes.length} wall block${holes.length === 1 ? "" : "s"} put back`);
+    const why: string[] = [];
+    // Each time back, the step to the middle may be taken again: with the job's two used up, R2 (12-17 02:10) logged
+    // "0 of 1 wall block put back" six times over and burned through the hole.
+    recentred = 0;
+    for (const cell of holes) {
+      const r = await place({ x: cell.x, y: cell.y, z: cell.z });
+      if (r === "ok") put++;
+      else why.push(`${fmtPos(cell)}: ${r.slice(0, 60)}`);
+    }
+    if (holes.length) ctx.log(`back in the stand: ${put} of ${holes.length} wall block${holes.length === 1 ? "" : "s"} put back${why.length ? ` (${why.join("; ")})` : ""}`);
   };
   // 12, not 10: a fireball and the fire after it take 6 to 8 at once, and five pockets of 12-16 (D2 06:36 and 07:28,
   // D4 06:47 and 08:52, D1 08:13) burned to death, D4 closing its opening at health 5 and burning on inside.
