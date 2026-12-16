@@ -485,7 +485,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       // One of them: fight it. Two or more: a stone sword loses (D3 12-16 06:48 fought three wither skeletons on the
       // way to the stand, health 20 to 0 in 12 s); wall in at once, and the hold strikes the one in the opening.
       // Hurt already, not even one: D4 (12-16 08:35) fought one at health 11 on the way and walled in at 5, burned.
-      const many = err instanceof PackStop && (Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2 || (await rt.body.self()).health < FIGHT_GUARD_HEALTH);
+      // A wither skeleton, any number at any health: R2 (12-16 09:39) met one at health 15 by the cage, fought it,
+      // had three about it in seconds and died 6 s later (19 to 0). More come from the fortress while one is fought.
+      const many = err instanceof PackStop && (Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2 || err.types.some((t) => GUARD_MOB.test(t)) || (await rt.body.self()).health < FIGHT_GUARD_HEALTH);
       if (err instanceof PackStop && !many) ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
       else if (many) ctx.log(`${err.message.split(" — ")[0]}: not fighting them in the open`);
       const me = await rt.body.self();
