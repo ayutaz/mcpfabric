@@ -372,9 +372,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- Agent runtime: `blaze_stand` putting its walls back after a rod may step back to the middle each time (it had only two for the whole job), and logs why a block would not go in.
+- Agent runtime: `blaze_stand` started at or below its health limit in the Nether walls the player in right where it stands and heals inside, instead of refusing to start.
+- Agent runtime: `agent_brief` with no pickaxe in the inventory and planks, logs, sticks or a pickaxe in a remembered container nearby says to take them and craft a pickaxe first.
+- Agent runtime: `blaze_stand` putting its walls back after a rod may step back to the middle each time (it had only two for the whole job), places the block under a wall cell with nothing under it first (as when the walls first go up), and logs why a block would not go in.
 - Agent runtime: walking away from a crowded blaze spawner (`travel` with `awayFrom`) is not stopped by the crowd of blazes about, nor by their fire at low health.
-- Agent runtime: `blaze_stand` that finds 12 or more blazes within 16 blocks of the spawner holds a pocket where it stands, neither going on in to the stand nor walking out under their fire.
+- Agent runtime: `blaze_stand` that finds 12 or more blazes within 16 blocks of the spawner digs away under the floor 44 blocks off it, out of their sight, waits there up to 240 s for them to despawn and comes back to the stand by the tunnel; where the tunnel cannot go it holds a pocket where it stands. It no longer walks out under their fire.
 - Agent runtime: `blaze_stand` waits off a crowded spawner also when the 64 nearest monsters fill the entity list and hide its blazes.
 - Agent runtime: the tunnel to a blaze stand steps into each dug cell by itself, straight at its middle, before it asks the walker (which stopped at the cell's edge).
 - Agent runtime: `blaze_stand` coming from far off a remembered spawner waits 56 blocks off it, up to 150 s, for the blazes crowding it to despawn before it walks in (`thinOutSeconds`).

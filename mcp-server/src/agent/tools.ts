@@ -291,6 +291,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         .slice(0, 4);
       if (stocked.length > 0) {
         lines.push(`left in containers near you: ${stocked.map((s) => `${s.memory.title}${s.memory.pos ? ` @ ${fmtPos(s.memory.pos)}` : ""}${s.distance !== undefined ? ` (${fmtDistance(s.distance)})` : ""}: ${s.memory.body!.replace(/\s+/g, " ").slice(0, 80)}`).join(" · ")}`);
+        // No pickaxe, and what makes one is in a container by you: R2 (12-17 02:29) woke by its bed with oak_planks×13
+        // in the furnace beside it, went on with nothing, and dug a staircase by hand at 50 seconds a step.
+        const noPickaxe = !Object.entries(counts as Record<string, number>).some(([id, n]) => /_pickaxe$/.test(id) && n > 0);
+        const kit = noPickaxe ? stocked.find((s) => s.memory.pos && /_pickaxe|_planks|_log|stick/.test(s.memory.body ?? "")) : undefined;
+        if (kit) {
+          lines.push(`no pickaxe, but the ${kit.memory.title} @ ${fmtPos(kit.memory.pos!)} holds what makes one: open_container there and container_transfer {"direction": "take"}, then craft a wooden_pickaxe (3 planks, 2 sticks) before anything else; never dig by hand`);
+        }
       }
       const nearby = rt.memory.recall(world, { near: at, radius: 160, limit: 8, kinds: ["place", "container", "note", "skill"] });
       if (nearby.length > 0) {

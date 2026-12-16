@@ -44,7 +44,7 @@ const START_HEALTH = 16;
 const TUNNEL_UNDER = 5;
 /** At most this far below the tunnel's level, a player digs up to it first. */
 const TUNNEL_CLIMB_MAX = 14;
-const TUNNEL_MAX = 40;
+const TUNNEL_MAX = 52;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
 /** No sweep out of the stand with this many blazes about. */
@@ -68,6 +68,13 @@ const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;
 /** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
+/**
+ * How far off the spawner a crowd is dug away from, under the floor, and how long it waits there. 34 off left the
+ * blazes on its side of the cage within 32 blocks of it: D2 and D4 (12-17 02:50-03:10) waited 150 s there, came back
+ * by the tunnel and found 17 and 21 about the spawner again.
+ */
+const ESCAPE_AT = 44;
+const ESCAPE_WAIT_S = 240;
 /** perception.entities returns at most this many, nearest first. */
 const ENTITY_LIST_CAP = 64;
 /** Health at which a held stand shuts its opening and heals inside. */
@@ -393,7 +400,7 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
  * a pocket went up there. Gives up (false) at lava, at open space ahead, or when a step is not taken; the walk in
  * then goes on from where the tunnel ended.
  */
-async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
+async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stayUnder?: boolean } = {}): Promise<boolean> {
   const me = await rt.body.self();
   let start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
   // Under the stand's floor, not under the player: D1 and D3 (12-16 10:25) started from y 57 and dug to 54 and 52,
@@ -454,8 +461,9 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     ctx.log(`tunnel stopped ${why}: walking on from here`);
     return false;
   };
-  ctx.log(`tunnelling to the stand at ${fmtPos(to)} under the floor (y ${level}), out of the blazes' sight`);
-  ctx.progress(`tunnelling to the stand at ${fmtPos(to)}`);
+  const toWhat = opts.stayUnder ? "away from the spawner" : "to the stand";
+  ctx.log(`tunnelling ${toWhat} at ${fmtPos(to)} under the floor (y ${level}), out of the blazes' sight`);
+  ctx.progress(`tunnelling ${toWhat} at ${fmtPos(to)}`);
   // Down where the player stands, or beside it: the corridor's floor stands on brick pillars with open gaps under it
   // (R2 12-16 12:02: "no floor at y 56 under 200 -163", the next column had one).
   if (start.y >= level) {
@@ -510,6 +518,10 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
     if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
   }
+  if (opts.stayUnder) {
+    ctx.log(`dug away under the floor to ${fmtPos(steps[steps.length - 1] ?? { ...start, y: level })}`);
+    return true;
+  }
   // Up into the stand.
   const up: Pos[] = [];
   for (let y = level + 2; y <= to.y + 1; y++) up.push({ x: to.x, y, z: to.z });
@@ -524,6 +536,24 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boo
   await pillarBlocksAtHand(rt, ctx);
   if (!(await goTo(to, true)) && !(await climbTo(rt, ctx, to))) return stop(`climbing into the stand`);
   ctx.log(`came up into the stand at ${fmtPos(to)} by the tunnel`);
+  return true;
+}
+
+/**
+ * Under the floor ESCAPE_AT blocks off the spawner along x or z (the side the player is on), out of the blazes'
+ * sight and past the 32 blocks within which they do not despawn, and waits there for them to go. False when the
+ * tunnel stopped on the way (the player is then wherever it stopped).
+ */
+async function digAway(rt: AgentRuntime, ctx: JobContext, cage: Pos, seconds: number): Promise<boolean> {
+  const me = await rt.body.self();
+  const dx = me.x - (cage.x + 0.5);
+  const dz = me.z - (cage.z + 0.5);
+  const away = Math.abs(dx) >= Math.abs(dz)
+    ? { x: cage.x + (dx < 0 ? -1 : 1) * ESCAPE_AT, y: cage.y, z: cage.z }
+    : { x: cage.x, y: cage.y, z: cage.z + (dz < 0 ? -1 : 1) * ESCAPE_AT };
+  // In line with the cage: the way back to the stand is then within the tunnel's TUNNEL_MAX.
+  if (!(await tunnelTo(rt, ctx, away, { stayUnder: true }))) return false;
+  await waitDespawn(rt, ctx, cage, seconds, "under the floor");
   return true;
 }
 
@@ -543,6 +573,11 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
     ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
     return;
   }
+  await waitDespawn(rt, ctx, cage, seconds, `${THIN_AT} blocks off`);
+}
+
+/** Waits (up to `seconds`, or until hurt) for the blazes about the spawner to despawn, out of their reach. */
+async function waitDespawn(rt: AgentRuntime, ctx: JobContext, cage: Pos, seconds: number, where: string): Promise<void> {
   // The game hands over the 64 nearest entities: with zombified piglins about, the blazes 56 blocks off are left
   // out (D2 12-16 23:05 counted 1 there and RCON 53 a minute later). A full list says nothing: wait all the same.
   let full = false;
@@ -555,7 +590,7 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
   let n = was;
   if (n > THIN_LEFT || full) {
     const what = full ? `${n} blazes and more (the ${ENTITY_LIST_CAP} nearest monsters hide the rest)` : `${n} blazes`;
-    ctx.log(`${what} about the spawner at ${fmtPos(cage)}: waiting ${THIN_AT} blocks off, out of their reach, for them to despawn (up to ${seconds}s)`);
+    ctx.log(`${what} about the spawner at ${fmtPos(cage)}: waiting ${where}, out of their reach, for them to despawn (up to ${seconds}s)`);
     ctx.progress(`${n} blazes about the spawner: waiting for them to despawn`);
     const until = Date.now() + seconds * 1000;
     let best = (await rt.body.self()).health;
@@ -572,7 +607,7 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
       n = await count();
     }
   }
-  ctx.log(`blazes about the spawner seen from ${THIN_AT} blocks off: ${was}${n !== was ? ` → ${n}` : ""}${full ? " (list full)" : ""}`);
+  ctx.log(`blazes about the spawner seen from ${where}: ${was}${n !== was ? ` → ${n}` : ""}${full ? " (list full)" : ""}`);
 }
 
 /** Waits (up to THREAT_WAIT_S) until no wither skeleton or brute is by `at`; true when none is. */
@@ -648,18 +683,27 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
 }
 
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
-  const minHealth = opts.minHealth ?? 8;
+  let minHealth = opts.minHealth ?? 8;
+  // Too hurt to start: travel tells the model "blaze_stand right here walls you in" at health 2 with blazes shooting,
+  // and the job refused it (D3 12-17 03:18 "health 2/20 (limit 4)", dead on the walk on a moment later). A pocket
+  // right here, shut to heal inside, is what is left.
+  const start = await rt.body.self();
+  const sealFirst = start.health <= minHealth && /the_nether$/.test(start.dimension ?? "");
+  if (sealFirst) {
+    ctx.log(`health ${start.health.toFixed(0)} at the start (limit ${minHealth}): a pocket right here first, to heal inside`);
+    minHealth = 1;
+  }
   if (!/the_nether$/.test((await vitals(rt, minHealth)).dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
-  if ((opts.round ?? 1) === 1) await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S);
+  if ((opts.round ?? 1) === 1 && !sealFirst) await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S);
   const self = await vitals(rt, minHealth);
   const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
   const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
   const inv = await rt.body.inventory();
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
-  let cage: Pos | undefined = cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  let cage: Pos | undefined = !sealFirst && cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
   /** Stopped on the way by blaze fire or a crowd of blazes: no more walking, the pocket goes where the player is. */
-  const stopped = { here: false };
+  const stopped = { here: sealFirst };
   const world = await rt.world().catch(() => "");
   // The spawner found before, when it is close: walls hide it from the scan even two blocks off, and the seek
   // that followed walked into the blazes (D4 12-16 07:52 held a pocket 2 blocks from the remembered cage as "no
@@ -685,14 +729,21 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // fire. On in: D3 (12-17 01:10) went up the tunnel to the stand with 13 about and burned. Out (back off 56 blocks
   // for them to despawn): they follow and shoot; D1 burned 41 blocks out (00:50) and 21 blocks out (01:47), R2 and
   // D3 were stopped among them; not one got out.
-  let holdHere = false;
+  let holdHere = sealFirst;
   if (cage && (opts.round ?? 1) === 1) {
     const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
     if (crowd >= HORDE_BLAZES) {
       ctx.log(`${crowd} blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire`);
-      cage = undefined;
-      stopped.here = true;
-      holdHere = true;
+      // Away under the floor instead, out of their sight: the spawner puts more out while a player is within 16
+      // blocks and they despawn only with none within 32 (D4 12-17 02:30 held a pocket by it, 17 → 18 → 23 about).
+      // Then back by the tunnel to the stand. Where the tunnel stops, a pocket where the player is.
+      if (await digAway(rt, ctx, cage, opts.thinOutSeconds ?? ESCAPE_WAIT_S)) {
+        ctx.log("back to the stand by the tunnel");
+      } else {
+        cage = undefined;
+        stopped.here = true;
+        holdHere = true;
+      }
     }
   }
   if (!cage && !holdHere && (opts.round ?? 1) === 1) {
@@ -973,21 +1024,26 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     cell.y >= feetY + 2 && cell.x === stand.feet.x && cell.z === stand.feet.z
       ? sides.map(([sx, sz]) => ({ x: stand.feet.x + sx, y: feetY + 2, z: stand.feet.z + sz }))
       : [{ ...cell, y: cell.y - 1 }];
+  // With nothing under it (NO_SUPPORT), the block under it first.
+  const placeHeld = async (cell: Pos): Promise<string> => {
+    let r = await place(cell);
+    if (/NO_SUPPORT|NO_FACE/i.test(r)) {
+      for (const under of supports(cell)) {
+        if ((await place(under)) === "ok") {
+          r = await place(cell);
+          if (r === "ok") break;
+        }
+      }
+    }
+    return r;
+  };
   let todo = [...stand.fill].sort((a, b) => a.y - b.y);
   for (let pass = 0; pass < 2 && todo.length; pass++) {
     const left: Pos[] = [];
     missed = [];
     for (const cell of todo) {
       ctx.checkpoint();
-      let r = await place(cell);
-      if (/NO_SUPPORT|NO_FACE/i.test(r)) {
-        for (const under of supports(cell)) {
-          if ((await place(under)) === "ok") {
-            r = await place(cell);
-            if (r === "ok") break;
-          }
-        }
-      }
+      const r = await placeHeld(cell);
       if (r !== "ok") {
         left.push(cell);
         missed.push(`${fmtPos(cell)} (${r})`);
@@ -1124,7 +1180,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // "0 of 1 wall block put back" six times over and burned through the hole.
     recentred = 0;
     for (const cell of holes) {
-      const r = await place({ x: cell.x, y: cell.y, z: cell.z });
+      // The block under it as the walls first went up: D1 (12-17 02:50) "0 of 1 wall block put back (212 64 -165:
+      // NO_SUPPORT)" and burned to death through it.
+      const r = await placeHeld({ x: cell.x, y: cell.y, z: cell.z });
       if (r === "ok") put++;
       else why.push(`${fmtPos(cell)}: ${r.slice(0, 60)}`);
     }
