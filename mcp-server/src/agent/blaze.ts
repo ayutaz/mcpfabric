@@ -1364,7 +1364,10 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       // wheat in its pack by hand a moment later.
       if (me.food < 18 && !baked) {
         baked = true;
-        const wheat = (await rt.body.itemCounts().catch(() => ({}) as Record<string, number>))["minecraft:wheat"] ?? 0;
+        // A hay bale is nine wheat: D3 (12-18 05:39) gave up "with nothing to eat" carrying hay, then made bread from it
+        // by hand out of the stand and died to the blazes there (D1 04:32 the same).
+        const counts = await rt.body.itemCounts().catch(() => ({}) as Record<string, number>);
+        const wheat = (counts["minecraft:wheat"] ?? 0) + 9 * (counts["minecraft:hay_block"] ?? 0);
         if (wheat >= 3) {
           try {
             ctx.log(await craft(rt, ctx, { item: "minecraft:bread", count: Math.min(6, Math.floor(wheat / 3)) }));
