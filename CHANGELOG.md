@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: a `blaze_stand` pocket made to heal in is shut before the hold instead of being dug open toward the blaze first.
 - Agent runtime: `job_cancel` leaves a `blaze_stand` running while six or more blazes are within 16 blocks in the Nether, unless `force` is true.
 - Agent runtime: `fight` with `hold` does not walk out for a drop while four or more shooters are within 16 blocks.
 - Agent runtime: `blaze_stand` walls in where the player stands when it is hurt while it waits to heal before walking in, instead of going on.

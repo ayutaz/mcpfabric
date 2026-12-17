@@ -1212,7 +1212,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
 
   // The opening toward the cage: rock left there hides the blazes from the stand, and the stand from them.
   const gaps = [0, 1].map((h) => ({ x: stand.feet.x + stand.face[0], y: stand.feet.y + h, z: stand.feet.z + stand.face[1] }));
-  for (const gap of gaps) {
+  // Not opened when the pocket is there to heal in: shut first, opened when healed (onLow below).
+  for (const gap of sealFirst ? [] : gaps) {
     const [b] = await rt.body.blocks([gap], { tool: true });
     if (!b || !b.loaded || b.air || (b.height ?? 1) === 0) continue;
     if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
@@ -1347,6 +1348,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // 12, not 10: a fireball and the fire after it take 6 to 8 at once, and five pockets of 12-16 (D2 06:36 and 07:28,
   // D4 06:47 and 08:52, D1 08:13) burned to death, D4 closing its opening at health 5 and burning on inside.
   const hurt = { onLow, lowAt: Math.max(minHealth + 4, LOW_AT), douse: true, threat: GUARD_MOB, onThreat, digToDrops: true, openFor, onBack };
+  // A pocket made to heal in is shut before the hold: D3 (12-17 10:09) walled in at health 8 from "hurt while waiting",
+  // the pocket's side toward a blaze 6 blocks off left open, and burned to death in it at health 5 a few seconds on.
+  if (sealFirst && !(await onLow())) ctx.log("the pocket to heal in did not shut, or no health came back in it: holding as it is");
   // In spans of SWEEP_EVERY_S, the rods swept up between them: a dropped item is gone after five minutes, and the
   // hold fetches a drop only with every blaze 8 m off, never by a spawner. D4 (12-16 10:10) held 624 s by the
   // spawner, killed 16 blazes and found 1 rod at the end; over the morning 40-odd kills by the cage kept 3 rods.

@@ -1973,14 +1973,21 @@ test("blaze_stand walls in where it is when it is hurt while it waits to heal", 
     world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
     world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
     world.player.health = 10;
+    // rock all round where it stands: nothing to place, and nothing to dig open toward the blaze
+    for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const y of [64, 65]) world.set({ x: sx, y, z: sz }, "minecraft:basalt");
+    world.set({ x: 0, y: 66, z: 0 }, "minecraft:basalt");
     world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 9.5, y: 66, z: 2.5, health: 20 });
     // a hit a moment after it began to wait (D2 12-17 09:05: health 10, then 7, "going on", dead)
     setTimeout(() => { world.player.health = 7; }, 400);
     const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 2, minHealth: 4 }));
-    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const shut = () => /closed the opening to heal inside|did not shut/.test(rt.jobs.get(job.id)!.log.join("\n"));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !shut(); i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
+    // shut to heal in, not opened toward the blaze first (D3 12-17 10:09 burned in its open pocket at health 5)
+    assert.match(log, /health 7: closed the opening to heal inside/, log);
+    assert.ok(!world.drops.some((d) => /basalt/.test(d.id)), `the side toward the blaze was not dug open\n${log}`);
     assert.match(log, /hurt while waiting \(health 7\): a pocket right here/, log);
-    assert.match(log, /placed \d+ blocks? round the stand/, log);
+    assert.match(log, /a pocket here at 0 64 0 open toward the blaze at 9 66 2, 0 blocks to place/, log);
     assert.ok(Math.abs(world.player.x - 0.5) < 2, `it stayed where it was: ${world.player.x}\n${log}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
