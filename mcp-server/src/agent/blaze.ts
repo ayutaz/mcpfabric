@@ -939,6 +939,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   }
   const pocket = !cage;
   const round = opts.round ?? 1;
+  /** The walk to the stand by the cage was stopped and the pocket went where the player was instead. */
+  let aside = false;
   const started = Date.now();
   let stand: Stand;
   if (cage) {
@@ -1081,6 +1083,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
       const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
       stand = pocketAt(feet, cage, (p) => probes.get(key(p)));
+      aside = true;
       ctx.log(`${err.message.split(" — ")[0]} on the way to the stand: a pocket here at ${fmtPos(feet)} instead`);
       // Not opened toward them: D4 (12-17 12:02) walled in 4 blocks from a wither skeleton at 202 60 -163, the side
       // toward the spawner dug open, and was killed in the pocket by it.
@@ -1237,7 +1240,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   await rt.body.lookAt({ x: cage.x + 0.5, y: cage.y + 0.5, z: cage.z + 0.5 }).catch(() => undefined);
   const before = await rods(rt);
   const total = opts.maxSeconds ?? 600;
-  const spend = pocket && round < POCKET_ROUNDS ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
+  // A pocket made on the way, not at the stand, is tried like one with no spawner in sight: R2 (12-17 16:32 to
+  // 16:53) held three of them under the fortress floor, 10 blocks below the blazes, for the whole 600 s each and
+  // killed none.
+  const trial = (pocket || aside) && round < POCKET_ROUNDS;
+  const spend = trial ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
   // Hurt in the stand: close its opening and heal inside, then open it again. Eating out in the opening, or leaving
   // for a hole dug elsewhere, is how the blaze hunt died: 10 of the 12-14 deaths were blaze fire, two of them
   // while the heal dug a hole ten seconds long with a blaze five blocks away.
@@ -1268,10 +1275,21 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const until = Date.now() + HEAL_IN_S * 1000;
     let starving = false;
     let baked = false;
+    const inside = [stand.feet, { ...stand.feet, y: stand.feet.y + 1 }];
     while (Date.now() < until) {
       ctx.checkpoint();
       const me = await rt.body.self();
       if (me.health >= 18) break;
+      // A fireball that landed in the stand before it shut leaves fire where the player stands, and it burns on
+      // inside: "burned to a crisp while fighting Blaze" was 22 of the last day's deaths, D2 (12-17 16:43) losing
+      // health in its shut pocket. Put it out.
+      const lit = await rt.body.blocks(inside).catch(() => [] as Awaited<ReturnType<typeof rt.body.blocks>>);
+      for (const [k, b] of lit.entries()) {
+        if (!/(^|:)(soul_)?fire$/.test(b.id ?? "")) continue;
+        await rt.body.lookAt(centerOf(inside[k]!)).catch(() => undefined);
+        await rt.body.breakBlock(inside[k]!).catch(() => undefined);
+        ctx.log(`put out the fire at ${fmtPos(inside[k]!)} inside the shut stand`);
+      }
       if (me.food < 20 && (await eatBest(rt, ctx))) continue;
       // Wheat carried is bread: D1 (12-17 12:48) gave up "with nothing to eat" at food 17, then made 6 bread from the
       // wheat in its pack by hand a moment later.
@@ -1440,8 +1458,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;
   const quiet = last === held ? after === before && /\b0 killed\b/.test(held) : /\b0 killed\b/.test(last) && /time limit/.test(last);
-  if (pocket && round < POCKET_ROUNDS && quiet && left > 30) {
-    ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: moving the pocket closer (${round + 1}/${POCKET_ROUNDS})`);
+  if (trial && quiet && left > 30) {
+    ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: ${aside ? "on toward the stand again" : "moving the pocket closer"} (${round + 1}/${POCKET_ROUNDS})`);
     if (last === held) return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
     // the rods this pocket gave stay counted: a failure of the next one ends the job with them
     const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 }).catch((err) => {

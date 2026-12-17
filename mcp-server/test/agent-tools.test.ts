@@ -1624,6 +1624,31 @@ ${log}`);
   }
 });
 
+test("blaze_stand goes on toward the stand when its pocket on the way gets no blaze in reach", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:stone_sword", 1, 0).give("minecraft:bread", 8, 3);
+    world.navDetour = { dx: -3, dz: 0 }; // the walk stops short, still under way
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 40, pocketWaitSeconds: 1 }));
+    // a crowd of blazes far over the walk, out of reach
+    for (let i = 0; i < 40 && !world.calls.some((c) => c.startsWith("nav")); i++) await new Promise((r) => setTimeout(r, 25));
+    const p = world.player;
+    for (let k = 0; k < 4; k++) world.mobs.push({ uuid: `b${k}`, type: "minecraft:blaze", x: p.x + k - 2, y: p.y + 10, z: p.z + 6, health: 20 });
+    const log = () => rt.jobs.get(job.id)!.log.join("@@");
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !/on toward the stand again/.test(log()); i++) await new Promise((r) => setTimeout(r, 25));
+    // R2 (12-17 16:32 to 16:53): three pockets on the way under the fortress floor, 600 s each, none killed
+    assert.match(log(), /on the way to the stand: a pocket here at /, log());
+    assert.match(log(), /no blaze came into reach in 1s: on toward the stand again \(2\/3\)/, `${rt.jobs.get(job.id)!.state} ${String(rt.jobs.get(job.id)!.result)} ${log()}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls in instead of fighting two wither skeletons on the last steps to the stand", async () => {
   const h = setup();
   try {
@@ -1887,6 +1912,30 @@ test("blaze_stand stays shut and stops when it is hurt with nothing to eat", asy
     assert.equal(j.state, "failed", String(j.result));
     assert.match(String(j.result), /sealed in the stand at 0 64 0 at health 9 with nothing to eat[\s\S]*go back through the portal/);
     assert.match(world.blocks.get("-1,64,0") ?? "", /netherrack/, "still shut");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand puts out fire inside its shut stand while it heals", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:bread", 8, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
+    world.player.health = 9;
+    world.player.food = 12;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 12, pocketWaitSeconds: 12, minHealth: 4 }));
+    const log = () => rt.jobs.get(job.id)!.log.join("@@");
+    for (let i = 0; i < 300 && !/closed the opening to heal inside/.test(log()); i++) await new Promise((r) => setTimeout(r, 20));
+    // a fireball landed in the stand before it shut: D2 (12-17 16:43) burned on inside its shut pocket
+    world.set({ x: 0, y: 64, z: 0 }, "minecraft:fire");
+    for (let i = 0; i < 200 && !/put out the fire/.test(log()); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.match(log(), /put out the fire at 0 64 0 inside the shut stand/, log());
+    assert.equal(world.blocks.get("0,64,0"), undefined);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
