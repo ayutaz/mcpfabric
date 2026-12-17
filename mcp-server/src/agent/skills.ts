@@ -956,7 +956,9 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     const world = await rt.world();
     const found = rt.map
       .findResources(world, self.dimension, ids.map(shortId), self, 12)
-      .filter((r) => !visited.has(`${r.chunk.cx},${r.chunk.cz}`) && r.distance > 12 && r.distance <= 192)
+      // Logs in an ocean chunk are a shipwreck's on the sea floor, not trees: on 12-18 R2's collect jobs went four times
+      // to a cold_ocean chunk "where the map counted oak_log×22" and found none in sight there (35 minutes for 4 logs).
+      .filter((r) => !visited.has(`${r.chunk.cx},${r.chunk.cz}`) && r.distance > 12 && r.distance <= 192 && !/ocean/.test(r.chunk.biome ?? ""))
       .sort((a, b) => a.distance - 12 * sumCounts(a.matches) - (b.distance - 12 * sumCounts(b.matches)));
     const best = found[0];
     if (!best) return false;

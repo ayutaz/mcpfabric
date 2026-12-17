@@ -3408,6 +3408,23 @@ test("pickUpDrops digs its way to a drop no walk reaches, and passes a lost one 
   }
 });
 
+test("collect does not go to a shipwreck's logs in an ocean chunk the map counted", async () => {
+  const h = setup(new FakeWorld({ radius: 80 }));
+  try {
+    const { world, rt, tool } = h;
+    // a shipwreck's log in an ocean chunk, nearer than the tree in the plains seen earlier
+    world.set({ x: 56, y: 50, z: 8 }, "minecraft:oak_log");
+    world.biomes.set("3,0", "minecraft:cold_ocean");
+    world.set({ x: 72, y: 64, z: 40 }, "minecraft:oak_log");
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 4, cz: 2, y: 64, biome: "minecraft:plains", counts: { "minecraft:oak_log": 1 } }]);
+    const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 40 });
+    assert.equal(/no oak_log in sight: going to (-?\d+ -?\d+ -?\d+)/.exec(out)?.[1], "72 64 40", out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("collect goes to a chunk the map counted logs in when none are in sight", async () => {
   const h = setup(new FakeWorld({ radius: 80 }));
   try {

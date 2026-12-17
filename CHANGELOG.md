@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `collect_blocks` with no logs in sight no longer walks to an ocean chunk the map counted logs in (a shipwreck on the sea floor), only to chunks where trees can stand.
 - Agent runtime: `blaze_stand` hurt in its shut stand with nothing else to eat counts hay bales as wheat and bakes bread from them.
 - MCP server: movement keys held with `set_movement` are released when a portal takes the player to another dimension, so the walk does not go on off a ledge on the far side before it has loaded.
 - Agent runtime: `blaze_stand`'s tunnel reads the floor again after digging each cell and puts it back (or stops) when it fell away, instead of stepping into the drop.

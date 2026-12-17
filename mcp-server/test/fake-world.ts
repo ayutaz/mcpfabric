@@ -73,6 +73,8 @@ export class FakeWorld implements Bridge {
   bedSilent = false;
   /** Like the mod's `visionLineOfSight`: the scan only reports exposed blocks (a stand-in for "visible"). */
   lineOfSight = false;
+  /** Biome of a chunk by "cx,cz" in perception.scan (plains otherwise). */
+  biomes = new Map<string, string>();
   /** nav.pathTo puts the player at the target's height (else always on y 64). */
   followY = false;
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
@@ -210,7 +212,7 @@ export class FakeWorld implements Bridge {
               const [x, , z] = k.split(",").map(Number);
               if (Math.floor(x! / 16) === cx && Math.floor(z! / 16) === cz && /_ore$|_log$/.test(id)) counts[id] = (counts[id] ?? 0) + 1;
             }
-            chunks.push({ cx, cz, y: 64, biome: "minecraft:plains", counts });
+            chunks.push({ cx, cz, y: 64, biome: this.biomes.get(`${cx},${cz}`) ?? "minecraft:plains", counts });
           }
         }
         const inArea = (x: number, z: number) => Math.abs(Math.floor(x / 16) - pcx) <= radius && Math.abs(Math.floor(z / 16) - pcz) <= radius;
