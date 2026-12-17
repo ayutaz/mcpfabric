@@ -69,3 +69,23 @@ test("the edge guard leaves flat ground, sneaking, a fall into water and a step 
   await guard.tick();
   assert.equal(stop.calls.length, 0, "released: nothing to watch");
 });
+
+test("the edge guard releases the movement keys when a portal takes the player to another dimension", async () => {
+  // D4 (12-18 05:16) held forward into the Overworld portal and walked on, in the Nether, off the ledge into lava
+  let dim = "minecraft:overworld";
+  const w = world(100);
+  const call = async (method: string, params?: Record<string, unknown>) => {
+    const r = await w.call(method, params);
+    return method === "player.getState" ? { ...(r as object), dimension: dim } : r;
+  };
+  const guard = new EdgeGuard(call);
+  guard.onSetInput({ forward: true });
+  await guard.tick();
+  assert.ok(!w.calls.some((c) => c.method === "control.setInput"), "same dimension: keys held");
+  dim = "minecraft:the_nether";
+  await guard.tick();
+  guard.close();
+  const release = w.calls.find((c) => c.method === "control.setInput");
+  assert.deepEqual(release?.params, { forward: false, back: false, left: false, right: false, sprint: false });
+  assert.match(guard.lastStop ?? "", /released the movement keys on arriving in the_nether at 0 64 0/);
+});

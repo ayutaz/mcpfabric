@@ -23,6 +23,7 @@ interface State {
   yaw: number;
   onGround?: boolean;
   inWater?: boolean;
+  dimension?: string;
 }
 
 interface Probe {
@@ -36,6 +37,8 @@ export class EdgeGuard {
   private keys: Record<string, boolean> = {};
   private timer: ReturnType<typeof setInterval> | undefined;
   private busy = false;
+  /** The dimension the keys were first held in; a portal crossing releases them. */
+  private dim: string | undefined;
   /** What the guard did last (for the next status read), or undefined. */
   lastStop: string | undefined;
 
@@ -64,6 +67,7 @@ export class EdgeGuard {
 
   private sync(): void {
     if (this.moving() && !this.timer) {
+      this.dim = undefined;
       this.timer = setInterval(() => void this.tick(), POLL_MS);
       this.timer.unref?.();
     } else if (!this.moving()) {
@@ -77,6 +81,17 @@ export class EdgeGuard {
     this.busy = true;
     try {
       const s = (await this.call("player.getState")) as State;
+      // Through a portal with "forward" still held: the new side is not loaded yet when the player arrives, so the
+      // look ahead below sees nothing, and the walk went on off the ledge by the Nether portal into the lava 12 blocks
+      // under it (D1 12-13, 12-14 and 12-17, D4 12-18 05:16, all at 143-156 27 -6). Stop on arrival.
+      if (s.dimension && this.dim && s.dimension !== this.dim) {
+        await this.call("control.setInput", { forward: false, back: false, left: false, right: false, sprint: false });
+        this.keys = {};
+        this.close();
+        this.lastStop = `released the movement keys on arriving in ${s.dimension.replace(/^minecraft:/, "")} at ${Math.floor(s.x)} ${Math.floor(s.y)} ${Math.floor(s.z)}: look round before walking on`;
+        return;
+      }
+      this.dim ??= s.dimension;
       if (!s.onGround || s.inWater) return;
       const dir = this.direction(s.yaw);
       if (!dir) return;
