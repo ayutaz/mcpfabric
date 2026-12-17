@@ -372,7 +372,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- Agent runtime: `blaze_stand` waits for a crowded spawner's blazes to despawn under the floor at its far spot, shut over the head, instead of in the open.
+- Agent runtime: `job_cancel` leaves a `blaze_stand` running while six or more blazes are within 16 blocks in the Nether, unless `force` is true.
+- Agent runtime: `fight` with `hold` does not walk out for a drop while four or more shooters are within 16 blocks.
+- Agent runtime: `blaze_stand` walls in where the player stands when it is hurt while it waits to heal before walking in, instead of going on.
+- Agent runtime: `blaze_stand` started under its health limit walls in where the player stands even by a spawner it found before, instead of tunnelling away from a crowd or going on to the stand.
+- Agent runtime: `blaze_stand` walls its pocket and tunnels with the blocks left when the stack in hand runs out, instead of failing on "no dirt in inventory".
+- Agent runtime: `blaze_stand` waits for a crowded spawner's blazes to despawn under the floor at its far spot, shut over the head, instead of in the open, and goes on toward the spawner under the floor from there.
 - Agent runtime: a `blaze_stand` tunnel goes one or two blocks higher, still under the stand's floor, when there is no floor at its usual level where it starts.
 - Agent runtime: `blaze_stand` tunnels wall a drop beside the next step before stepping on, and dig with a pickaxe from the main inventory when the best hotbar slot holds no tool.
 - Agent runtime: `blaze_stand` digging away from a crowd picks the first level under the feet with rock all along the way out, else the one with the fewest gaps, and none where more than four cells are open (rooms under the spawner stopped it), a tunnel shuts its shaft over the head once down (blazes shot down it), a block it digs is swung at again once the shield reflex lowers the shield (no block broke under fire), a shaft starts from the middle of its column, one dug down lets the player fall (or walk) into it before digging past reach, one dug up climbs as it goes (cells over reach were left), one that would not break is logged with what was held, and with no pickaxe it waits as long as breaking by hand takes.

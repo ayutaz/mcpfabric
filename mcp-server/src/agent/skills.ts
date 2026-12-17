@@ -2015,6 +2015,8 @@ export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string
 const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
 /** How far from the held spot a drop may lie to be fetched (blocks). */
 const HOLD_PICKUP_RADIUS = 6;
+/** No walk out of a hold for a drop with this many shooters within 16 blocks. */
+const HOLD_FETCH_MAX_SHOOTERS = 4;
 /** The game's attack reach check (client side, with the mod's buffer) decides; this only skips hopeless tries. */
 const HOLD_TRY_REACH = 6.5;
 /** The dragon is 16 blocks long: its position is its middle, the head and body come within reach much further out. */
@@ -2198,7 +2200,10 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       }
       const drop = (await rt.body.entities(HOLD_PICKUP_RADIUS + 2, ["item"]))
         .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && !unreachable.has(e.uuid) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);
-      if (drop && mobs.every((m) => m.distance > 8)) {
+      // Not out of the walls with a crowd of shooters about, near or not: D1 (12-17 09:22) went for a rod with 13
+      // blazes within 16 blocks of its pocket, did not reach it and was fireballed on the way back.
+      const shooters = mobs.filter((m) => SHOOTER.test(m.type) && m.distance <= 16).length;
+      if (drop && mobs.every((m) => m.distance > 8) && shooters < HOLD_FETCH_MAX_SHOOTERS) {
         await lower();
         ctx.log(`fetching ${drop.item!.count}x ${shortId(drop.item!.id)} at ${fmtPos(drop)}`);
         // pathTo only starts the walk: wait for it before turning back, or the walk back replaces it at once and the

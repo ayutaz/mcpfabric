@@ -491,7 +491,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     const inv = await rt.body.inventory();
     const item = [...inv.hotbar, ...inv.main].find((st) => WALL_BLOCK.test(st.id));
     if (!item) return false;
-    await holdItem(rt, item.id);
+    if (!(await holdItem(rt, item.id).then(() => true, () => false))) return false;
     const r = await rt.body.placeAt(cell, item.id).catch(() => ({ result: "failed", placed: false }));
     return /ok|success/i.test(r.result) || r.placed === true || solidProbe((await rt.body.blocks([cell]))[0]);
   };
@@ -669,8 +669,9 @@ async function digAway(rt: AgentRuntime, ctx: JobContext, cage: Pos, seconds: nu
 }
 
 /** THIN_AT blocks off the spawner, waits for the blazes about it to despawn (see THIN_FROM). */
-async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: number, seconds: number): Promise<void> {
-  if (seconds <= 0) return;
+/** Backs off to THIN_AT from the cage and waits there for its blazes to despawn; true when it waited under the floor. */
+async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: number, seconds: number): Promise<boolean> {
+  if (seconds <= 0) return false;
   // To a point THIN_AT off it on the way in: travel's own reach is checked only between its legs.
   const me = await rt.body.self();
   const d = horizontalDistance(cage, me);
@@ -682,16 +683,19 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
   } catch (err) {
     if (!(err instanceof JobFailure)) throw err;
     ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
-    return;
+    return false;
   }
   // Under the floor there, not in the open: blazes roam that far along the fortress, and four players died where they
   // waited or dug in 40-56 blocks west of the spawners (R2 12-17 06:27, D4 06:46, D3 07:34 and 07:59).
   const here = await rt.body.self();
+  let under = false;
   if (/the_nether$/.test(here.dimension ?? "")) {
     const spot = { x: Math.floor(here.x), y: Math.floor(here.y), z: Math.floor(here.z) };
-    if (await tunnelTo(rt, ctx, spot, { stayUnder: true }).catch(() => false)) ctx.log(`waiting under the floor at ${fmtPos(await rt.body.self())}`);
+    under = await tunnelTo(rt, ctx, spot, { stayUnder: true }).catch(() => false);
+    if (under) ctx.log(`waiting under the floor at ${fmtPos(await rt.body.self())}`);
   }
   await waitDespawn(rt, ctx, cage, seconds, `${THIN_AT} blocks off`);
+  return under;
 }
 
 /** Waits (up to `seconds`, or until hurt) for the blazes about the spawner to despawn, out of their reach. */
@@ -756,7 +760,7 @@ async function climbTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<bool
     const inv = await rt.body.inventory();
     const item = [...inv.hotbar, ...inv.main].find((st) => WALL_BLOCK.test(st.id));
     if (!item) return false;
-    await holdItem(rt, item.id);
+    if (!(await holdItem(rt, item.id).then(() => true, () => false))) continue;
     const under = { x: to.x, y: fy, z: to.z };
     await rt.body.lookAt({ x: to.x + 0.5, y: fy, z: to.z + 0.5 }).catch(() => undefined);
     try {
@@ -778,9 +782,10 @@ async function climbTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<bool
  * Eat and wait for START_HEALTH before walking in among the blazes; stops waiting when something hurts the player.
  * D4 (12-16 08:35 and 08:52) started at health 11 and 12 and died on the way or while the pocket went up.
  */
-async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Promise<void> {
+/** True when it was hurt while it waited: the caller walls in where the player is instead of going on. */
+async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Promise<boolean> {
   let me = await rt.body.self();
-  if (me.health >= START_HEALTH) return;
+  if (me.health >= START_HEALTH) return false;
   ctx.log(`health ${me.health.toFixed(0)}: eating and waiting for ${START_HEALTH} before walking in among the blazes`);
   ctx.progress(`healing to ${START_HEALTH} first`);
   const until = Date.now() + seconds * 1000;
@@ -788,16 +793,17 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
   while (Date.now() < until) {
     ctx.checkpoint();
     me = await rt.body.self();
-    if (me.health >= START_HEALTH) return;
+    if (me.health >= START_HEALTH) return false;
     if (me.health < last - 0.5) {
-      ctx.log(`hurt while waiting (health ${me.health.toFixed(0)}): going on`);
-      return;
+      ctx.log(`hurt while waiting (health ${me.health.toFixed(0)}): a pocket right here, to heal inside`);
+      return true;
     }
     if (me.food < 20) await eatBest(rt, ctx).catch(() => undefined);
     last = Math.max(last, (await rt.body.self()).health);
     await ctx.sleep(1000);
   }
   ctx.log(`health ${(await rt.body.self()).health.toFixed(0)} after ${seconds}s: going on`);
+  return false;
 }
 
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
@@ -806,13 +812,18 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // and the job refused it (D3 12-17 03:18 "health 2/20 (limit 4)", dead on the walk on a moment later). A pocket
   // right here, shut to heal inside, is what is left.
   const start = await rt.body.self();
-  const sealFirst = start.health <= minHealth && /the_nether$/.test(start.dimension ?? "");
+  let sealFirst = start.health <= minHealth && /the_nether$/.test(start.dimension ?? "");
   if (sealFirst) {
     ctx.log(`health ${start.health.toFixed(0)} at the start (limit ${minHealth}): a pocket right here first, to heal inside`);
     minHealth = 1;
   }
   if (!/the_nether$/.test((await vitals(rt, minHealth)).dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
-  if ((opts.round ?? 1) === 1 && !sealFirst) await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S);
+  // Hurt while it waits to heal: the same pocket right here, not on in among them (D2 12-17 09:05 went on at
+  // health 7 from "hurt while waiting" and withered away to a wither skeleton on the way).
+  if ((opts.round ?? 1) === 1 && !sealFirst && (await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S))) {
+    sealFirst = true;
+    minHealth = 1;
+  }
   const self = await vitals(rt, minHealth);
   const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
   const cages = (scan.found ?? []).filter((f) => /spawner$/.test(f.id)).sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self));
@@ -839,7 +850,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
     return b && b.loaded && /spawner$/.test(b.id ?? "") ? { x: known.x, y: known.y, z: known.z } : undefined;
   };
-  if (!cage) {
+  // Under its health limit at the start: the pocket right here, not back to the spawner found before nor on to its
+  // stand (D1 12-17 08:56 started at health 4 by a crowd of 27, went for a tunnel away and was fireballed).
+  if (!cage && !sealFirst) {
     cage = await knownClose();
     if (cage) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
   }
@@ -848,7 +861,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // for them to despawn): they follow and shoot; D1 burned 41 blocks out (00:50) and 21 blocks out (01:47), R2 and
   // D3 were stopped among them; not one got out.
   let holdHere = sealFirst;
-  if (cage && (opts.round ?? 1) === 1) {
+  if (cage && !sealFirst && (opts.round ?? 1) === 1) {
     const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
     if (crowd >= HORDE_BLAZES) {
       ctx.log(`${crowd} blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire`);
@@ -876,9 +889,24 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
-        if ((opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM) await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+        const under = (opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM
+          ? await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S)
+          : false;
+        // From under the floor, on under it to 16 blocks short: wither skeletons walk the corridors in between (D3
+        // 12-17 08:14 met two at 191 60 -165 on the walk from its wait under the floor, and died).
+        let on = false;
+        if (under) {
+          const at = await rt.body.self();
+          const d = horizontalDistance(known, at);
+          let [vx, vz] = [(known.x + 0.5 - at.x) * Math.max(0, (d - 16) / d), (known.z + 0.5 - at.z) * Math.max(0, (d - 16) / d)];
+          const man = Math.abs(vx) + Math.abs(vz);
+          if (man > TUNNEL_MAX - 2) [vx, vz] = [vx * (TUNNEL_MAX - 2) / man, vz * (TUNNEL_MAX - 2) / man];
+          const go = { x: Math.floor(at.x + vx), y: Math.floor(at.y) + TUNNEL_UNDER, z: Math.floor(at.z + vz) };
+          ctx.log(`on toward the spawner under the floor, to ${fmtPos({ ...go, y: go.y - TUNNEL_UNDER })}`);
+          on = await tunnelTo(rt, ctx, go, { stayUnder: true }).catch(() => false);
+        }
         // Stop 14 blocks short: the rest goes under the floor (tunnelTo) when blazes are about.
-        await travel(rt, ctx, known, { reach: 14, minHealth });
+        if (!on) await travel(rt, ctx, known, { reach: 14, minHealth });
       } catch (err) {
         if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
         ctx.log(`could not get back to it: ${err.message.slice(0, 120)}`);
@@ -1119,8 +1147,18 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // (R2 12-13, D1 12-13/12-14: "The main hand holds no block", and the pocket stayed open): hold it again.
     let r: { result: string; placed?: boolean | null } = { result: "", placed: false };
     for (let attempt = 0; attempt < 3; attempt++) {
-      await holdItem(rt, item.id);
-      r = await rt.body.placeAt(cell, item.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
+      // The stack may be gone since (the last dirt went into the cell before): "no dirt in inventory" ended D3's
+      // pocket half built, a wither skeleton at the opening (12-17 08:40, 209 64 -167). Look again each time.
+      const inv3 = attempt === 0 ? inv2 : await rt.body.inventory();
+      const left = [...inv3.hotbar, ...inv3.main].filter((s) => WALL_BLOCK.test(s.id));
+      const use = left.find((s) => s.id !== "minecraft:netherrack") ?? left[0];
+      if (!use) return "no blocks left";
+      try {
+        await holdItem(rt, use.id);
+      } catch {
+        continue;
+      }
+      r = await rt.body.placeAt(cell, use.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
       if (!/holds no block/i.test(r.result)) break;
     }
     // Pushed off the middle while the walls go in (a fireball, the shield going up; D1 14:14 and R2 16:11 and

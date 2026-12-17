@@ -245,6 +245,9 @@ const JOB_TOOLS = [
   "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "pick_up_items",
 ] as const;
 
+/** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
+const CANCEL_GUARD_BLAZES = 6;
+
 export const AGENT_TOOLS: AgentToolDef[] = [
   // ===== orientation =========================================================================
   {
@@ -1158,10 +1161,26 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "job_cancel",
     title: "Cancel the job",
-    description: "Stop the running job and release movement.",
-    inputSchema: { id: z.number().int().optional() },
+    description:
+      "Stop the running job and release movement. A blaze_stand holding you walled in among blazes is not cancelled unless force is true: out in the open they shoot you down.",
+    inputSchema: {
+      id: z.number().int().optional(),
+      force: z.boolean().optional().describe("cancel a blaze_stand among blazes all the same"),
+    },
     annotations: STEER,
     run: async (rt, session, args) => {
+      // 25 Nether deaths within four minutes of cancelling a blaze_stand since 12-16 (D3 12-17 09:30 cancelled a
+      // pocket at health 20 with 25 blazes about to walk out, and burned 2 minutes later in the open).
+      const cur = rt.jobs.running();
+      if (cur && cur.kind === "blaze_stand" && !args.force && (args.id === undefined || args.id === cur.id)) {
+        const me = await rt.body.self().catch(() => undefined);
+        if (me && /the_nether$/.test(me.dimension ?? "")) {
+          const n = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
+          if (n >= CANCEL_GUARD_BLAZES) {
+            return `not cancelled: job #${cur.id} blaze_stand holds you walled in with ${n} blazes within 16 blocks, and out in the open they shoot you down. Let it run: it digs away under the floor from a crowd and closes its opening to heal by itself; follow it with job_status. To cancel it all the same: job_cancel with force true.`;
+          }
+        }
+      }
       const job = await rt.jobs.cancel(args.id, session.id);
       if (job) return `cancelled job #${job.id} (${job.kind})`;
       return rt.jobs.running() ? "no running job of this session (another MCP session's job is running)" : "no running job";
