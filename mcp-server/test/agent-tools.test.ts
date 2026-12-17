@@ -870,6 +870,26 @@ test("branch_mine does not go deep with one pickaxe and no wood for another", as
   }
 });
 
+test("branch_mine keeps three pickaxe uses a block for the staircase back up", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -2; x <= 30; x++) for (let z = -4; z <= 14; z++) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 5, y: 57, z: 7 }, "minecraft:iron_ore").set({ x: 5, y: 58, z: 7 }, "minecraft:iron_ore");
+    // enough for 8 blocks down at one use a block back up, not at three (R2 12-17 18:24: 47 uses 27 blocks down,
+    // the pickaxe broke at y 60 and the rest by hand took 25 minutes)
+    world.give("minecraft:stone_pickaxe", 1, 0);
+    world.slots.set(0, { id: "minecraft:stone_pickaxe", count: 1, damage: 91, maxDamage: 131 });
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 2, y: 56, direction: "east", waitSeconds: 50 });
+    assert.match(out, /\[failed\][\s\S]*40 uses left, about what the \d+ blocks back up need/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine for gold with only an iron pickaxe crafts a stone one for the tunnel", async () => {
   const h = setup();
   try {

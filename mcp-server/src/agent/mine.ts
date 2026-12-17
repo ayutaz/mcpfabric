@@ -82,6 +82,9 @@ export function defaultLevel(ids: string[]): number {
 
 const solidFloor = (b: BlockProbe | undefined) => !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !HAZARD.test(b.id ?? "");
 
+/** Pickaxe uses a block of the way back up: dig_up's staircase breaks up to three blocks a step. */
+const CLIMB_USES = 3;
+
 /** Above this the staircase passes the sea floor (oceans are 30 to 50 deep, the floor around y 20 to 45). */
 const SEA_FLOOR_Y = 30;
 
@@ -213,7 +216,9 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   /**
    * Stop while the pickaxes still hold out: in a real game a tunnel wore out the iron pickaxe and the stone one
    * the player made next broke 71 blocks into the climb back up. Ore needs a pickaxe of its tier, and the way up
-   * needs one use a block (any pickaxe).
+   * needs CLIMB_USES uses a block (any pickaxe): dig_up's staircase breaks up to three blocks a step. R2 (12-17
+   * 18:24) stopped 27 blocks down with 47 uses, "about what the way back up needs"; the pickaxe broke at y 60 and
+   * the last 9 blocks by hand took 25 minutes of daylight.
    */
   const surfaceY = Math.floor(start.y);
   let wearChecked = 0;
@@ -225,10 +230,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     // Going down for the lava only (no pickaxe of the ore's tier), any pickaxe digs on.
     const forOre = picks.filter((s) => PICK_TIER[s.id]! >= (tier < needs ? 0 : needs)).reduce((n, s) => n + left(s), 0);
     const all = picks.reduce((n, s) => n + left(s), 0);
-    const climb = Math.max(0, surfaceY - feet.y) + 10;
+    const depth = Math.max(0, surfaceY - feet.y);
+    const climb = depth * CLIMB_USES + 10;
     const why =
       forOre < 12 ? `the pickaxe for ${ids.map(shortId).join("/")} is nearly worn out (${forOre} uses left): craft another before going on`
-      : all < climb + 12 ? `the pickaxes have ${all} uses left, about what the ${climb - 10} blocks back up need: dig_up now, or craft another pickaxe first`
+      : all < climb + 12 ? `the pickaxes have ${all} uses left, about what the ${depth} blocks back up need (up to ${CLIMB_USES} a block): dig_up now, or craft another pickaxe first`
       : undefined;
     return why && !(await rearm(why)) ? why : undefined;
   };
