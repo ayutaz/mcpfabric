@@ -629,6 +629,13 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       }
     }
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
+    // The floor again, after the dig: a floor that fell when the cell over it was dug (gravel) let D1 (12-18 01:35)
+    // and D2 (05:10) through at 227-229 51 -164, 20 blocks down into the lava under the fortress.
+    {
+      const under = { ...next, y: level - 1 };
+      const [fl] = await rt.body.blocks([under]).catch(() => [] as BlockProbe[]);
+      if (!solidProbe(fl) && !(await floorAt(under))) return stop(`with the floor gone at ${fmtPos(under)} after digging over it`);
+    }
     if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
   }
   if (opts.stayUnder) {
@@ -1307,6 +1314,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // Said, not silent: D1 (12-17 12:08) went from health 9 to 0 in its stand by the spawner with no word of it.
     if (shut < gaps.length) {
       ctx.log(`health ${(await rt.body.self()).health.toFixed(0)}: could not close the opening (${why.join("; ")})`);
+      // Down under the stand to heal instead: the opening by the spawner at 212 63 -165 would not take a block 150
+      // times in the practice runs of 12-17/18 (Pass[], CANNOT_PLACE with a blaze in it, NO_SUPPORT), and the hunt
+      // fought on at low health in the open stand (D3 12-18 04:52 burned to death there, health 11 to 0).
+      const sunk = await sinkOut(true);
+      if (sunk !== undefined) return sunk;
       return false;
     }
     const low = (await rt.body.self()).health;
@@ -1398,7 +1410,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
    * no lava. Undefined when it did not go down (then the shield as before); true back up once it went.
    */
   let sinkMiss = "";
-  const sinkOut = async (): Promise<boolean | undefined> => {
+  const sinkOut = async (toHeal = false): Promise<boolean | undefined> => {
+    const from = toHeal ? "to heal" : "from the wither skeleton";
     const f = stand.feet;
     const down = [{ ...f, y: f.y - 1 }, { ...f, y: f.y - 2 }];
     const floor = { ...f, y: f.y - 3 };
@@ -1408,20 +1421,44 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const open = probes.slice(3).find((b) => !solidProbe(b));
     const no = hot ? `lava at ${fmtPos(hot)}` : !solidProbe(probes[2]) ? "no floor two blocks down" : open ? `open at ${fmtPos(open)}` : "";
     if (no) {
-      if (no !== sinkMiss) ctx.log(`not going down under the stand from the wither skeleton: ${no}`);
+      if (no !== sinkMiss) ctx.log(`not going down under the stand ${from}: ${no}`);
       sinkMiss = no;
       return undefined;
     }
     // digCell swings again in the gaps the shield reflex leaves (it is up against the skeleton by now).
     for (const [i, c] of down.entries()) if (!probes[i]!.air) await digCell(rt, ctx, c);
     if (!(await waitFor(ctx, async () => Math.floor((await rt.body.self()).y) <= f.y - 2, 3000))) {
-      ctx.log(`not going down under the stand from the wither skeleton: still at y ${Math.floor((await rt.body.self()).y)} after digging`);
+      ctx.log(`not going down under the stand ${from}: still at y ${Math.floor((await rt.body.self()).y)} after digging`);
       return undefined;
     }
     const roof = await place(f);
-    ctx.log(`a wither skeleton in the opening: went down two blocks under the stand to ${fmtPos(down[1]!)}${roof === "ok" ? " and roofed it over" : ` (no roof: ${roof.slice(0, 40)})`} until it goes`);
+    const low = (await rt.body.self()).health;
+    ctx.log(`${toHeal ? `health ${low.toFixed(0)} with the opening open` : "a wither skeleton in the opening"}: went down two blocks under the stand to ${fmtPos(down[1]!)}${roof === "ok" ? " and roofed it over" : ` (no roof: ${roof.slice(0, 40)})`} ${toHeal ? "to heal" : "until it goes"}`);
+    if (toHeal) {
+      const healUntil = Date.now() + HEAL_IN_S * 1000;
+      let starving = false;
+      while (Date.now() < healUntil) {
+        ctx.checkpoint();
+        const me = await rt.body.self();
+        if (me.health >= 18) break;
+        if (me.food < 20 && (await eatBest(rt, ctx))) continue;
+        if (me.food < 18) {
+          starving = true;
+          break;
+        }
+        await ctx.sleep(1000);
+      }
+      const now = (await rt.body.self()).health;
+      if (starving && now < 14) {
+        throw new JobFailure(
+          `sealed under the stand at ${fmtPos(down[1]!)} at health ${now.toFixed(0)} with nothing to eat: health does not come back below food 18 — ` +
+            "stay down here; go back through the portal for food (travel_to the portal)",
+        );
+      }
+      ctx.log(`healed from ${low.toFixed(0)} to ${now.toFixed(0)} under the stand`);
+    }
     const until = Date.now() + THREAT_WAIT_S * 1000;
-    let clear = 0;
+    let clear = toHeal ? 3 : 0;
     while (Date.now() < until && clear < 3) {
       ctx.checkpoint();
       await ctx.sleep(1000);
@@ -1444,8 +1481,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
     const at = await rt.body.self();
     const back = Math.floor(at.y) >= f.y && Math.floor(at.x) === f.x && Math.floor(at.z) === f.z;
-    if (!back && !(await climbTo(rt, ctx, f))) throw new JobFailure(`could not climb back up into the stand at ${fmtPos(f)} after the wither skeleton went — blaze_stand again`);
-    ctx.log("the wither skeleton went: back up into the stand");
+    if (!back && !(await climbTo(rt, ctx, f))) throw new JobFailure(`could not climb back up into the stand at ${fmtPos(f)} ${toHeal ? "after healing under it" : "after the wither skeleton went"} — blaze_stand again`);
+    ctx.log(toHeal ? "healed: back up into the stand" : "the wither skeleton went: back up into the stand");
     return true;
   };
   const onThreat = async (): Promise<boolean> => {

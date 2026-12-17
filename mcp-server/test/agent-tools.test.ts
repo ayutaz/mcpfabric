@@ -1142,6 +1142,40 @@ test("blaze_stand walls its tunnel through an open gap under the floor", async (
   }
 });
 
+test("blaze_stand puts back a tunnel floor that fell when the cell over it was dug", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    // gravel under the tunnel at x 6 drops into a cave when the cell over it is dug (D1 01:35, D2 05:10 fell 20 blocks)
+    const call = world.call.bind(world);
+    let dropped = 0;
+    world.call = (async (method: string, params?: Record<string, unknown>) => {
+      const r = await call(method, params);
+      if (method === "interact.breakBlock" && Number(params?.x) === 6 && Number(params?.z) === 0 && Number(params?.y) <= 60 && !dropped) {
+        dropped = Math.floor(Number(params!.y));
+        for (let y = 54; y < dropped; y++) world.blocks.delete(`6,${y},0`);
+      }
+      return r;
+    }) as typeof world.call;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    const level = Number(/under the floor \(y (\d+)\)/.exec(log)![1]);
+    assert.ok(dropped, "the floor fell");
+    assert.match(world.blocks.get(`6,${level - 1},0`) ?? "", /netherrack/, "a floor put back under the step");
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits for the fall down its shaft before it judges the step down", async () => {
   const h = setup();
   try {
@@ -2488,6 +2522,43 @@ test("blaze_stand goes down under the stand when a wither skeleton in the openin
       log = rt.jobs.running()?.log.join("\n") ?? st;
     }
     assert.match(log, /the wither skeleton went: back up into the stand/, log);
+    assert.equal(Math.floor(world.player.y), 64, "back in the stand");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand goes down under the stand to heal when its opening will not shut", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.gravity = true;
+    world.followY = true;
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 58; y <= 63; y++) world.set({ x, y, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_pickaxe", 1, 3).give("minecraft:bread", 8, 4);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    const out = await tool("blaze_stand", { maxSeconds: 60, waitSeconds: 2 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    // the opening takes no block (150 times "could not close the opening" in the practice runs of 12-17/18)
+    world.passBeforePlace.set("1,64,0", 999).set("1,65,0", 999);
+    world.player.health = 9;
+    let log = "";
+    for (let i = 0; i < 30 && !/went down two blocks/.test(log); i++) {
+      await tool("job_status", { waitSeconds: 1 });
+      log = rt.jobs.running()?.log.join("\n") ?? log;
+    }
+    assert.match(log, /could not close the opening/, log);
+    assert.match(log, /health 9 with the opening open: went down two blocks under the stand to 0 62 0 and roofed it over to heal/, log);
+    assert.equal(Math.floor(world.player.y), 62, "down under the stand");
+    world.player.health = 19;
+    for (let i = 0; i < 15 && !/back up into the stand/.test(log); i++) {
+      const st = await tool("job_status", { waitSeconds: 1 });
+      log = rt.jobs.running()?.log.join("\n") ?? st;
+    }
+    assert.match(log, /healed from 9 to 19 under the stand/, log);
+    assert.match(log, /healed: back up into the stand/, log);
     assert.equal(Math.floor(world.player.y), 64, "back in the stand");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);

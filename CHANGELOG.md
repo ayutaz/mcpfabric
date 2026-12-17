@@ -372,6 +372,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand`'s tunnel reads the floor again after digging each cell and puts it back (or stops) when it fell away, instead of stepping into the drop.
+- Agent runtime: `blaze_stand` low on health with an opening that takes no block goes two blocks down under its stand, roofs it over and heals there, instead of fighting on in the open stand.
 - Agent runtime: `blaze_stand`'s tunnel under the fortress floor walls itself through an open gap or cave (floor, sides and roof, up to 12 cells) instead of giving up and walking on over the floor.
 - Agent runtime: `fight` and `blaze_stand` in the Nether stop at health 6 at the lowest, whatever lower `minHealth` they are given.
 - Agent runtime: `travel_to` in the Nether digs in with the shelter reflex from a wither skeleton or a pack that stops the walk, instead of fighting it, and digs back up once it has gone.
