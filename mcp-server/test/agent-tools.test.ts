@@ -1105,6 +1105,42 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand waits for the fall down its shaft before it judges the step down", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    // the step down the shaft ends mid-fall, 1.4 over the floor of the tunnel, and lands 0.3 s later
+    // (D1-D4 12-17/18: "the step to 199 57 -164 ended at 199.5 59.2 -163.5", tunnel stopped getting down)
+    const call = world.call.bind(world);
+    let fell = false;
+    world.call = (async (method: string, params?: Record<string, unknown>) => {
+      const r = await call(method, params);
+      if (method === "nav.pathTo" && !fell && Number(params?.y) <= 59) {
+        fell = true;
+        const y = Math.floor(Number(params!.y));
+        world.player.y = y + 1.4;
+        setTimeout(() => (world.player.y = y), 300);
+      }
+      return r;
+    }) as typeof world.call;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.ok(fell, "the step down was taken");
+    assert.doesNotMatch(log, /tunnel stopped getting down/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits under the floor while a wither skeleton stands by its stand", async () => {
   const h = setup();
   try {
@@ -2003,6 +2039,32 @@ test("blaze_stand puts out fire inside its shut stand while it heals", async () 
     for (let i = 0; i < 200 && !/put out the fire/.test(log()); i++) await new Promise((r) => setTimeout(r, 20));
     assert.match(log(), /put out the fire at 0 64 0 inside the shut stand/, log());
     assert.equal(world.blocks.get("0,64,0"), undefined);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand says why it is hurt in its shut stand and fills what is open", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:bread", 8, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
+    world.player.health = 9;
+    world.player.food = 12;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 12, pocketWaitSeconds: 12, minHealth: 4 }));
+    const log = () => rt.jobs.get(job.id)!.log.join("\n");
+    for (let i = 0; i < 300 && !/closed the opening to heal inside/.test(log()); i++) await new Promise((r) => setTimeout(r, 20));
+    // a wall cell gone and a hit through it (D1 12-17 23:19, 23:39 and D2 12-18 01:13 burned on in shut stands)
+    world.blocks.delete("0,64,1");
+    world.player.health = 8;
+    for (let i = 0; i < 200 && !/hurt in the shut stand/.test(log()); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.match(log(), /hurt in the shut stand \(health 9\.0 → 8\.0\): open 0 64 1; no fire round; nothing within 4/, log());
+    for (let i = 0; i < 100 && !world.blocks.get("0,64,1"); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(world.blocks.get("0,64,1"), "the open cell filled again");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

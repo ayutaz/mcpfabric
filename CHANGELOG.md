@@ -372,6 +372,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` waits for the fall down the shaft of its tunnel before it judges the step down, instead of giving the tunnel up mid-fall and walking on over the floor.
+- Agent runtime: `blaze_stand` says what is open, burning or close when it is hurt with its opening shut, and fills the open cells of its walls.
 - Agent runtime: `blaze_stand` goes two blocks down under the stand and roofs it over when a wither skeleton standing in the opening keeps it from shutting, where there is rock all round and no lava, and climbs back up once it goes.
 - Agent runtime: `blaze_stand` says what the inventory read showed when it finds no block for a cell of its pocket.
 - Agent runtime: `branch_mine` walls itself in against two or more monsters within 6 blocks while they are still off, instead of fighting the pack until health 10, by when they stand where the walls go; it ends walled in if they stay.

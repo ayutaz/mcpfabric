@@ -463,7 +463,14 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     } catch {
       // checked by where the player is
     }
-    const s = await rt.body.self();
+    let s = await rt.body.self();
+    // Over the cell in its own column: still falling down the shaft dug for it. The step was judged mid-fall, "the
+    // step to 199 57 -164 ended at 199.5 59.2 -163.5" and the tunnel given up (D1-D4 12-17/18, 14 times "getting down
+    // to y 57"), and the hunt walked on over the floor among the blazes.
+    if (Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && s.y > cell.y && s.y < cell.y + 4) {
+      await waitFor(ctx, async () => Math.floor((await rt.body.self()).y) <= cell.y, 2000, 100);
+      s = await rt.body.self();
+    }
     const there = Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.floor(s.y) === cell.y;
     // Where the step ended, for the record: 30 of the 60 tunnels of 12-16 stopped "on the step to" or "climbing".
     if (!there) ctx.log(`the step to ${fmtPos(cell)} ended at ${s.x.toFixed(1)} ${s.y.toFixed(1)} ${s.z.toFixed(1)}`);
@@ -1289,10 +1296,28 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     let starving = false;
     let baked = false;
     const inside = [stand.feet, { ...stand.feet, y: stand.feet.y + 1 }];
+    let lastHp = low;
+    let hurtSaid = 0;
     while (Date.now() < until) {
       ctx.checkpoint();
       const me = await rt.body.self();
       if (me.health >= 18) break;
+      // Hurt with the opening shut: D1 (12-17 23:19, 23:39) and D2 (12-18 01:13) went on losing health in a shut
+      // stand and burned to death with nothing in the log. Say what is open, burning or close, and fill what is open.
+      if (me.health < lastHp - 0.5 && hurtSaid < 3) {
+        hurtSaid++;
+        const cells = [...gaps, ...stand.fill];
+        const probes = await rt.body.blocks(cells).catch(() => [] as Awaited<ReturnType<typeof rt.body.blocks>>);
+        const open = cells.filter((_, k) => probes[k] && probes[k]!.loaded && !solidProbe(probes[k]));
+        const round = [...inside, { ...stand.feet, y: stand.feet.y - 1 }, ...SIDES.map(([sx, sz]) => ({ x: stand.feet.x + sx, y: stand.feet.y, z: stand.feet.z + sz }))];
+        const fire = (await rt.body.blocks(round).catch(() => [] as Awaited<ReturnType<typeof rt.body.blocks>>))
+          .map((b, k) => (/fire|lava|magma/.test(b.id ?? "") ? `${shortId(b.id ?? "?")} at ${fmtPos(round[k]!)}` : ""))
+          .filter(Boolean);
+        const mobs = (await rt.body.entities(4, ["hostile"]).catch(() => [] as NearbyEntity[])).map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`);
+        ctx.log(`hurt in the shut stand (health ${lastHp.toFixed(1)} → ${me.health.toFixed(1)}): open ${open.map(fmtPos).join(", ") || "none"}; ${fire.join(", ") || "no fire round"}; ${mobs.join(", ") || "nothing within 4"}`);
+        for (const c of open) await placeHeld(c);
+      }
+      lastHp = me.health;
       // A fireball that landed in the stand before it shut leaves fire where the player stands, and it burns on
       // inside: "burned to a crisp while fighting Blaze" was 22 of the last day's deaths, D2 (12-17 16:43) losing
       // health in its shut pocket. Put it out.
