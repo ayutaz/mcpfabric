@@ -1340,10 +1340,23 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   };
   // A wither skeleton at the opening: shut it until the skeleton goes, then open it again. The hold strikes only
   // blazes, and a stone sword loses to a wither skeleton (D1 12-16 05:07 withered away in its pocket, shield up).
+  let threatMiss = "";
   const onThreat = async (): Promise<boolean> => {
     let shut = 0;
-    for (const gap of gaps) if ((await place(gap)) === "ok") shut++;
-    if (shut < gaps.length) return false;
+    const why: string[] = [];
+    for (const gap of gaps) {
+      const r = await place(gap);
+      if (r === "ok") shut++;
+      else why.push(`${fmtPos(gap)}: ${r.slice(0, 40)}`);
+    }
+    if (shut < gaps.length) {
+      // Said once for each reason: D4 (12-17 20:47) and D1 (21:28) died to a wither skeleton in the same stand with
+      // nothing in the log after "holding this spot".
+      const miss = why.join(", ");
+      if (miss !== threatMiss) ctx.log(`a wither skeleton at the opening: could not shut it (${miss}): striking it with the shield up`);
+      threatMiss = miss;
+      return false;
+    }
     ctx.log("a wither skeleton at the opening: closed it until it goes");
     const until = Date.now() + THREAT_WAIT_S * 1000;
     let clear = 0;

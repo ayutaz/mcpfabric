@@ -2290,6 +2290,31 @@ test("blaze_stand walls a pocket in on a bridge with nothing beside it", async (
   }
 });
 
+test("blaze_stand says why its opening did not shut against a wither skeleton standing in it", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    const out = await tool("blaze_stand", { maxSeconds: 30, waitSeconds: 2 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    // in the opening itself: no block goes there (D4 12-17 20:47, D1 21:28 died with nothing in the log)
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 1.5, y: 64, z: 0.5, health: 2000 });
+    let log = "";
+    for (let i = 0; i < 6 && !/could not shut it/.test(log); i++) {
+      await tool("job_status", { waitSeconds: 1 });
+      log = rt.jobs.running()?.log.join("\n") ?? log;
+    }
+    assert.match(log, /a wither skeleton at the opening: could not shut it \(1 64 0: [^)]*\): striking it with the shield up/, log);
+    assert.equal(log.match(/could not shut it/g)!.length, 1, "said once");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand shuts its opening while a wither skeleton stands at it, and opens it again when it goes", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {

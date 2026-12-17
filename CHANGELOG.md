@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` logs why its opening did not shut against a wither skeleton (once for each reason) instead of saying nothing.
 - Agent runtime: `branch_mine` keeps three pickaxe uses a block for the staircase back up (dig_up breaks up to three blocks a step), not one, so the pickaxe no longer breaks halfway up.
 - Agent runtime: `blaze_stand` hit in the last second of its wait to heal walls in where it is instead of going on toward the blazes with the lower health.
 - Agent runtime: a `blaze_stand` whose walk to the stand by the cage was stopped holds the pocket it made there only for the pocket trial, then goes on toward the stand again, instead of the whole time with no blaze in reach.
