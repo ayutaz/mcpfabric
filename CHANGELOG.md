@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `branch_mine` walls itself in against two or more monsters within 6 blocks while they are still off, instead of fighting the pack until health 10, by when they stand where the walls go; it ends walled in if they stay.
 - Agent runtime: `blaze_stand` logs why its opening did not shut against a wither skeleton (once for each reason) instead of saying nothing.
 - Agent runtime: `branch_mine` keeps three pickaxe uses a block for the staircase back up (dig_up breaks up to three blocks a step), not one, so the pickaxe no longer breaks halfway up.
 - Agent runtime: `blaze_stand` hit in the last second of its wait to heal walls in where it is instead of going on toward the blazes with the lower health.

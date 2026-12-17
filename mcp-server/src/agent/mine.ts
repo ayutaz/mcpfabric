@@ -4,7 +4,7 @@
  * wanted ore that shows in the walls the tunnel opens (and the rest of its vein). Only the walls of cells
  * the player has dug out are looked at, so it sees no more than a player walking the tunnel would.
  */
-import type { BlockProbe } from "./body.js";
+import type { BlockProbe, NearbyEntity } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -497,7 +497,22 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
         // no way back: fight what else is there
       }
     }
-    if (mobs.some((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6)) {
+    // A pack is walled out while it is still a few blocks off, not fought: two or three zombies took a player with a
+    // stone sword from 20 to 0 in ten seconds in a tunnel (R2 12-17 22:55, y 16), and by the time the fight gave up
+    // at health 9 they stood in the cells the walls go in ("walled in with 1 blocks"). 41 of R2's 145 deaths were
+    // zombies.
+    const melee = (list: NearbyEntity[]) => list.filter((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6);
+    const pack = melee(mobs);
+    if (pack.length >= 2) {
+      ctx.log(`${pack.length} ${shortId(pack[0]!.type)}${pack.length > 1 ? "s" : ""} within 6 blocks: walled in before they reach me, not fighting a pack`);
+      await wallIn(true);
+      const still = melee(await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[]));
+      if (still.length >= 2) {
+        const me = await rt.body.self();
+        throw new JobFailure(`stopped for safety: walled in at ${Math.floor(me.x)} ${Math.floor(me.y)} ${Math.floor(me.z)} with ${still.length} ${shortId(still[0]!.type)}s outside — stay inside until they go (wait, then branch_mine again), never break out into a pack; ${await summary("stopped")}`);
+      }
+    }
+    if (melee(await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).length) {
       ctx.log("hostile mobs close: fighting them first");
       try {
         await fight(rt, ctx, { radius: 5, maxSeconds: 30, minHealth: 10, fightOn: false });
@@ -517,7 +532,7 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
    * wait for the health to come back. On 12-11 zombies took the player from 20 to 4 in five seconds at y 17, three
    * deaths that day in tunnels; the job then stopped "for safety" and the player died while the model ate.
    */
-  const wallIn = async (): Promise<void> => {
+  const wallIn = async (pack = false): Promise<void> => {
     const me = await rt.body.self();
     const f = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
     const around: Pos[] = [up(f, 2)];
@@ -528,12 +543,14 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       if (!b.loaded || (!b.air && (b.height ?? 1) > 0 && !/water|lava/.test(b.id ?? ""))) continue;
       if (await bridge(b)) walls++;
     }
-    ctx.log(`hurt (health ${me.health.toFixed(0)}): walled in with ${walls} blocks to eat and heal`);
+    if (!pack) ctx.log(`hurt (health ${me.health.toFixed(0)}): walled in with ${walls} blocks to eat and heal`);
     const until = Date.now() + 45_000;
     for (let meals = 0; Date.now() < until; ) {
       ctx.checkpoint();
       const s = await rt.body.self();
-      if (s.health >= 16) break;
+      // Against a pack: until it has gone as well as the health is back.
+      const gone = !pack || !(await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).some((m) => !/creeper/.test(m.type) && !PROVOKABLE.test(m.type) && m.distance <= 6);
+      if (s.health >= 16 && gone) break;
       if ((s.food ?? 20) < 20 && meals < 4 && (await eatBest(rt, ctx))) meals++;
       else await ctx.sleep(1000);
     }

@@ -3265,6 +3265,30 @@ test("branch_mine walls itself in to heal when a fight leaves it hurt", async ()
   }
 });
 
+test("branch_mine walls a pack of zombies out before they reach it instead of fighting them", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    for (let x = -3; x <= 12; x++) for (let z = -3; z <= 3; z++) for (let y = 55; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.give("minecraft:iron_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1).give("minecraft:stone_sword", 1, 2).give("minecraft:stick", 4, 3);
+    // two zombies a few blocks off (R2 12-17 22:55: fought at y 16, 20 to 0 in ten seconds)
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 3.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "z2", type: "minecraft:zombie", x: 4.5, y: 64, z: 0.5, health: 20 });
+    const leave = setTimeout(() => {
+      world.mobs = world.mobs.filter((m) => !/^z[12]$/.test(m.uuid));
+    }, 1500);
+    const out = await tool("branch_mine", { ores: ["diamond_ore"], count: 1, y: 60, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    clearTimeout(leave);
+    assert.match(out, /2 zombies within 6 blocks: walled in before they reach me, not fighting a pack/, out);
+    assert.doesNotMatch(out, /fighting them first/, out);
+    assert.equal(world.blocks.get("0,66,0"), "minecraft:cobblestone", "a block over the head");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine drops into a cave just under a step", async () => {
   const h = setup();
   try {
