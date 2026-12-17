@@ -1164,7 +1164,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         continue;
       }
       r = await rt.body.placeAt(cell, use.id).catch((e) => ({ result: String((e as Error).message ?? e), placed: false }));
-      if (!/holds no block/i.test(r.result)) break;
+      // "Pass[]": the click went in with the sword the guard had just raised, not the block (D1 12:48, D2 16:05 and
+      // D4 16:06 on 12-17 each left the opening of the heal open that way, then burned).
+      if (!/holds no block|^pass/i.test(r.result)) break;
     }
     // Pushed off the middle while the walls go in (a fireball, the shield going up; D1 14:14 and R2 16:11 and
     // 16:21 on 12-14 each left two cells of one side CANNOT_PLACE): step back to the middle and place it again.
@@ -1242,10 +1244,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const onLow = async (): Promise<boolean> => {
     let shut = 0;
     const why: string[] = [];
-    for (const gap of gaps) {
-      const r = await place(gap);
-      if (r === "ok") shut++;
-      else why.push(`${fmtPos(gap)}: ${r.slice(0, 60)}`);
+    // A click that did not place (Pass[] with the guard's sword up, CANNOT_PLACE with a blaze in the cell) leaves the
+    // cell over it with nothing to rest on: D1 (12-17 12:48), D2 (16:05) and D4 (16:06) each gave up on the heal that
+    // way, and D2 and D4 burned in the open stand. Try again a few times, the lower cell first.
+    for (let round = 0; round < 4; round++) {
+      shut = 0;
+      why.length = 0;
+      for (const gap of [...gaps].sort((g1, g2) => g1.y - g2.y)) {
+        const r = await placeHeld(gap);
+        if (r === "ok") shut++;
+        else why.push(`${fmtPos(gap)}: ${r.slice(0, 60)}`);
+      }
+      if (shut === gaps.length) break;
+      await ctx.sleep(600);
     }
     // Said, not silent: D1 (12-17 12:08) went from health 9 to 0 in its stand by the spawner with no word of it.
     if (shut < gaps.length) {

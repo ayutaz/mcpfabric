@@ -77,6 +77,8 @@ export class FakeWorld implements Bridge {
   followY = false;
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
   noPathDown = false;
+  /** interact.placeAt answers "Pass[]" for the first n clicks on these cells (the guard's sword raised in between). */
+  passBeforePlace = new Map<string, number>();
   /** Breaking the block under the player drops it onto the next block down. */
   gravity = false;
   /** nav.pathTo finds no path at all while the player stands above this height. */
@@ -508,6 +510,7 @@ export class FakeWorld implements Bridge {
         if (tries <= this.swordBeforePlace) {
           throw new BridgeError({ code: "bad_request", message: "The main hand holds no block; select the item first." });
         }
+        if (this.passBeforePlace.has(key(a as P)) && tries <= this.passBeforePlace.get(key(a as P))!) return { result: "Pass[]", placed: false };
         const held = this.slots.get(p.selected);
         if (!held) throw new BridgeError({ code: "bad_request", message: "The main hand holds no block" });
         if (Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - (p.y + 1.62), a.z + 0.5 - p.z) > 5.5) return { result: "OUT_OF_REACH", placed: false };
