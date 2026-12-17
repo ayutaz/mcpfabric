@@ -1641,6 +1641,27 @@ ${log}`);
   }
 });
 
+test("blaze_stand says what the inventory read showed when it has no block for a cell", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    // two blocks for a pocket of several (D1, D2, D4 12-17: "no blocks left" with hundreds carried)
+    world.give("minecraft:netherrack", 2, 2).give("minecraft:iron_sword", 1, 0);
+    world.player.health = 2;
+    world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 9.5, y: 66, z: 2.5, health: 20 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 2, minHealth: 4 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /could not fill \d+: [^\n]*no blocks left \(1 stack read: iron_sword×1\)/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand started below its health limit walls in right where it is instead of refusing", async () => {
   const h = setup();
   try {

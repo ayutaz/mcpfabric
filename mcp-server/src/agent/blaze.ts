@@ -1150,6 +1150,12 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   let placed = 0;
   let recentred = 0;
   let missed: string[] = [];
+  // What the inventory read showed when it had no wall block: D1, D2 and D4 (12-17, seven times) said "no blocks
+  // left" with 700 to 900 netherrack carried, and a cell of the pocket stayed open.
+  const invSeen = (inv: { hotbar: { id: string; count: number }[]; main: { id: string; count: number }[] }): string => {
+    const all = [...inv.hotbar, ...inv.main];
+    return `${all.length} stack${all.length === 1 ? "" : "s"} read: ${all.slice(0, 6).map((st) => `${shortId(st.id)}×${st.count}`).join(" ") || "none"}`;
+  };
   const place = async (cell: Pos): Promise<string> => {
     const now = (await rt.body.blocks([cell]))[0];
     if (solidProbe(now)) return "ok";
@@ -1157,7 +1163,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // Netherrack last: fire on top of it never goes out, and the fireballs that hit the stand light it.
     const walls = [...inv2.hotbar, ...inv2.main].filter((s) => WALL_BLOCK.test(s.id));
     const item = walls.find((s) => s.id !== "minecraft:netherrack") ?? walls[0];
-    if (!item) return "no blocks left";
+    if (!item) return `no blocks left (${invSeen(inv2)})`;
     // The guard reflex takes the sword up when a blaze comes close, between holding the block and the click
     // (R2 12-13, D1 12-13/12-14: "The main hand holds no block", and the pocket stayed open): hold it again.
     let r: { result: string; placed?: boolean | null } = { result: "", placed: false };
@@ -1167,7 +1173,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       const inv3 = attempt === 0 ? inv2 : await rt.body.inventory();
       const left = [...inv3.hotbar, ...inv3.main].filter((s) => WALL_BLOCK.test(s.id));
       const use = left.find((s) => s.id !== "minecraft:netherrack") ?? left[0];
-      if (!use) return "no blocks left";
+      if (!use) return `no blocks left (${invSeen(inv3)})`;
       try {
         await holdItem(rt, use.id);
       } catch {
