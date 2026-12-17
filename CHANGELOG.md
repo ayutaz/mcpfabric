@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: a `blaze_stand` healing in its shut pocket with nothing left to eat bakes the wheat it carries into bread before it gives up; a heal that cannot close the opening says why.
 - Agent runtime: a `blaze_stand` pocket walled in for a wither skeleton at arm's length is shut until it goes before the hold, not dug open toward the spawner first.
 - Agent runtime: a `blaze_stand` pocket made to heal in is shut before the hold instead of being dug open toward the blaze first.
 - Agent runtime: `job_cancel` leaves a `blaze_stand` running while six or more blazes are within 16 blocks in the Nether, unless `force` is true.

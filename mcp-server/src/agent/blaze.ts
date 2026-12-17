@@ -12,7 +12,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { PackStop, centerOf, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -1256,11 +1256,26 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`health ${low.toFixed(0)}: closed the opening to heal inside`);
     const until = Date.now() + HEAL_IN_S * 1000;
     let starving = false;
+    let baked = false;
     while (Date.now() < until) {
       ctx.checkpoint();
       const me = await rt.body.self();
       if (me.health >= 18) break;
       if (me.food < 20 && (await eatBest(rt, ctx))) continue;
+      // Wheat carried is bread: D1 (12-17 12:48) gave up "with nothing to eat" at food 17, then made 6 bread from the
+      // wheat in its pack by hand a moment later.
+      if (me.food < 18 && !baked) {
+        baked = true;
+        const wheat = (await rt.body.itemCounts().catch(() => ({}) as Record<string, number>))["minecraft:wheat"] ?? 0;
+        if (wheat >= 3) {
+          try {
+            ctx.log(await craft(rt, ctx, { item: "minecraft:bread", count: Math.min(6, Math.floor(wheat / 3)) }));
+            continue;
+          } catch (err) {
+            ctx.log(`no bread from the wheat: ${err instanceof Error ? err.message.slice(0, 80) : String(err)}`);
+          }
+        }
+      }
       if (me.food < 18) {
         starving = true; // nothing left to eat: health will not come back here
         break;

@@ -1893,6 +1893,29 @@ test("blaze_stand stays shut and stops when it is hurt with nothing to eat", asy
   }
 });
 
+test("blaze_stand bakes the wheat it carries when it is hurt with nothing else to eat", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:wheat", 9, 3).give("minecraft:crafting_table", 1, 4);
+    world.recipes.push({ ref: "d:bread", known: true, type: "crafting", result: { id: "minecraft:bread", count: 1 }, ingredients: [["minecraft:wheat"], ["minecraft:wheat"], ["minecraft:wheat"]], width: 3, height: 1 });
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -5.5, y: 64, z: 0.5, health: 20 });
+    world.player.health = 9;
+    world.player.food = 12;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 12, pocketWaitSeconds: 12, minHealth: 4 }));
+    const baked = () => /crafted bread/.test(rt.jobs.get(job.id)!.log.join("\n"));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running" && !baked(); i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    // D1 (12-17 12:48) gave up "with nothing to eat" with wheat for 6 bread in its pack
+    assert.ok(baked(), `${j.log.join("\n")}\n${String(j.result)}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand steps back to the middle when it is pushed off it while the walls go in", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
