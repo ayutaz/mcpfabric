@@ -170,7 +170,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (const line of next) assert.match(line, /^chunk -?\d+,-?\d+ → walk to -?\d+ \d+ -?\d+ \(\d+ ?m? [NESW]{1,2}, via plains\)$/);
   },
   // jobs
-  travel_to: async ({ world, tool }) => {
+  travel_to: async ({ world, rt, tool }) => {
     const out = await tool("travel_to", { x: 30, z: -12, waitSeconds: 30 });
     assert.match(out, /\[done\]/);
     assert.ok(Math.hypot(world.player.x - 30, world.player.z + 12) < 4, "the player arrived");
@@ -205,6 +205,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // not up to the blazes themselves
     await assert.rejects(tool("travel_to", { x: 20, z: 3, waitSeconds: 30 }), /1 blaze within 10 blocks of 20 \d+ 3[\s\S]*start blaze_stand where you stand/);
     world.mobs.length = 0;
+    // nor up to the spawner with no blaze in sight (D3 12-18 07:06)
+    world.player.health = 20;
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 40, y: 64, z: 0, at: Date.now() });
+    await assert.rejects(tool("travel_to", { x: 38, y: 63, z: 3, waitSeconds: 30 }), /38 63 3 is 4 blocks from the blaze spawner at 40 64 0[\s\S]*start blaze_stand/);
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 4000, y: 64, z: 0, at: Date.now() });
     // nor into a crowd of them at full health
     world.player.health = 20;
     const px = Math.floor(world.player.x);

@@ -29,7 +29,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
-import { blazeStand, noteBlazes } from "./blaze.js";
+import { SPAWNER_KEY, blazeStand, noteBlazes } from "./blaze.js";
 import { locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
@@ -906,6 +906,17 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           throw new Error(
             `${blazes.length} blaze${blazes.length > 1 ? "s" : ""} within ${BLAZE_KEEP_OFF} blocks of ${label} (${blazes.map((b) => fmtPos(b)).join(", ")}): ` +
               "walking up to blazes in the open is how the player dies; start blaze_stand where you stand (it walls a pocket in and the blazes come to it), or pick a spot farther off",
+          );
+        }
+        // Nor up to the spawner, blazes in sight or not: from the fortress entrance 45 blocks off none are, and the
+        // drills travel_to'd beside the spawner 22 times in a day, six of them dead within five minutes (D3 12-18 07:06
+        // went to 210 60 -168, was shot down to 11 on arrival and burned there). blaze_stand tunnels in under the floor.
+        const SPAWNER_KEEP_OFF = 16;
+        const spawner = rt.kv.get<{ x: number; y: number; z: number }>(world, SPAWNER_KEY);
+        if (spawner && horizontalDistance(spawner, target) <= SPAWNER_KEEP_OFF && Math.abs(spawner.y - target.y) <= 12) {
+          throw new Error(
+            `${label} is ${Math.round(horizontalDistance(spawner, target))} blocks from the blaze spawner at ${fmtPos(spawner)}: ` +
+              "walking up to it over the open floor is where the blazes shoot the player down; start blaze_stand (it tunnels in under the floor to a walled stand by the spawner), or pick a spot farther off",
           );
         }
       }
