@@ -1347,6 +1347,63 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // A wither skeleton at the opening: shut it until the skeleton goes, then open it again. The hold strikes only
   // blazes, and a stone sword loses to a wither skeleton (D1 12-16 05:07 withered away in its pocket, shield up).
   let threatMiss = "";
+  /**
+   * Two blocks down under the stand with a block over the head, out of reach of a wither skeleton standing in the
+   * opening: D2 (12-17 23:58) could not shut it (its body in the lower cell, the upper one with nothing to hold a
+   * block) and died striking it, from health 14 to 0. Only into rock: walls all round both cells and a floor under,
+   * no lava. Undefined when it did not go down (then the shield as before); true back up once it went.
+   */
+  let sinkMiss = "";
+  const sinkOut = async (): Promise<boolean | undefined> => {
+    const f = stand.feet;
+    const down = [{ ...f, y: f.y - 1 }, { ...f, y: f.y - 2 }];
+    const floor = { ...f, y: f.y - 3 };
+    const walls = down.flatMap((c) => SIDES.map(([sx, sz]) => ({ x: c.x + sx, y: c.y, z: c.z + sz })));
+    const probes = await rt.body.blocks([...down, floor, ...walls], { tool: true });
+    const hot = probes.find((b) => DANGER.test(b.id ?? ""));
+    const open = probes.slice(3).find((b) => !solidProbe(b));
+    const no = hot ? `lava at ${fmtPos(hot)}` : !solidProbe(probes[2]) ? "no floor two blocks down" : open ? `open at ${fmtPos(open)}` : "";
+    if (no) {
+      if (no !== sinkMiss) ctx.log(`not going down under the stand from the wither skeleton: ${no}`);
+      sinkMiss = no;
+      return undefined;
+    }
+    // digCell swings again in the gaps the shield reflex leaves (it is up against the skeleton by now).
+    for (const [i, c] of down.entries()) if (!probes[i]!.air) await digCell(rt, ctx, c);
+    if (!(await waitFor(ctx, async () => Math.floor((await rt.body.self()).y) <= f.y - 2, 3000))) {
+      ctx.log(`not going down under the stand from the wither skeleton: still at y ${Math.floor((await rt.body.self()).y)} after digging`);
+      return undefined;
+    }
+    const roof = await place(f);
+    ctx.log(`a wither skeleton in the opening: went down two blocks under the stand to ${fmtPos(down[1]!)}${roof === "ok" ? " and roofed it over" : ` (no roof: ${roof.slice(0, 40)})`} until it goes`);
+    const until = Date.now() + THREAT_WAIT_S * 1000;
+    let clear = 0;
+    while (Date.now() < until && clear < 3) {
+      ctx.checkpoint();
+      await ctx.sleep(1000);
+      const close = (await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).some((m) => GUARD_MOB.test(m.type) && m.distance <= 6);
+      clear = close ? 0 : clear + 1;
+      const me = await rt.body.self();
+      if (me.food < 20 && me.health < 18) await eatBest(rt, ctx);
+    }
+    if (clear < 3) {
+      throw new JobFailure(`sealed under the stand at ${fmtPos(down[1]!)}: a wither skeleton stayed by it for ${THREAT_WAIT_S}s — stay down here; blaze_stand again later climbs back up`);
+    }
+    if (!(await rt.body.blocks([f]))[0]?.air) await digCell(rt, ctx, f);
+    await pillarBlocksAtHand(rt, ctx);
+    // The walker pillars up the shaft; by jumping and placing when it does not.
+    try {
+      await rt.body.pathTo({ x: f.x + 0.5, y: f.y, z: f.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: true, allowSwim: false });
+      await waitNavigation(rt, ctx, 12_000);
+    } catch {
+      // checked by where the player is
+    }
+    const at = await rt.body.self();
+    const back = Math.floor(at.y) >= f.y && Math.floor(at.x) === f.x && Math.floor(at.z) === f.z;
+    if (!back && !(await climbTo(rt, ctx, f))) throw new JobFailure(`could not climb back up into the stand at ${fmtPos(f)} after the wither skeleton went — blaze_stand again`);
+    ctx.log("the wither skeleton went: back up into the stand");
+    return true;
+  };
   const onThreat = async (): Promise<boolean> => {
     let shut = 0;
     const why: string[] = [];
@@ -1359,6 +1416,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       // Said once for each reason: D4 (12-17 20:47) and D1 (21:28) died to a wither skeleton in the same stand with
       // nothing in the log after "holding this spot".
       const miss = why.join(", ");
+      const sunk = await sinkOut();
+      if (sunk !== undefined) return sunk;
       if (miss !== threatMiss) ctx.log(`a wither skeleton at the opening: could not shut it (${miss}): striking it with the shield up`);
       threatMiss = miss;
       return false;

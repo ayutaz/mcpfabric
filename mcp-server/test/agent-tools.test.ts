@@ -2336,6 +2336,43 @@ test("blaze_stand says why its opening did not shut against a wither skeleton st
   }
 });
 
+test("blaze_stand goes down under the stand when a wither skeleton in the opening keeps it from shutting", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.gravity = true;
+    world.followY = true;
+    // a stand on rock: bricks from y 58 up to the floor at 63
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 58; y <= 63; y++) world.set({ x, y, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_pickaxe", 1, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    const out = await tool("blaze_stand", { maxSeconds: 40, waitSeconds: 2 });
+    assert.match(out, /a pocket here at 0 64 0 open toward the blaze/);
+    // in the opening itself (D2 12-17 23:58: could not shut it, died striking it)
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: 1.5, y: 64, z: 0.5, health: 2000 });
+    let log = "";
+    for (let i = 0; i < 10 && !/went down two blocks/.test(log); i++) {
+      await tool("job_status", { waitSeconds: 1 });
+      log = rt.jobs.running()?.log.join("\n") ?? log;
+    }
+    assert.match(log, /a wither skeleton in the opening: went down two blocks under the stand to 0 62 0 and roofed it over until it goes/, log);
+    assert.equal(Math.floor(world.player.y), 62, "down under the stand");
+    assert.ok(world.blocks.get("0,64,0"), "a block over the head");
+    // it goes: back up into the stand
+    world.mobs = world.mobs.filter((m) => m.uuid !== "w1");
+    for (let i = 0; i < 15 && !/back up into the stand/.test(log); i++) {
+      const st = await tool("job_status", { waitSeconds: 1 });
+      log = rt.jobs.running()?.log.join("\n") ?? st;
+    }
+    assert.match(log, /the wither skeleton went: back up into the stand/, log);
+    assert.equal(Math.floor(world.player.y), 64, "back in the stand");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand shuts its opening while a wither skeleton stands at it, and opens it again when it goes", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
