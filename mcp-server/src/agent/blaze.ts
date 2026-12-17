@@ -861,6 +861,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // for them to despawn): they follow and shoot; D1 burned 41 blocks out (00:50) and 21 blocks out (01:47), R2 and
   // D3 were stopped among them; not one got out.
   let holdHere = sealFirst;
+  // Walled in for a wither skeleton at arm's length: shut until it goes, then opened (see onThreat).
+  let guardShut = false;
   if (cage && !sealFirst && (opts.round ?? 1) === 1) {
     const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
     if (crowd >= HORDE_BLAZES) {
@@ -1080,6 +1082,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
       stand = pocketAt(feet, cage, (p) => probes.get(key(p)));
       ctx.log(`${err.message.split(" — ")[0]} on the way to the stand: a pocket here at ${fmtPos(feet)} instead`);
+      // Not opened toward them: D4 (12-17 12:02) walled in 4 blocks from a wither skeleton at 202 60 -163, the side
+      // toward the spawner dug open, and was killed in the pocket by it.
+      if (err instanceof PackStop && err.types.some((t) => GUARD_MOB.test(t))) guardShut = true;
     }
   }
   let at = await rt.body.self();
@@ -1213,7 +1218,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // The opening toward the cage: rock left there hides the blazes from the stand, and the stand from them.
   const gaps = [0, 1].map((h) => ({ x: stand.feet.x + stand.face[0], y: stand.feet.y + h, z: stand.feet.z + stand.face[1] }));
   // Not opened when the pocket is there to heal in: shut first, opened when healed (onLow below).
-  for (const gap of sealFirst ? [] : gaps) {
+  for (const gap of sealFirst || guardShut ? [] : gaps) {
     const [b] = await rt.body.blocks([gap], { tool: true });
     if (!b || !b.loaded || b.air || (b.height ?? 1) === 0) continue;
     if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
@@ -1236,8 +1241,17 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // while the heal dug a hole ten seconds long with a blaze five blocks away.
   const onLow = async (): Promise<boolean> => {
     let shut = 0;
-    for (const gap of gaps) if ((await place(gap)) === "ok") shut++;
-    if (shut < gaps.length) return false;
+    const why: string[] = [];
+    for (const gap of gaps) {
+      const r = await place(gap);
+      if (r === "ok") shut++;
+      else why.push(`${fmtPos(gap)}: ${r.slice(0, 60)}`);
+    }
+    // Said, not silent: D1 (12-17 12:08) went from health 9 to 0 in its stand by the spawner with no word of it.
+    if (shut < gaps.length) {
+      ctx.log(`health ${(await rt.body.self()).health.toFixed(0)}: could not close the opening (${why.join("; ")})`);
+      return false;
+    }
     const low = (await rt.body.self()).health;
     ctx.log(`health ${low.toFixed(0)}: closed the opening to heal inside`);
     const until = Date.now() + HEAL_IN_S * 1000;
@@ -1351,6 +1365,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // A pocket made to heal in is shut before the hold: D3 (12-17 10:09) walled in at health 8 from "hurt while waiting",
   // the pocket's side toward a blaze 6 blocks off left open, and burned to death in it at health 5 a few seconds on.
   if (sealFirst && !(await onLow())) ctx.log("the pocket to heal in did not shut, or no health came back in it: holding as it is");
+  else if (guardShut && !sealFirst && !(await onThreat())) ctx.log("the pocket did not shut against the wither skeleton: holding as it is");
   // In spans of SWEEP_EVERY_S, the rods swept up between them: a dropped item is gone after five minutes, and the
   // hold fetches a drop only with every blaze 8 m off, never by a spawner. D4 (12-16 10:10) held 624 s by the
   // spawner, killed 16 blazes and found 1 rod at the end; over the morning 40-odd kills by the cage kept 3 rods.

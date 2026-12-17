@@ -1688,10 +1688,14 @@ test("blaze_stand walls in instead of fighting even one wither skeleton at full 
     for (let i = 0; i < 40 && !world.calls.some((c) => c.startsWith("nav")); i++) await new Promise((r) => setTimeout(r, 25));
     const p = world.player;
     world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: p.x + 2, y: p.y, z: p.z + 1.5, health: 20 });
-    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const shut = () => /closed it until it goes|did not shut against/.test(rt.jobs.get(job.id)!.log.join("\n"));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !shut(); i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /stopped: 1 wither_skeleton within 4 blocks[^\n]*: not fighting them in the open/, log);
     assert.match(log, /on the way to the stand: a pocket here at /, log);
+    // shut before the hold, not opened toward it first (D4 12-17 12:02 was killed in its pocket by one)
+    assert.match(log, /a wither skeleton at the opening: closed it until it goes/, log);
+    assert.doesNotMatch(log, /holding this spot[\s\S]*closed it until it goes/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
