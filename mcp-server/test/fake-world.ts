@@ -77,6 +77,10 @@ export class FakeWorld implements Bridge {
   followY = false;
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
   noPathDown = false;
+  /** Breaking the block under the player drops it onto the next block down. */
+  gravity = false;
+  /** nav.pathTo finds no path at all while the player stands above this height. */
+  strandedAbove?: number;
   /** nav.pathTo finds no path to a goal more than one block above the player. */
   noPathUp = false;
   /** With noPathUp: a path that may pillar (allowPillar true) still gets there. */
@@ -262,6 +266,7 @@ export class FakeWorld implements Bridge {
         const target = { x: a.x, y: a.y, z: a.z };
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.needsDig.has(key(target)) && !a.allowDig) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.strandedAbove !== undefined && p.y > this.strandedAbove) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathUp && a.y > p.y + 1 && !(this.pillarUp && a.allowPillar === true)) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.navFail) {
@@ -481,6 +486,11 @@ export class FakeWorld implements Bridge {
         else if (id) {
           this.blocks.delete(key(a as P));
           this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y), z: Math.floor(a.z) + 0.5 });
+          if (this.gravity && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.floor(p.y) - 1) {
+            let y = Math.floor(a.y);
+            while (y > -64 && !this.blockAt({ x: a.x, y: y - 1, z: a.z } as P)) y--;
+            p.y = y;
+          }
         }
         return { started: true };
       }

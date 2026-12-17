@@ -2502,6 +2502,28 @@ test("travel_to a place far below goes down a staircase", async () => {
   }
 });
 
+test("travel_to digs straight down off a spot it finds no path from", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.strandedAbove = 70;
+    world.gravity = true;
+    for (let y = 40; y <= 89; y++) world.set({ x: 0, y, z: 0 }, "minecraft:oak_log");
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) if (x || z) for (let y = 40; y <= 63; y++) world.set({ x, y, z }, "minecraft:dirt");
+    Object.assign(world.player, { x: 0.5, y: 90, z: 0.5 });
+    world.give("minecraft:stone_axe", 1, 0).give("minecraft:cobblestone", 16, 2);
+    let out = await tool("travel_to", { x: 120, y: 64, z: 0, waitSeconds: 50 });
+    for (let k = 0; k < 10 && /\[running\]/.test(out); k++) out = await tool("job_status", { waitSeconds: 50 });
+    // R2 (12-17 15:43) stood at y 94 over ground at y 70, found no path anywhere, walked off with set_movement and died
+    assert.match(out, /dug straight down 4 blocks where it stood/);
+    assert.match(out, /\[done\][\s\S]*arrived near 120 64 0/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("travel_to digs a staircase down when the walker finds no path down", async () => {
   const h = setup();
   try {

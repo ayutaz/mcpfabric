@@ -352,7 +352,7 @@ function noRouteHint(moves: Required<NavMoves>): string {
   const off = [!moves.allowDig && "digging", !moves.allowSwim && "swimming", !moves.allowPillar && "pillaring"].filter(Boolean);
   return off.length > 0
     ? `${off.join(", ")} not allowed — allow ${off.length > 1 ? "them" : "it"}, pick another route or clear the way`
-    : "even digging, swimming and pillaring (needs cobblestone/dirt in the hotbar) found no way — pick another route";
+    : "even digging, swimming and pillaring (needs cobblestone/dirt in the hotbar) found no way — pick another route; never walk on blind with set_movement (a ledge or a tree top drops you to your death): break the block under you to go down";
 }
 
 /** Walk to `target` in segments, re-planning around obstacles. */
@@ -365,6 +365,39 @@ const CLIMB_FIRST = 16;
 const CLIMB_FAR = 96;
 /** How far to the side of the target travel_to's staircase down may wander (it spirals around the column). */
 const STAIR_RADIUS = 3;
+/** Blocks dug straight down at a time, and how many times, when no path leads off the spot the player stands on. */
+const DIG_DOWN_STEP = 4;
+const DIG_DOWN_ROUNDS = 8;
+
+/**
+ * Break the block under the feet and drop onto the next, up to `max` times, only while the landing is at most three
+ * blocks down and not a fluid. Returns how many blocks it went down.
+ */
+async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number): Promise<number> {
+  const y0 = Math.floor((await rt.body.self()).y);
+  for (let n = 0; n < max; n++) {
+    ctx.checkpoint();
+    const me = await rt.body.self();
+    const x = Math.floor(me.x);
+    const y = Math.floor(me.y);
+    const z = Math.floor(me.z);
+    const below = [1, 2, 3, 4].map((d) => ({ x, y: y - d, z }));
+    const bs = await rt.body.blocks(below, { tool: true });
+    const under = bs[0]!;
+    if (!under.loaded || under.air || (under.height ?? 1) === 0 || (under.hardness ?? 0) < 0 || /water|lava/.test(under.id ?? "")) break;
+    const land = bs.slice(1).findIndex((b) => !b.air && (b.height ?? 1) > 0);
+    if (land < 0 || !bs[land + 1]!.loaded || /water|lava|magma|powder_snow|fire/.test(bs[land + 1]!.id ?? "")) break;
+    if (under.bestSlot !== undefined) await rt.body.selectHotbar(under.bestSlot).catch(() => undefined);
+    await rt.body.lookAt(centerOf(below[0]!)).catch(() => undefined);
+    await rt.body.breakBlock(below[0]!).catch(() => undefined);
+    const fell = await waitFor(ctx, async () => Math.floor((await rt.body.self()).y) < y, Math.min(30_000, 3000 + (under.hardness ?? 1) * 6000));
+    if (!fell) {
+      await rt.body.stopBreaking().catch(() => undefined);
+      break;
+    }
+  }
+  return y0 - Math.floor((await rt.body.self()).y);
+}
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
@@ -382,6 +415,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let pillarFails = 0;
   let packFights = 0;
   let climbed = false;
+  let dugDown = 0;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
   // zombies and spiders caught the player one after another.
@@ -450,6 +484,18 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
           ctx.log(`staircase: ${head!.slice(0, 160)}${rest.length ? `\n  ${rest.join("; ").slice(0, 300)}` : ""}`);
         }
         continue;
+      }
+      // No path off the spot it stands on, the way lying lower: dig straight down a few blocks and look again. R2
+      // (12-17 15:43) stood at y 94 above ground at y 70 (on a tree it had cut, or a pillar), every travel_to and
+      // explore said "no path from" there, and it walked off with set_movement and fell to its death.
+      if (failures >= 3 && dugDown < DIG_DOWN_ROUNDS && moves.allowDig && target.y < self.y - 2) {
+        dugDown++;
+        const went = await digDownHere(rt, ctx, Math.min(DIG_DOWN_STEP, Math.floor(self.y - target.y)));
+        if (went > 0) {
+          failures = 0;
+          ctx.log(`no path from ${fmtPos(self)}: dug straight down ${went} block${went > 1 ? "s" : ""} where it stood`);
+          continue;
+        }
       }
       if (failures >= 3) {
         const up = target.y - self.y > 6 ? " (to climb out from underground, dig_up goes straight up)" : "";

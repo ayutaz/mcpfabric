@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `travel_to` that finds no path off the spot the player stands on, toward a lower target, digs straight down a few blocks at a time (only onto a landing at most three blocks down, never into a fluid) and plans again; its no-route answer warns against walking on blind with `set_movement`.
 - Agent runtime: a `blaze_stand` healing in its shut pocket with nothing left to eat bakes the wheat it carries into bread before it gives up; a heal that cannot close the opening says why.
 - Agent runtime: a `blaze_stand` pocket walled in for a wither skeleton at arm's length is shut until it goes before the hold, not dug open toward the spawner first.
 - Agent runtime: a `blaze_stand` pocket made to heal in is shut before the hold instead of being dug open toward the blaze first.
