@@ -514,6 +514,20 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       // D1 18:21 and 18:53).
       if (!(err instanceof PackStop) || packFights >= 3) throw err;
       packFights++;
+      // In the Nether, a wither skeleton or two of anything: dig in, not fight. On the walks to the blaze spawner a
+      // stone sword lost to them again and again (D1 12-18 01:27 and 01:55, R2 01:24 against three; 8 of the 24
+      // practice deaths of that night): more come from the fortress while one is fought, and each blow withers.
+      const pack = Number(/^stopped: (\d+)/.exec(err.message)?.[1] ?? 1) >= 2;
+      if (/the_nether$/.test((await rt.body.self()).dimension) && (pack || err.types.some((t) => /wither_skeleton/.test(t)))) {
+        const dug = await digInFromMobs(rt, ctx).catch(() => "");
+        if (dug && !/could not dig in/.test(dug)) {
+          ctx.log(dug.split("; eat to full")[0]!);
+          if (/still holding there/.test(dug)) throw new JobFailure(`${err.message.split(" — ")[0]}: ${dug.split("; eat to full")[0]} — stay in until it goes, then travel_to again`);
+          const up = await digUp(rt, ctx, { maxBlocks: 4, minHealth: 1 }).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+          ctx.log(`out of the hole: ${up.slice(0, 120)}`);
+          continue;
+        }
+      }
       ctx.log(`${err.types.map(shortId).join("/")} within 4 blocks: fighting before walking on`);
       ctx.log(await fight(rt, ctx, { types: err.types, radius: 6, maxSeconds: 45, minHealth }));
       continue;

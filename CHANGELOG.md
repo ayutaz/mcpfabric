@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `travel_to` in the Nether digs in with the shelter reflex from a wither skeleton or a pack that stops the walk, instead of fighting it, and digs back up once it has gone.
 - Agent runtime: `blaze_stand` waits for the fall down the shaft of its tunnel before it judges the step down, instead of giving the tunnel up mid-fall and walking on over the floor.
 - Agent runtime: `blaze_stand` says what is open, burning or close when it is hurt with its opening shut, and fills the open cells of its walls.
 - Agent runtime: `blaze_stand` goes two blocks down under the stand and roofs it over when a wither skeleton standing in the opening keeps it from shutting, where there is rock all round and no lava, and climbs back up once it goes.

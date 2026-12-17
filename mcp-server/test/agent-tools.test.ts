@@ -187,8 +187,18 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(world.calls.includes("control.startUsing") && world.calls.includes("control.stopUsing"), "raised and lowered");
     assert.ok(!world.mobs.some((m) => m.uuid === "w1"), "the wither skeleton is dead");
     world.mobs.length = 0;
-    // hurt in the Nether with a blaze shooting: stop and say to wall in
+    // in the Nether a wither skeleton on the way is dug in from, not fought (D1 12-18 01:27, 01:55; R2 01:24)
     world.player.dimension = "minecraft:the_nether";
+    world.shelterReflex = "on";
+    world.mobs.push({ uuid: "w2", type: "minecraft:wither_skeleton", x: 10.5, y: 64, z: 0.5, health: 20 });
+    const dugIn = await tool("travel_to", { x: 8, z: 0, waitSeconds: 30 });
+    assert.match(dugIn, /\[done\]/, dugIn);
+    assert.match(dugIn, /dug in at -?\d+ \d+ -?\d+ and sealed the top/, dugIn);
+    assert.doesNotMatch(dugIn, /fighting before walking on/, dugIn);
+    world.shelterReflex = "off";
+    world.mobs.length = 0;
+    await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 });
+    // hurt in the Nether with a blaze shooting: stop and say to wall in
     world.player.health = 12;
     world.mobs.push({ uuid: "b9", type: "minecraft:blaze", x: 18.5, y: 66, z: 0.5, health: 20 });
     assert.match(await tool("travel_to", { x: 30, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: health 12 with 1 blaze shooting[\s\S]*blaze_stand right here/);
