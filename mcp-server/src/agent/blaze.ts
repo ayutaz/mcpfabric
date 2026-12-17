@@ -802,7 +802,14 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
     last = Math.max(last, (await rt.body.self()).health);
     await ctx.sleep(1000);
   }
-  ctx.log(`health ${(await rt.body.self()).health.toFixed(0)} after ${seconds}s: going on`);
+  const end = (await rt.body.self()).health;
+  // Hurt in the last second of the wait: D4 (12-17 18:25) waited at health 8, was hit to 5 as the time ran out,
+  // went on in among the blazes and died.
+  if (end < last - 0.5) {
+    ctx.log(`hurt as the wait ended (health ${end.toFixed(0)}): a pocket right here, to heal inside`);
+    return true;
+  }
+  ctx.log(`health ${end.toFixed(0)} after ${seconds}s: going on`);
   return false;
 }
 

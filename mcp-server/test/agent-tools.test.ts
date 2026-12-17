@@ -1595,6 +1595,32 @@ test("blaze_stand walls in where it is when it is hurt under fire on the last st
   }
 });
 
+test("blaze_stand walls in where it is when hurt as its wait to heal runs out", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    world.player.health = 10;
+    world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 9.5, y: 66, z: 2.5, health: 20 });
+    // a fireball in the last second of the wait (D4 12-17 18:25: health 8, then 5, went on and died)
+    const hit = setTimeout(() => { world.player.health = 6; }, 600);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 1, maxSeconds: 2, minHealth: 4 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearTimeout(hit);
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /hurt as the wait ended \(health 6\): a pocket right here/, log);
+    assert.doesNotMatch(log, /going on/, log);
+    assert.ok(Math.abs(world.player.x - 0.5) < 2, `it stayed where it was: ${world.player.x}
+${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand started below its health limit walls in right where it is instead of refusing", async () => {
   const h = setup();
   try {
