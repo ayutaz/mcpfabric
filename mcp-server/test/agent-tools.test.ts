@@ -1115,6 +1115,33 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand walls its tunnel through an open gap under the floor", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // an open gap two blocks wide across the way under the floor (164 58 -155: 24 stops in the practice runs)
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /open space at 5 5\d 0: walling the tunnel through it \(\d blocks\)/, log);
+    assert.doesNotMatch(log, /tunnel stopped/, log);
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+    const level = Number(/under the floor \(y (\d+)\)/.exec(log)![1]);
+    assert.match(world.blocks.get(`5,${level - 1},0`) ?? "", /netherrack/, "a floor across the gap");
+    assert.match(world.blocks.get(`5,${level + 2},0`) ?? "", /netherrack/, "and a roof over it");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits for the fall down its shaft before it judges the step down", async () => {
   const h = setup();
   try {

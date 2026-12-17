@@ -45,6 +45,8 @@ const TUNNEL_UNDER = 5;
 /** At most this far below the tunnel's level, a player digs up to it first. */
 const TUNNEL_CLIMB_MAX = 14;
 const TUNNEL_MAX = 52;
+/** Open cells (a cave or a gap under the fortress) a tunnel walls itself through: floor, both sides and a roof each. */
+const OPEN_WALL_MAX = 12;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
 /** No sweep out of the stand with this many blazes about. */
@@ -573,6 +575,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     if (await floorAt(lid)) ctx.log(`shut the shaft over my head at ${fmtPos(lid)}`);
   }
   // Along x, then z.
+  let opened = 0;
   const steps: Pos[] = [];
   for (let x = start.x; x !== to.x; ) steps.push({ x: (x += Math.sign(to.x - x)), y: level, z: start.z });
   for (let z = start.z; z !== to.z; ) steps.push({ x: to.x, y: level, z: (z += Math.sign(to.z - z)) });
@@ -593,7 +596,23 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       // A room under the floor, roofed over: out of the blazes' sight as well (R2 12-16 15:18 started in one at
       // 215 57 -169 and stopped on its first step, at 214 57 -169).
       const roofed = floored && solidProbe(m.get(key({ ...next, y: level + 2 })));
-      if (!dug && !roofed) return stop(`at open space at ${fmtPos(next)}`);
+      if (!dug && !roofed) {
+        // Wall a tunnel through it rather than walk on over the floor: the practice runs of 12-17/18 stopped at the
+        // same open gaps under the fortress again and again (164 58 -155 24 times, 206 57 -154 14 times) and the
+        // walk on from there met wither skeletons and magma cubes (D3 04:11, D4 03:22).
+        const shell = [{ ...next, y: level - 1 }, ...walls, { ...next, y: level + 2 }];
+        let placed = 0;
+        for (const c of shell) {
+          if (opened >= OPEN_WALL_MAX) break;
+          if (solidProbe(m.get(key(c)))) continue;
+          if (!(await floorAt(c))) return stop(`at open space at ${fmtPos(next)} (could not wall ${fmtPos(c)})`);
+          placed++;
+        }
+        if (opened >= OPEN_WALL_MAX) return stop(`at open space at ${fmtPos(next)} (${OPEN_WALL_MAX} open cells walled already)`);
+        opened++;
+        if (opened === 1) ctx.log(`open space at ${fmtPos(next)}: walling the tunnel through it (${placed} blocks)`);
+        m = await probe([next, head, ...around(next)]);
+      }
     }
     if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
     // A drop beside the step: wall it at the feet first. D3 (12-17 05:01) and D2 (05:20) each fell from y 63 to 37,
