@@ -144,6 +144,21 @@ function digInWhenLow(rt: AgentRuntime, run: (ctx: JobContext) => Promise<string
   };
 }
 
+/** The lowest minHealth a fight or blaze_stand keeps in the Nether. */
+const NETHER_MIN_HEALTH = 6;
+
+/**
+ * In the Nether a fight or blaze_stand asked to go on down to health 1-5 stops at NETHER_MIN_HEALTH all the same: a
+ * blaze fireball or a wither skeleton's blow takes 5 to 8, so a lower limit is a death before the job can stop. The
+ * model asked for 1 to 3 in 62 such jobs in one day (R2 34 times); D4 (12-18 01:49 and 02:40) died in two of them.
+ */
+async function netherFloor(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<number> {
+  if (minHealth >= NETHER_MIN_HEALTH) return minHealth;
+  if (!/the_nether$/.test((await rt.body.self().catch(() => undefined))?.dimension ?? "")) return minHealth;
+  ctx.log(`minHealth ${minHealth} raised to ${NETHER_MIN_HEALTH} in the Nether: one fireball or wither skeleton blow takes 5 to 8`);
+  return NETHER_MIN_HEALTH;
+}
+
 /** Jobs that may take the player through a portal on purpose (travel_to a portal place). */
 const PORTAL_JOBS = new Set(["travel", "cast_portal"]);
 
@@ -989,8 +1004,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, (ctx) =>
-        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: args.minHealth, creepers: args.creepers, hold: args.hold, seek: args.seek }),
+      startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, async (ctx) =>
+        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), creepers: args.creepers, hold: args.hold, seek: args.seek }),
       ),
   },
   {
@@ -1005,7 +1020,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth })),
+      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth) })),
   },
   {
     name: "queue_next",

@@ -2408,6 +2408,29 @@ test("blaze_stand says why its opening did not shut against a wither skeleton st
   }
 });
 
+test("fight in the Nether keeps a health limit of 6 when asked for less", async () => {
+  const h = setup();
+  try {
+    const { world, tool, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:stone_sword", 1, 0);
+    world.player.health = 5;
+    world.mobs.push({ uuid: "mc", type: "minecraft:magma_cube", x: 8.5, y: 64, z: 0.5, health: 20 });
+    // D4 (12-18 01:49, 02:40) fought on to health 1 in the Nether and died in both
+    const out = await tool("fight", { radius: 16, minHealth: 1, maxSeconds: 10, waitSeconds: 20 }).catch((e: Error) => e.message);
+    assert.match(out, /minHealth 1 raised to 6 in the Nether/, out);
+    assert.match(out, /stopped for safety: health 5\/20 \(limit 6\)/, out);
+    // in the Overworld the limit asked for stands
+    world.player.dimension = "minecraft:overworld";
+    const there = await tool("fight", { radius: 16, minHealth: 1, maxSeconds: 10, waitSeconds: 20 }).catch((e: Error) => e.message);
+    assert.doesNotMatch(there, /raised to/, there);
+    void rt;
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand goes down under the stand when a wither skeleton in the opening keeps it from shutting", async () => {
   const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
   try {
