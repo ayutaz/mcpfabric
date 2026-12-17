@@ -579,6 +579,11 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   const steps: Pos[] = [];
   for (let x = start.x; x !== to.x; ) steps.push({ x: (x += Math.sign(to.x - x)), y: level, z: start.z });
   for (let z = start.z; z !== to.z; ) steps.push({ x: to.x, y: level, z: (z += Math.sign(to.z - z)) });
+  // Under the floor where the player stands (thinOut): a shaft a column or two over, for the floor under it, is that
+  // already. The step back to the spot itself, which has no floor, was never taken: "the step to 159 58 -155 ended at
+  // 161.0 60.0 -153.6" over 120 times in the drills of 12-17/18, out of the shaft and back up on the corridor, where the
+  // player then waited among the wither skeletons (D4 12-18 06:59).
+  if (opts.stayUnder && steps.length <= 2 && (start.x !== to.x || start.z !== to.z)) steps.length = 0;
   for (const next of steps) {
     ctx.checkpoint();
     const head = { ...next, y: level + 1 };

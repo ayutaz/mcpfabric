@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` waiting under the floor where it stands stays in its shaft when that went down a column or two over for a floor, instead of stepping back toward the open spot and out onto the corridor.
 - Agent runtime: `travel_to` in the Nether refuses a target within 16 blocks of the blaze spawner it knows, blazes in sight or not, and points to `blaze_stand`.
 - Agent runtime: `collect_blocks` with no logs in sight no longer walks to an ocean chunk the map counted logs in (a shipwreck on the sea floor), only to chunks where trees can stand.
 - Agent runtime: `blaze_stand` hurt in its shut stand with nothing else to eat counts hay bales as wheat and bakes bread from them.
