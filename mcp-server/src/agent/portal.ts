@@ -383,6 +383,51 @@ async function refillLava(rt: AgentRuntime, ctx: JobContext, site: Site, guard: 
   throw new JobFailure("could not fill the bucket with lava (no source within reach)");
 }
 
+/** How far cast_portal looks for water to fill an empty bucket with. */
+export const WATER_FILL_RADIUS = 24;
+
+/**
+ * Fill an empty bucket at the nearest water source in sight: R2 (12-19 03:29) stood by a pond with two empty
+ * buckets for seven minutes of daylight trying to scoop it by hand and never did; cast_portal only said
+ * "missing: a water bucket".
+ */
+async function fillWater(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const isWater = (b: BlockProbe | undefined) => b?.id === WATER && (!b.state || /level=0\b/.test(b.state));
+  const tried = new Set<string>();
+  for (let attempt = 0; attempt < 6; attempt++) {
+    ctx.checkpoint();
+    const self = await vitals(rt, 6);
+    const { scan } = await rt.observe({ radius: 2, find: [WATER], findLimit: 128 });
+    const found = (scan.found ?? []).filter((b) => distance(b, self) <= WATER_FILL_RADIUS && !tried.has(k(b)));
+    const probes = found.length ? await rt.body.blocks(found) : [];
+    const sources = probes.filter(isWater);
+    const above = sources.length ? await rt.body.blocks(sources.map((s) => ({ x: s.x, y: s.y + 1, z: s.z }))) : [];
+    const open = sources.filter((_, i) => above[i]?.air === true).sort((p, q) => distance(p, self) - distance(q, self));
+    const src = open[0];
+    if (!src) throw new JobFailure(`missing: a water bucket, and no still water in sight within ${WATER_FILL_RADIUS} blocks to fill the empty bucket at (find a pond, a river or the sea and run cast_portal again there)`);
+    tried.add(k(src));
+    ctx.progress(`filling a bucket with water at ${fmtPos(src)}`);
+    const top = { x: src.x + 0.5, y: src.y + 0.85, z: src.z + 0.5 };
+    if (distance(eyeOf(self), top) > 4) {
+      for (const spot of (await dipSpots(rt, src, self)).slice(0, 3)) {
+        try {
+          await rt.body.pathTo(spot, { reachRadius: 0.6, timeoutSeconds: 30, allowDig: true, allowPillar: true, allowSwim: false });
+          await waitNavigation(rt, ctx, 35_000);
+        } catch (err) {
+          if (!isNotFound(err)) throw err;
+        }
+        if (distance(eyeOf(await rt.body.self()), top) <= 4.3) break;
+      }
+    }
+    if (distance(eyeOf(await rt.body.self()), top) > 4.5) continue;
+    await holdItem(rt, BUCKET);
+    await rt.body.lookAt(top);
+    await rt.body.useItem();
+    if (await waitFor(ctx, async () => ((await rt.body.itemCounts())[WATER_BUCKET] ?? 0) > 0, 1500)) return `filled a bucket with water at ${fmtPos(src)}`;
+  }
+  throw new JobFailure("missing: a water bucket, and could not fill one at the water in sight (no still water within reach)");
+}
+
 /**
  * Put back every missing wall on the pool side of the frame (a = +1, both rows of every frame cell). The
  * walker digs through them on the way to refill the bucket, since the pool lies behind the frame; in the
@@ -610,7 +655,12 @@ export async function castPortal(rt: AgentRuntime, ctx: JobContext, opts: Portal
   const world = await rt.world();
   const { self, at } = await rt.here();
   if (at.dim !== "minecraft:overworld") throw new JobFailure("cast the portal in the Overworld");
-  const counts = await rt.body.itemCounts();
+  let counts = await rt.body.itemCounts();
+  // Two empty buckets (or one and lava): fill one with water here first.
+  if (!counts[WATER_BUCKET] && (counts[BUCKET] ?? 0) >= (counts[LAVA_BUCKET] ? 1 : 2) && counts[FLINT] && moldCount(counts) >= 12) {
+    ctx.log(await fillWater(rt, ctx));
+    counts = await rt.body.itemCounts();
+  }
   const missing: string[] = [];
   if (!counts[WATER_BUCKET]) missing.push("a water bucket");
   if (!counts[LAVA_BUCKET] && !counts[BUCKET]) missing.push("a second bucket (empty or with lava)");

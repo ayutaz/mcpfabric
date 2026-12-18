@@ -359,6 +359,17 @@ export class FakeWorld implements Bridge {
           this.slots.delete(p.selected);
           return { target: "air", result: "SUCCESS" };
         }
+        if (inHand?.id === "minecraft:bucket") {
+          // Still water within reach: the bucket takes it (the fake world has no ray; any source near will do).
+          const src = [...this.blocks].map(([k, id]) => ({ id, pos: k.split(",").map(Number) as [number, number, number] }))
+            .find((b) => b.id === "minecraft:water[level=0]" && Math.hypot(b.pos[0] + 0.5 - p.x, b.pos[1] + 0.5 - (p.y + 1.62), b.pos[2] + 0.5 - p.z) < 4.5);
+          if (src) {
+            this.blocks.delete(key({ x: src.pos[0], y: src.pos[1], z: src.pos[2] }));
+            this.removeItem("minecraft:bucket", 1);
+            this.give("minecraft:water_bucket", 1);
+            return { target: "block", result: "SUCCESS" };
+          }
+        }
         if (inHand?.id === "minecraft:ender_eye" && this.stronghold && /overworld$/.test(p.dimension)) {
           this.removeItem("minecraft:ender_eye", 1);
           const d = Math.hypot(this.stronghold.x - p.x, this.stronghold.z - p.z);

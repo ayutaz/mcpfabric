@@ -3337,6 +3337,24 @@ test("a far walk from underground to a target deep down climbs out first too", a
   }
 });
 
+test("cast_portal fills an empty bucket at still water in sight before it looks for lava", async () => {
+  // R2 12-19 03:29: seven minutes by a pond with two empty buckets, scooping by hand, and never a water bucket
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.set({ x: 3, y: 63, z: 0 }, "minecraft:water[level=0]");
+    world.give("minecraft:bucket", 2, 1).give("minecraft:flint_and_steel", 1, 2).give("minecraft:cobblestone", 64, 3);
+    const out = await tool("cast_portal", { searchRadius: 0, waitSeconds: 30 });
+    assert.match(out, /filled a bucket with water at 3 63 0/);
+    assert.match(out, /\[failed\][\s\S]*no lava source in sight/);
+    assert.equal(world.count("minecraft:water_bucket"), 1);
+    assert.equal(world.count("minecraft:bucket"), 1);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a crafting table that lands off the cell aimed at is found, not taken for missing", async () => {
   // 12-11 to 12-19: "no crafting_table in inventory" with the table just placed beside the player, a dozen times
   const h = setup();
