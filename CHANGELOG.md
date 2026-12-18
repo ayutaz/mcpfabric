@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` does not wait in the open to heal before walking in with a hostile other than a blaze within 6 blocks (or one coming that near); it walls in where it is instead.
 - Agent runtime: `blaze_stand` still losing health in its shut stand at health 8 or less, with nothing open or burning, goes two blocks down under the stand, roofs it over and heals there.
 - Agent runtime: `fight`'s search legs (`seek`) keep to land and do not swim; a leg that needs a swim ends and the next one turns.
 - Agent runtime: `blaze_stand`'s tunnel reads the floor again a moment after digging a cell, when floating gravel set off by the dig has gone, not at once.

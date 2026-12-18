@@ -2408,6 +2408,29 @@ test("blaze_stand eats and waits for health 16 before it walks in among the blaz
   }
 });
 
+test("blaze_stand does not wait to heal in the open beside a wither skeleton", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 12; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 8, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:cooked_beef", 3, 3);
+    world.player.health = 13;
+    world.player.food = 14;
+    // D3 (12-18 09:49): a skeleton on it and a wither skeleton 2 m off as it began to wait
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: -1.5, y: 64, z: 2.5, health: 20 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /health 13 with wither_skeleton 2\.\dm: no waiting in the open, a pocket right here/, log);
+    assert.doesNotMatch(log, /eating and waiting for 16/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand closes its opening to heal inside when hurt, then opens it again", async () => {
   const h = setup();
   try {

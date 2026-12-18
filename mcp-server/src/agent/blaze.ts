@@ -49,6 +49,8 @@ const TUNNEL_MAX = 52;
 const OPEN_WALL_MAX = 12;
 /** Health at which a hurt player in a shut stand with nothing open goes down under it to heal. */
 const SINK_AT = 8;
+/** No waiting to heal in the open with a hostile other than a blaze this near (blocks). */
+const HEAL_CLEAR = 6;
 /** How long after digging a tunnel cell its floor is read again (ms): falling blocks take a few ticks to go. */
 const FLOOR_SETTLE_MS = 400;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
@@ -831,6 +833,14 @@ async function climbTo(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<bool
 async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Promise<boolean> {
   let me = await rt.body.self();
   if (me.health >= START_HEALTH) return false;
+  // Not in the open beside something that hits: 24 of 171 such waits in the drills of 12-17/18 ended dead within 90 s,
+  // D3 (12-18 09:49) at health 13 with a skeleton on it and a wither skeleton 2 m off.
+  const near = async () => (await rt.body.entities(HEAL_CLEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/blaze$/.test(m.type));
+  const close = await near();
+  if (close.length) {
+    ctx.log(`health ${me.health.toFixed(0)} with ${close.map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`).join(", ")}: no waiting in the open, a pocket right here`);
+    return true;
+  }
   ctx.log(`health ${me.health.toFixed(0)}: eating and waiting for ${START_HEALTH} before walking in among the blazes`);
   ctx.progress(`healing to ${START_HEALTH} first`);
   const until = Date.now() + seconds * 1000;
@@ -841,6 +851,11 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
     if (me.health >= START_HEALTH) return false;
     if (me.health < last - 0.5) {
       ctx.log(`hurt while waiting (health ${me.health.toFixed(0)}): a pocket right here, to heal inside`);
+      return true;
+    }
+    const came = await near();
+    if (came.length) {
+      ctx.log(`${came.map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`).join(", ")} came up while waiting: a pocket right here, to heal inside`);
       return true;
     }
     if (me.food < 20) await eatBest(rt, ctx).catch(() => undefined);
