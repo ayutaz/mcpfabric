@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `sleep_in_bed` finds a bed within 4 blocks that the scan left out (one the player stands on, or with no face in view), instead of failing "no bed within 24 blocks" at the player's own bed.
 - `cast_portal` fills an empty bucket at still water in sight (within 24 blocks) when it has no water bucket, instead of failing "missing: a water bucket".
 - The world map keeps the lava it saw in a chunk when a later scan, from where the pool is out of sight, does not see it; before, the one pool the map knew could be gone again within the hour.
 - Placing a crafting table (or another block a job sets down beside the player) that lands in a cell other than the one aimed at is now found where it went, instead of failing the next try with "no crafting_table in inventory".

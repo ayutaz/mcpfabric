@@ -79,6 +79,8 @@ export class FakeWorld implements Bridge {
   followY = false;
   /** Blocks placed land this far from the cell aimed at (as when the game takes another face of the block). */
   placeShift: P = { x: 0, y: 0, z: 0 };
+  /** Beds left out of the scan's places, as the sight scan leaves out a bed with no face in view. */
+  hiddenPois = false;
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
   noPathDown = false;
   /** interact.placeAt answers "Pass[]" for the first n clicks on these cells (the guard's sword raised in between). */
@@ -225,7 +227,7 @@ export class FakeWorld implements Bridge {
           const [x, y, z] = k.split(",").map(Number) as [number, number, number];
           if (!inArea(x, z)) continue;
           const base = id.replace(/\[.*$/, "");
-          if (POI.test(base)) pois.push({ id: base, x, y, z, ...(/chest|barrel/.test(base) ? { container: true } : {}) });
+          if (POI.test(base) && !(this.hiddenPois && /_bed$/.test(base))) pois.push({ id: base, x, y, z, ...(/chest|barrel/.test(base) ? { container: true } : {}) });
           if (find.includes(base) && (!this.lineOfSight || this.exposed({ x, y, z }))) found.push({ id: base, x, y, z, exposed: this.exposed({ x, y, z }) });
         }
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found, ...(this.lineOfSight ? { lineOfSight: true, sightRange: 48 } : {}) };

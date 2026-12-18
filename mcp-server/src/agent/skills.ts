@@ -2965,6 +2965,15 @@ export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepO
   let bed: (Pos & { id: string }) | undefined = scan.pois
     .filter((p) => BED.test(p.id) && distance(p, self0) <= 24)
     .sort((a, b) => distance(a, self0) - distance(b, self0))[0];
+  if (!bed) {
+    // The scan lists only beds with a face in sight: one the player stands on or beside under a wall is left out.
+    // R2 (12-18 and 12-19) walked to its own bed at the respawn point and failed "no bed within 24 blocks" seven times.
+    const fx = Math.floor(self0.x), fy = Math.floor(self0.y), fz = Math.floor(self0.z);
+    const near = [...(await probeAll(rt, box({ x: fx - 4, y: fy - 2, z: fz - 4 }, { x: fx + 4, y: fy + 2, z: fz + 4 }))).values()]
+      .filter((b) => BED.test(b.id ?? "") && /part=head/.test(b.state ?? "part=head"))
+      .sort((a, b) => distance(a, self0) - distance(b, self0))[0];
+    if (near) bed = { x: near.x, y: near.y, z: near.z, id: near.id! };
+  }
   if (bed) {
     ctx.log(`using the ${shortId(bed.id)} at ${fmtPos(bed)}`);
   } else {

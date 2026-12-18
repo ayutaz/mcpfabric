@@ -3337,6 +3337,23 @@ test("a far walk from underground to a target deep down climbs out first too", a
   }
 });
 
+test("sleep_in_bed finds a bed beside the player that the scan left out", async () => {
+  // R2 12-18 and 12-19: at its own respawn bed, "no bed within 24 blocks" seven times
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.hiddenPois = true;
+    world.set({ x: 2, y: 64, z: 0 }, "minecraft:white_bed[part=foot,facing=east]");
+    world.set({ x: 3, y: 64, z: 0 }, "minecraft:white_bed[part=head,facing=east]");
+    const out = await tool("sleep_in_bed", { waitSeconds: 30 });
+    assert.match(out, /using the white_bed at 3 64 0/);
+    assert.doesNotMatch(out, /no bed within 24 blocks/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("cast_portal fills an empty bucket at still water in sight before it looks for lava", async () => {
   // R2 12-19 03:29: seven minutes by a pond with two empty buckets, scooping by hand, and never a water bucket
   const h = setup();
