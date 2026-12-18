@@ -1169,7 +1169,21 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`off the pocket by a step: building it here at ${fmtPos(off)} instead`);
     at = await rt.body.self();
   }
-  if (Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.abs(Math.floor(at.y) - stand.feet.y) > 0) {
+  // On the edge of the stand, or a cell beside it: step on to its middle. The walk there ends on a fraction of a block
+  // short as often as not, and the job failed "did not reach the stand at 209 63 -164 (at 209 63 -164)" (rounded):
+  // over 30 times in the drills of 12-17/18; D4 (12-18 11:51) started it again and was dead 4 s later.
+  const offStand = () => Math.floor(at.x) !== stand.feet.x || Math.floor(at.z) !== stand.feet.z || Math.floor(at.y) !== stand.feet.y;
+  if (offStand() && Math.abs(at.x - (stand.feet.x + 0.5)) <= 1.6 && Math.abs(at.z - (stand.feet.z + 0.5)) <= 1.6 && Math.abs(Math.floor(at.y) - stand.feet.y) <= 1) {
+    try {
+      await rt.body.pathTo({ x: stand.feet.x + 0.5, y: stand.feet.y, z: stand.feet.z + 0.5 }, { reachRadius: 0.3, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
+      await waitNavigation(rt, ctx, 6000);
+    } catch {
+      // judged below
+    }
+    at = await rt.body.self();
+    if (!offStand()) ctx.log(`stepped on to the middle of the stand at ${fmtPos(stand.feet)}`);
+  }
+  if (offStand()) {
     throw new JobFailure(`did not reach the stand at ${fmtPos(stand.feet)} (at ${fmtPos(at)}): a blaze or the path stopped it; start blaze_stand again`);
   }
   // Off the middle of the cell, the player's hitbox reaches into a side cell and the game refuses a block there
