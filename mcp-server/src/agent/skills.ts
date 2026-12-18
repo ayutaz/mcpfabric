@@ -2585,7 +2585,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           const to = { ...flat, y: Math.max(Math.round(here.y), surfaceAt({ ...flat, y: 0 }) ?? -999) };
           ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: searching toward ${fmtPos(to)} (leg ${legs}/${opts.seek})`);
           try {
-            await travel(rt, ctx, to, { reach: 12, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            // On land only: R2 (12-18 08:13 and 09:23) swam on such legs by the coast, bare-handed, and drowned
+            // killed it from full health; a leg that needs a swim ends there and the next turns.
+            await travel(rt, ctx, to, { reach: 12, allowSwim: false, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
           } catch (err) {
             if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
             ctx.log(`leg ${legs} toward ${fmtPos(to)}: ${err.message.slice(0, 120)}`);

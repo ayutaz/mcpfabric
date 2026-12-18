@@ -3100,6 +3100,20 @@ test("a hunt started underground climbs out before searching", async () => {
   }
 });
 
+test("a hunt's search legs do not swim", async () => {
+  const h = setup(new FakeWorld({ radius: 200 }));
+  try {
+    const { world, tool } = h;
+    await tool("fight", { types: ["cow"], radius: 8, seek: 2, maxSeconds: 30, waitSeconds: 40 });
+    const legs = world.paths.filter((q) => (q as { reachRadius?: number }).reachRadius === undefined || (q as { reachRadius?: number }).reachRadius! >= 2);
+    assert.ok(legs.length > 0, "searched");
+    assert.ok(legs.every((q) => (q as { allowSwim?: boolean }).allowSwim === false), JSON.stringify(legs));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt for animals stops when pillagers are about", async () => {
   const h = setup();
   try {
