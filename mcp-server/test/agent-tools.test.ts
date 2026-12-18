@@ -2151,6 +2151,27 @@ test("blaze_stand leaves a rod lying while many blazes are about", async () => {
   }
 });
 
+test("blaze_stand fetches a rod beside the stand while the crowd stays by the spawner", async () => {
+  // R2 12-19 05:30-05:55: 5 kills, every rod left 3 to 5 blocks off "but 11 blazes are within 16 blocks"
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    for (let i = 0; i < 4; i++) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: -4.5 - i, y: 66, z: 0.5, health: 2000 });
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 0.5, y: 64, z: 3.5 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /4 blazes within 16 blocks, \d within 6: fetching only the 1 rod within 5 blocks of the stand/, log);
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
   const h = setup();
   try {

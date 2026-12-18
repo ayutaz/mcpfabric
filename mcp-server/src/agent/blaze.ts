@@ -57,6 +57,15 @@ const FLOOR_SETTLE_MS = 400;
 const SWEEP_EVERY_S = 120;
 /** No sweep out of the stand with this many blazes about. */
 const SWEEP_MAX_BLAZES = 3;
+/**
+ * Drops this near the stand (blocks, horizontally) are fetched with a crowd about all the same, at health
+ * SWEEP_NEAR_HEALTH or more and fewer than SWEEP_MAX_BLAZES blazes within SWEEP_CLOSE: by a working spawner the crowd
+ * never thins, and R2 (12-19 05:30-05:55) left every rod it killed for, four of them 3 to 5 blocks from the stand,
+ * "but 11 blazes are within 16 blocks", and ended a 600 s hold with 5 kills and no rod.
+ */
+const SWEEP_NEAR = 5;
+const SWEEP_NEAR_HEALTH = 16;
+const SWEEP_CLOSE = 6;
 /** A tunnel begins at least this far from the cage (horizontally), out of the blazes' cloud. */
 const TUNNEL_FROM = 7;
 /** Blazes about the spawner that send the walk in under the floor. */
@@ -390,17 +399,22 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
   // Not out among a swarm: D4 (12-16 15:52, 16:26) walked out of its pocket for a rod with 22 and 31 blazes about and
   // died within seconds, burnt once and once beaten down from 20 health by zombified piglins on the way.
   const blazes = about.filter((m) => /blaze$/.test(m.type)).length;
-  const drops = (await rt.body.entities(14, ["item"]).catch(() => [] as NearbyEntity[]))
+  let drops = (await rt.body.entities(14, ["item"]).catch(() => [] as NearbyEntity[]))
     .filter((e) => e.item?.id === "minecraft:blaze_rod" && horizontalDistance(e, feet) <= SWEEP_RADIUS && Math.abs(e.y - feet.y) <= 4)
     .sort((a, b) => horizontalDistance(a, feet) - horizontalDistance(b, feet))
     .slice(0, 4);
   if (!drops.length) return 0;
-  if (guards.length) {
-    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${guards[0]!.type.replace("minecraft:", "")} is within 10 blocks: left there`);
+  const near = drops.filter((d) => horizontalDistance(d, feet) <= SWEEP_NEAR);
+  const close = about.filter((m) => /blaze$/.test(m.type) && m.distance <= SWEEP_CLOSE).length;
+  if (blazes >= SWEEP_MAX_BLAZES && !guards.length && near.length && (await rt.body.self()).health >= SWEEP_NEAR_HEALTH && close < SWEEP_MAX_BLAZES) {
+    ctx.log(`${blazes} blazes within 16 blocks, ${close} within ${SWEEP_CLOSE}: fetching only the ${near.length} rod${near.length > 1 ? "s" : ""} within ${SWEEP_NEAR} blocks of the stand`);
+    drops = near;
+  } else if (blazes >= SWEEP_MAX_BLAZES && !guards.length) {
+    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but ${blazes} blazes are within 16 blocks: left there`);
     return 0;
   }
-  if (blazes >= SWEEP_MAX_BLAZES) {
-    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but ${blazes} blazes are within 16 blocks: left there`);
+  if (guards.length) {
+    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${guards[0]!.type.replace("minecraft:", "")} is within 10 blocks: left there`);
     return 0;
   }
   const start = await rods(rt);
