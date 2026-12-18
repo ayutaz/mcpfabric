@@ -1396,7 +1396,12 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
     if (!gone) await rt.body.stopBreaking().catch(() => undefined);
     return gone;
   };
+  // Where the item went when it left the inventory but did not show in the cell aimed at (placed against another
+  // face, or the cell read before the block arrived): the next candidate then failed "no crafting_table in inventory"
+  // with the table standing beside the player, a dozen times from 12-11 to 12-19.
+  let landed: Pos | undefined;
   const put = async (at: BlockProbe, below: BlockProbe): Promise<boolean> => {
+    const before = (await rt.body.itemCounts())[item] ?? 0;
     await holdItem(rt, item);
     await rt.body.lookAt(centerOf(below));
     await rt.body.placeBlock(below, "up");
@@ -1404,8 +1409,21 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
       const [b] = await rt.body.blocks([at]);
       return b?.id === item;
     }, 2000);
-    if (placed) ctx.log(`placed ${shortId(item)} at ${fmtPos(at)}`);
-    return placed;
+    if (placed) {
+      ctx.log(`placed ${shortId(item)} at ${fmtPos(at)}`);
+      return true;
+    }
+    if (((await rt.body.itemCounts())[item] ?? 0) < before) {
+      const near: Pos[] = [];
+      for (let dy = -2; dy <= 3; dy++) for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) near.push({ x: fx + dx, y: fy + dy, z: fz + dz });
+      const found = [...(await probeAll(rt, near)).values()].filter((b) => b.id === item).sort((a, b) => distance(a, self) - distance(b, self))[0];
+      if (found) {
+        landed = { x: found.x, y: found.y, z: found.z };
+        ctx.log(`placed ${shortId(item)} at ${fmtPos(landed)}`);
+        return true;
+      }
+    }
+    return false;
   };
   // Free cells first; then cells with grass or a flower in them (on 12-11 a village's grass left no free cell);
   // then, underground, a wall of the tunnel or stairs dug out (a 1-wide staircase has no free cell beside it).
@@ -1427,7 +1445,7 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
         if (around.some((b) => !!b.id && /water|lava|gravel|sand|concrete_powder/.test(b.id))) continue;
       }
       if (pass !== "free" && !(await clearCell(at))) continue;
-      if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
+      if (await put(at, below)) return landed ?? { x: at.x, y: at.y, z: at.z };
     }
   }
   // Down a hole whose walls are sand (a night shelter dug into a beach, 12-12: three crafts failed here in half an
@@ -1441,7 +1459,7 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
     const at = rims[i]!;
     const below = rims[i + 1]!;
     if (!at.loaded || !at.air || !ground(below)) continue;
-    if (await put(at, below)) return { x: at.x, y: at.y, z: at.z };
+    if (await put(at, below)) return landed ?? { x: at.x, y: at.y, z: at.z };
   }
   // Swimming: water all round and nothing to set it on. Step onto the nearest dry ground and try there (12-13: three
   // crafts in a minute failed in a river, and the model swam about between them).

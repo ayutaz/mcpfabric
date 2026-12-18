@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Placing a crafting table (or another block a job sets down beside the player) that lands in a cell other than the one aimed at is now found where it went, instead of failing the next try with "no crafting_table in inventory".
 - `travel_to` and a `fight` hunt no longer take the player for underground when the sky is open above it (leaves aside): the chunk map's surface height is the top of the whole chunk, and by a slope they dug up into the hill.
 - A route that cannot be found no longer advises breaking the block under the player to go down; it advises a staircase.
 - With reflexes on, `break_block` refuses the block under the player when the fall onto the ground below would kill it (`unsafe_dig_lethal`), `allowDrop` or not.

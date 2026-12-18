@@ -77,6 +77,8 @@ export class FakeWorld implements Bridge {
   biomes = new Map<string, string>();
   /** nav.pathTo puts the player at the target's height (else always on y 64). */
   followY = false;
+  /** Blocks placed land this far from the cell aimed at (as when the game takes another face of the block). */
+  placeShift: P = { x: 0, y: 0, z: 0 };
   /** nav.pathTo finds no path to a goal more than two blocks below the player. */
   noPathDown = false;
   /** interact.placeAt answers "Pass[]" for the first n clicks on these cells (the guard's sword raised in between). */
@@ -501,7 +503,7 @@ export class FakeWorld implements Bridge {
       case "interact.placeBlock": {
         const held = this.slots.get(p.selected);
         if (!held) return { result: "PASS" };
-        const target = { x: a.x, y: a.y + 1, z: a.z };
+        const target = { x: (a.x as number) + this.placeShift.x, y: (a.y as number) + 1 + this.placeShift.y, z: (a.z as number) + this.placeShift.z };
         this.blocks.set(key(target), held.id);
         this.removeItem(held.id, 1);
         return { result: "SUCCESS" };
