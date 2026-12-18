@@ -21,6 +21,8 @@ import java.util.TreeMap;
 /** A* navigation: start walking to a target, query status, stop. */
 public final class NavHandlers {
 	private static final int NODE_BUDGET = 12000;
+	/** At this health or less a walk drops two blocks at most (see {@link NavPlanner.Options#safeDrop()}). */
+	private static final float LOW_HEALTH_DROP_AT = 6.0f;
 
 	private NavHandlers() {}
 
@@ -40,8 +42,12 @@ public final class NavHandlers {
 			boolean swim = ctx.optBool("allowSwim", true);
 			int blocks = pillar ? LevelNavWorld.throwawayCount(p) : 0;
 
+			// A three-block drop is safe only when the fall starts at rest: off a jump or at a run the player lands with a
+			// point of damage, and at low health that kills (R2 12-18: four deaths by falling while walking at health 1 to
+			// 4, 15:16 to 19:46).
+			int safeDrop = p.getHealth() <= LOW_HEALTH_DROP_AT ? 2 : NavPlanner.MAX_SAFE_DROP;
 			NavPlanner planner = new NavPlanner(new LevelNavWorld(level, p),
-					new NavPlanner.Options(dig, pillar && blocks > 0, swim, blocks, NODE_BUDGET));
+					new NavPlanner.Options(dig, pillar && blocks > 0, swim, blocks, NODE_BUDGET, safeDrop));
 			List<NavPlanner.Step> path = planner.findPath(pos(start), pos(goal), reach);
 			if (path == null || path.isEmpty()) {
 				throw RpcException.notFound("No path found to target within the search budget (try a closer target"

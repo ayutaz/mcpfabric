@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Navigation drops two blocks at most when the player is at health 6 or less: a three-block drop off a jump or at a run lands with a point of fall damage.
 - `fight` with `hold` counts a struck mob that leaves the entity list as killed only when one more blow could have killed it; a blaze at full health hidden by the pocket shutting was counted as a kill.
 - `blaze_stand` no longer walks in among the blazes when its wait to heal ends still hurt with nothing to eat and the food bar under 18; it shuts a pocket where the player stands.
 - Shelter reflex: after dawn the sealed hole is kept while a monster is within 16 blocks (was 12), past a skeleton's range.

@@ -218,6 +218,22 @@ class NavPlannerTest {
 	}
 
 	@Test
+	void dropsThreeBlocksOnlyWhenTheSafeDropAllowsIt() {
+		// A 3-high step: the way down is one three-block drop.
+		Grid g = new Grid();
+		for (int x = -12; x <= 12; x++) {
+			for (int z = -12; z <= 2; z++) {
+				for (int y = 1; y <= 3; y++) g.set(x, y, z, STONE);
+			}
+		}
+		NavPos top = new NavPos(0, 4, 0);
+		NavPos below = new NavPos(0, 1, 6);
+		assertNotNull(path(g, WALK_ONLY, top, below), "three blocks are a safe drop");
+		NavPlanner.Options low = new NavPlanner.Options(false, false, false, 0, 20000, 2);
+		assertNull(path(g, low, top, below), "not at low health, where a point of fall damage kills");
+	}
+
+	@Test
 	void climbsALadder() {
 		Grid g = new Grid().wall(3, 6, NavCell.WALL);
 		for (int y = 1; y <= 6; y++) g.set(0, y, 2, NavCell.CLIMB);

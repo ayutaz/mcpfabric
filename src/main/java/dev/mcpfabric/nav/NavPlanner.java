@@ -59,8 +59,14 @@ public final class NavPlanner {
 	 * Which moves are allowed.
 	 *
 	 * @param pillarBlocks throwaway blocks available, so at most this many pillar moves per path
+	 * @param safeDrop highest drop onto ground (water and ladders aside); lower than {@link #MAX_SAFE_DROP} when one
+	 *     point of fall damage would kill
 	 */
-	public record Options(boolean dig, boolean pillar, boolean swim, int pillarBlocks, int maxNodes) {}
+	public record Options(boolean dig, boolean pillar, boolean swim, int pillarBlocks, int maxNodes, int safeDrop) {
+		public Options(boolean dig, boolean pillar, boolean swim, int pillarBlocks, int maxNodes) {
+			this(dig, pillar, swim, pillarBlocks, maxNodes, MAX_SAFE_DROP);
+		}
+	}
 
 	/**
 	 * One step of a path: where the feet end up, how, and which cells must be dug first (top
@@ -190,7 +196,7 @@ public final class NavPlanner {
 			NavCell lc = c(land);
 			if (canOccupy(land)) {
 				boolean soft = lc.kind() == NavCell.Kind.WATER || lc.kind() == NavCell.Kind.CLIMB;
-				if (d > MAX_SAFE_DROP && !soft) return;
+				if (d > Math.min(MAX_SAFE_DROP, opts.safeDrop()) && !soft) return;
 				out.add(node(cur, land, Move.FALL, List.of(), WALK + 0.3 * d + (soft && d > MAX_SAFE_DROP ? 1.0 : 0), goal, 0));
 				return;
 			}
