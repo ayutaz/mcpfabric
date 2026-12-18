@@ -1798,6 +1798,34 @@ test("a hold that douses puts out the fire a fireball left in and round its spot
   }
 });
 
+test("a hold does not count a blaze struck once and then out of sight as killed", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:netherrack");
+    world.give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 1.5, y: 64, z: 0.5, health: 20 });
+    // the opening shuts behind the blaze after one blow: gone from the entity list at 13 health (12-17/18: 79 blazes
+    // "killed" from stands, 2 rods)
+    const hide = setInterval(() => {
+      if (world.calls.includes("attack:b1")) {
+        const i = world.mobs.findIndex((m) => m.uuid === "b1");
+        if (i >= 0) world.mobs.splice(i, 1);
+      }
+    }, 20);
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["blaze"], maxSeconds: 2 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(hide);
+    const j = rt.jobs.get(job.id)!;
+    assert.ok(world.calls.includes("attack:b1"), "it was struck");
+    assert.match(String(j.result), /time limit: held [^;]*; 0 killed, 1 hit/, String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls in where it is when it is hurt under fire on the last steps to the stand", async () => {
   const h = setup();
   try {

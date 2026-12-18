@@ -2089,6 +2089,8 @@ export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string
 const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
 /** How far from the held spot a drop may lie to be fetched (blocks). */
 const HOLD_PICKUP_RADIUS = 6;
+/** A struck mob gone from sight counts as killed only at this health or less before the blow (an iron sword's critical hit is 9). */
+const KILL_HP = 9;
 /** No walk out of a hold for a drop with this many shooters within 16 blocks. */
 const HOLD_FETCH_MAX_SHOOTERS = 4;
 /** The game's attack reach check (client side, with the mod's buffer) decides; this only skips hopeless tries. */
@@ -2147,7 +2149,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let threatAt = 0;
   let doused = 0;
   let douseAt = 0;
-  const struck = new Map<string, number>(); // uuid -> when we last hit it
+  const struck = new Map<string, { at: number; hp?: number }>(); // uuid -> when we last hit it, its health last seen
   const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
@@ -2185,12 +2187,18 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       await ctx.sleep(100);
       continue;
     }
-    // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range).
-    for (const [uuid, at] of [...struck]) {
-      if (!mobs.some((m) => m.uuid === uuid)) {
-        struck.delete(uuid);
-        if (Date.now() - at < 3000) kills++;
-      } else if (Date.now() - at > 30_000) struck.delete(uuid);
+    // A mob we hit that is gone within 3 s died (a blaze that flies off keeps its uuid in range), if it was low enough
+    // for one more blow to kill: the entity list holds only what is in sight, and a blaze at full health out of sight
+    // once the opening shut was counted as killed (12-17/18: 79 "killed" from blaze stands, 2 rods).
+    for (const [uuid, s] of [...struck]) {
+      const m = mobs.find((e) => e.uuid === uuid);
+      if (m) {
+        if (m.health !== undefined) s.hp = m.health;
+        if (Date.now() - s.at > 30_000) struck.delete(uuid);
+        continue;
+      }
+      struck.delete(uuid);
+      if (Date.now() - s.at < 3000 && (s.hp === undefined || s.hp <= KILL_HP)) kills++;
     }
     if (opts.onLow && self.health <= (opts.lowAt ?? minHealth) && Date.now() - lowAt > 20_000) {
       lowAt = Date.now();
@@ -2259,7 +2267,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         if (r.ok !== false) {
           hits++;
           lastHit = Date.now();
-          struck.set(m.uuid, lastHit);
+          struck.set(m.uuid, { at: lastHit, hp: m.health });
           swung = true;
           break;
         }
