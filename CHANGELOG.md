@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The world map keeps the lava it saw in a chunk when a later scan, from where the pool is out of sight, does not see it; before, the one pool the map knew could be gone again within the hour.
 - Placing a crafting table (or another block a job sets down beside the player) that lands in a cell other than the one aimed at is now found where it went, instead of failing the next try with "no crafting_table in inventory".
 - `travel_to` and a `fight` hunt no longer take the player for underground when the sky is open above it (leaves aside): the chunk map's surface height is the top of the whole chunk, and by a slope they dug up into the hill.
 - A route that cannot be found no longer advises breaking the block under the player to go down; it advises a staircase.

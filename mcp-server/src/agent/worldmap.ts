@@ -5,6 +5,9 @@
 import { transaction, type Database } from "./db.js";
 import { shortId, type Pos } from "./format.js";
 
+/** Counts a scan that did not see them leaves as they were (things that stay put, unlike ores the player mines). */
+const KEPT_COUNTS = ["minecraft:lava"];
+
 export interface ChunkScan {
   cx: number;
   cz: number;
@@ -86,7 +89,7 @@ export class WorldMap {
 
   /** Store a scan. Returns how many chunks were seen for the first time. */
   upsert(world: string, dim: string, chunks: ChunkScan[], now: number = Date.now()): { added: number } {
-    const existing = this.db.prepare("SELECT 1 FROM chunks WHERE world = ? AND dim = ? AND cx = ? AND cz = ?");
+    const existing = this.db.prepare("SELECT counts FROM chunks WHERE world = ? AND dim = ? AND cx = ? AND cz = ?");
     const upsert = this.db.prepare(
       `INSERT INTO chunks(world, dim, cx, cz, surface_y, biome, counts, first_seen, seen_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -96,8 +99,18 @@ export class WorldMap {
     let added = 0;
     transaction(this.db, () => {
       for (const c of chunks) {
-        if (!existing.get(world, dim, c.cx, c.cz)) added++;
-        upsert.run(world, dim, c.cx, c.cz, c.y ?? null, c.biome ?? null, JSON.stringify(c.counts ?? {}), now, now);
+        const prev = existing.get(world, dim, c.cx, c.cz) as { counts: string | null } | undefined;
+        if (!prev) added++;
+        const counts = { ...(c.counts ?? {}) };
+        // Lava stays where it was: the sight scan counts only the lava in view, and a later scan from where the
+        // pool was out of sight wiped it (R2 12-19: the one pool the map knew was gone again within the hour).
+        for (const id of KEPT_COUNTS) {
+          if (counts[id] === undefined && prev?.counts) {
+            const old = (JSON.parse(prev.counts) as Record<string, number>)[id];
+            if (old) counts[id] = old;
+          }
+        }
+        upsert.run(world, dim, c.cx, c.cz, c.y ?? null, c.biome ?? null, JSON.stringify(counts), now, now);
       }
     });
     return { added };

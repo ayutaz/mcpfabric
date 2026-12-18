@@ -112,3 +112,12 @@ test("world map: frontier prefers the heading and avoids water; map renders", ()
   assert.match(text, /B base/);
   assert.match(text, /\$ rare ores/);
 });
+
+test("a scan that does not see a chunk's lava leaves it on the map, and other counts follow the scan", () => {
+  // R2 12-19: the one lava pool the map knew was wiped by a later scan from where it was out of sight
+  const map = new WorldMap(openDatabase(":memory:"));
+  map.upsert(W, "minecraft:overworld", [{ cx: 6, cz: -28, y: 70, counts: { "minecraft:lava": 12, "minecraft:iron_ore": 3 } }]);
+  map.upsert(W, "minecraft:overworld", [{ cx: 6, cz: -28, y: 70, counts: { "minecraft:coal_ore": 2 } }]);
+  assert.deepEqual(map.get(W, "minecraft:overworld", 6, -28)?.counts, { "minecraft:coal_ore": 2, "minecraft:lava": 12 });
+  assert.equal(map.findResources(W, "minecraft:overworld", ["minecraft:lava"], { x: 0, y: 64, z: 0 }).length, 1);
+});
