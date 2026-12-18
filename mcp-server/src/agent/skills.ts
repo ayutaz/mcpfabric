@@ -352,7 +352,7 @@ function noRouteHint(moves: Required<NavMoves>): string {
   const off = [!moves.allowDig && "digging", !moves.allowSwim && "swimming", !moves.allowPillar && "pillaring"].filter(Boolean);
   return off.length > 0
     ? `${off.join(", ")} not allowed — allow ${off.length > 1 ? "them" : "it"}, pick another route or clear the way`
-    : "even digging, swimming and pillaring (needs cobblestone/dirt in the hotbar) found no way — pick another route; never walk on blind with set_movement (a ledge or a tree top drops you to your death): break the block under you to go down";
+    : "even digging, swimming and pillaring (needs cobblestone/dirt in the hotbar) found no way — pick another route; never walk on blind with set_movement (a ledge or a tree top drops you to your death): to go down, dig a staircase (one block ahead and one down at a time; never the block under you over a drop)";
 }
 
 /** Walk to `target` in segments, re-planning around obstacles. */

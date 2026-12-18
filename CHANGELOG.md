@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- A route that cannot be found no longer advises breaking the block under the player to go down; it advises a staircase.
 - With reflexes on, `break_block` refuses the block under the player when the fall onto the ground below would kill it (`unsafe_dig_lethal`), `allowDrop` or not.
 - `cast_portal` with no lava in sight names the lava the chunk map saw before, nearest first, instead of only "go where you can see lava".
 - Line-of-sight scans count the lava surfaces the player can see (lava with air above it) in the chunk map, so lava seen once can be found again (`recall`); before, the map held logs and ores only.
