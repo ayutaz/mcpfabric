@@ -17,6 +17,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -68,6 +69,15 @@ public final class InteractHandlers {
 						throw new RpcException("unsafe_dig_fluid", "Breaking the block under the player at " + pos.toShortString()
 								+ " would open it to water or lava next to it (the player drops into the fluid). Dig down"
 								+ " somewhere dry, or pass allowFluid:true to break it anyway.");
+					}
+					int fall = McpFabric.config().reflexes ? lethalFall(p, pos) : 0;
+					if (fall > 0) {
+						// allowDrop does not cover this: R2 (12-18 22:45) broke the block under it at y 121 with
+						// allowDrop:true from a script, fell 34 blocks and died at full health.
+						throw new RpcException("unsafe_dig_lethal", "Breaking the block under the player at " + pos.toShortString()
+								+ " drops the player " + fall + " blocks onto ground, which kills at "
+								+ Math.round(p.getHealth()) + " health. Climb down as a staircase (one step forward and one"
+								+ " down), or travel_to a spot below.");
 					}
 					if (McpFabric.config().reflexes && !allowDrop && dropsIntoOpening(p, pos)) {
 						throw new RpcException("unsafe_dig_drop", "Breaking the block under the player at " + pos.toShortString()
@@ -388,6 +398,30 @@ public final class InteractHandlers {
 		Level level = p.level();
 		BlockPos below = pos.below();
 		return level.getBlockState(below).getCollisionShape(level, below).isEmpty();
+	}
+
+	/** How far below a lethal fall reaches: farther is reported as this. */
+	private static final int LETHAL_SCAN = 64;
+
+	/**
+	 * The fall in blocks when breaking the block under the player drops it onto ground that kills it (damage is the
+	 * fall less 3, against the health), else 0. Water or a ladder at the bottom breaks the fall.
+	 */
+	static int lethalFall(LocalPlayer p, BlockPos pos) {
+		BlockPos feet = p.blockPosition();
+		if (pos.getX() != feet.getX() || pos.getZ() != feet.getZ() || pos.getY() != feet.getY() - 1) {
+			return 0;
+		}
+		Level level = p.level();
+		BlockPos.MutableBlockPos m = pos.mutable();
+		int fall = 1; // the broken block itself
+		for (int i = 0; i < LETHAL_SCAN; i++) {
+			m.move(Direction.DOWN);
+			if (!level.getFluidState(m).isEmpty() || level.getBlockState(m).is(BlockTags.CLIMBABLE)) return 0;
+			if (!level.getBlockState(m).getCollisionShape(level, m).isEmpty()) break;
+			fall++;
+		}
+		return fall - 3 >= p.getHealth() ? fall : 0;
 	}
 
 	static boolean floodsFromBelow(LocalPlayer p, BlockPos pos) {
