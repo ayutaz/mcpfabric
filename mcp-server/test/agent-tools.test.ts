@@ -3337,6 +3337,26 @@ test("a far walk from underground to a target deep down climbs out first too", a
   }
 });
 
+test("a long walk under open sky below a hill in the same chunk does not climb out", async () => {
+  // R2 12-19 00:25: by a village under a slope the chunk's surface was 20 blocks up; it dug up into the hill
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.followY = true;
+    world.set({ x: 0, y: 64, z: 0 }, "minecraft:stone");
+    world.player.y = 65; // on open ground; the chunk's surface (a hill) is 20 blocks higher
+    world.give("minecraft:iron_pickaxe", 1, 0);
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 0, cz: 0, y: 85 }, { cx: 6, cz: 0, y: 85 }]);
+    const out = await tool("travel_to", { x: 100, y: 65, z: 0, waitSeconds: 1 });
+    await new Promise((r) => setTimeout(r, 1500));
+    const st = await tool("job_status", { waitSeconds: 0 });
+    assert.doesNotMatch(out + st, /climbing out first/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a long walk started underground climbs out first", async () => {
   const h = setup();
   try {

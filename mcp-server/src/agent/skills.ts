@@ -429,7 +429,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     // Also toward a target deep down but far off (the portal R2 cast at y -52, 700 blocks away): walk the surface to
     // above it, and the staircase near the end takes the player down.
     const far = horizontalDistance(first, target) > CLIMB_FAR;
-    if (here != null && first.y < here - 8 && (far || there == null || target.y >= there - 8)) {
+    if (here != null && first.y < here - 8 && (far || there == null || target.y >= there - 8) && !(await openToSky(rt, first, here))) {
       ctx.log(`underground (y ${Math.floor(first.y)}, surface about y ${here}) with ${fmtDistance(horizontalDistance(first, target))} to go: climbing out first`);
       try {
         ctx.log(await digUp(rt, ctx, { minHealth }));
@@ -1767,6 +1767,26 @@ export async function probeAll(rt: AgentRuntime, positions: Pos[]): Promise<Map<
   return out;
 }
 
+/**
+ * Whether nothing solid but leaves stands over the player up to `top` (the map's surface height for the chunk): then
+ * the player is on the surface, below a hill or a tree in the same chunk, not underground. The chunk's surface height
+ * is the top of the whole chunk: by a village under a slope R2 (12-18 21:19 and 12-19 00:25) was taken to be 20 blocks
+ * underground on open ground, dug up into the hill, and was hurt and killed on the way.
+ */
+export async function openToSky(rt: AgentRuntime, at: Pos, top: number): Promise<boolean> {
+  const x = Math.floor(at.x);
+  const z = Math.floor(at.z);
+  const from = Math.floor(at.y) + 2;
+  const to = Math.min(Math.max(from, Math.floor(top) + 2), from + 48);
+  const cells: Pos[] = [];
+  for (let y = from; y <= to; y++) cells.push({ x, y, z });
+  for (const b of (await probeAll(rt, cells)).values()) {
+    if (!b.loaded) return false;
+    if (!b.air && (b.height ?? 1) > 0 && !/leaves$/.test(b.id ?? "")) return false;
+  }
+  return true;
+}
+
 export function box(from: Pos, to: Pos): Pos[] {
   const out: Pos[] = [];
   for (let y = from.y; y <= to.y; y++) for (let x = from.x; x <= to.x; x++) for (let z = from.z; z <= to.z; z++) out.push({ x, y, z });
@@ -2560,7 +2580,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             return rt.map.get(world, here.dimension, cx, cz)?.y ?? undefined;
           };
           const top = surfaceAt(here);
-          if (types.every((t) => ANIMAL.test(t)) && top != null && here.y < top - 6) {
+          if (types.every((t) => ANIMAL.test(t)) && top != null && here.y < top - 6 && !(await openToSky(rt, here, top))) {
             ctx.log(`underground (y ${Math.floor(here.y)}, surface about y ${top}): climbing out before searching`);
             try {
               ctx.log(await digUp(rt, ctx, { minHealth }));
