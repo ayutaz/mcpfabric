@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Line-of-sight scans count the lava surfaces the player can see (lava with air above it) in the chunk map, so lava seen once can be found again (`recall`); before, the map held logs and ores only.
 - `explore_next` searches 64 and then 128 chunks out when nothing within 32 is unexplored, instead of answering "no frontier" around a well-mapped base.
 - Navigation drops two blocks at most when the player is at health 6 or less: a three-block drop off a jump or at a run lands with a point of fall damage.
 - `fight` with `hold` counts a struck mob that leaves the entity list as killed only when one more blow could have killed it; a blaze at full health hidden by the pocket shutting was counted as a kill.

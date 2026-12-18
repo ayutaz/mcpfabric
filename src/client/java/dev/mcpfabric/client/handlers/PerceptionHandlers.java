@@ -195,6 +195,15 @@ public final class PerceptionHandlers {
 		return !state.is(BlockTags.LOGS) && countable(state);
 	}
 
+	/**
+	 * Lava is counted in line-of-sight scans only, and only a block with air above it that the player can see (the
+	 * top of a pool or a fall), so the map remembers where lava was seen. A portal is cast next to lava, and with no
+	 * lava in the map the agent searched for it by guess: R2 (12-18) had 12856 chunks mapped and no lava in any.
+	 */
+	private static boolean lava(BlockState state) {
+		return state.is(Blocks.LAVA);
+	}
+
 	/** Line-of-sight mode ({@code visionLineOfSight}): the eye and how far it sees. */
 	private record Sight(Vec3 eye, double range) {
 		/** Whether a 16×16×16 section can hold anything within sight. */
@@ -277,9 +286,10 @@ public final class PerceptionHandlers {
 				});
 				boolean inSight = sight == null || sight.reaches(cx * 16, baseY, cz * 16);
 				boolean hasOre = sight != null && inSight && section.maybeHas(PerceptionHandlers::ore);
+				boolean hasLava = sight != null && inSight && section.maybeHas(PerceptionHandlers::lava);
 				boolean hasPoi = inSight && pois.size() < MAX_POIS && section.maybeHas(PerceptionHandlers::poiBlock);
 				boolean hasWanted = inSight && searchChunk && section.maybeHas(wanted);
-				if (!hasPoi && !hasWanted && !hasOre) continue;
+				if (!hasPoi && !hasWanted && !hasOre && !hasLava) continue;
 				BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
 				for (int y = 0; y < 16; y++) {
 					for (int z = 0; z < 16; z++) {
@@ -289,6 +299,9 @@ public final class PerceptionHandlers {
 							m.set(cx * 16 + x, baseY + y, cz * 16 + z);
 							if (hasOre && ore(state) && visible(level, player, sight, m)) {
 								counts.merge(blockId(state.getBlock()), 1, Integer::sum);
+							}
+							if (hasLava && lava(state) && level.getBlockState(m.above()).isAir() && visible(level, player, sight, m)) {
+								counts.merge("minecraft:lava", 1, Integer::sum);
 							}
 							if (hasPoi && pois.size() < MAX_POIS && poiBlock(state) && (sight == null || visible(level, player, sight, m))) {
 								pois.add(poi(blockId(state), m, false));
