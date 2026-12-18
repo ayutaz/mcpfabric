@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Shelter reflex: after dawn the sealed hole is kept while a monster is within 16 blocks (was 12), past a skeleton's range.
 - Agent runtime: `blaze_stand` whose walk ends on the edge of its stand or a cell beside it steps on to the middle of it instead of failing "did not reach the stand".
 - Agent runtime: bread baked in `blaze_stand` stays in the stand: `craft` with `stay` opens no wall for the crafting table, walks to no table out of reach and leaves the table it placed instead of walking out to pick it up.
 - Agent runtime: `blaze_stand` does not wait in the open to heal before walking in with a hostile other than a blaze within 6 blocks (or one coming that near); it walls in where it is instead.

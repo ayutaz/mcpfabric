@@ -86,8 +86,12 @@ final class ShelterReflex {
 	private static final int HOLD_TICKS = 16_000;
 	/** Monsters this close to a candidate site push it to the back of the list. */
 	private static final double SITE_ENEMY_RADIUS = 6;
-	/** After dawn the shelter is kept while a monster is this close. */
-	private static final double DAWN_ENEMY_RADIUS = 12;
+	/**
+	 * After dawn the shelter is kept while a monster is this close. A skeleton shoots from about 15 blocks: at 12,
+	 * one 13 blocks off let the hold end, and the player at health 6 was shot dead walking off (R2 12-18 12:35;
+	 * seven deaths to mobs within three minutes of dawn since 12-15).
+	 */
+	private static final double DAWN_ENEMY_RADIUS = 16;
 	/** Ticks at the bottom for the dug blocks to be picked up before sealing. */
 	private static final int PICKUP_TICKS = 15;
 	/** Hurt in the sealed hole and down to this health, the reflex lets the model act. */
