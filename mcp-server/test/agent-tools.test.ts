@@ -610,7 +610,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.count("minecraft:arrow"), 6);
     assert.ok(world.looks.every((l) => l.y > 64), "aimed upwards, above the target line");
   },
-  cast_portal: async ({ world, tool }) => {
+  cast_portal: async ({ world, rt, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):
     // here only the checks before anything is touched.
     world.player.dimension = "minecraft:the_nether";
@@ -625,6 +625,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // No lava near: it looks as far as the sight scan reaches before giving up, and says where to go.
     assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 128 blocks: go where you can see lava/);
     assert.match(await tool("cast_portal", { searchRadius: 0, waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 32 blocks: stand where/);
+    // Lava a scan saw before, out of sight now: the failure says where instead of "go where you can see lava".
+    rt.map.upsert(await rt.world(), "minecraft:overworld", [{ cx: 20, cz: 0, y: 70, biome: "minecraft:plains", counts: { "minecraft:lava": 6 } }]);
+    assert.match(await tool("cast_portal", { waitSeconds: 30 }), /\[failed\][\s\S]*no lava source in sight within 128 blocks; the map saw lava at ~328 70 8 \(\d+m\): travel_to the nearest/);
     assert.ok(!world.calls.some((c) => c.startsWith("placeAt:") || c === "interact.useItem"), "nothing was placed or used");
   },
   sleep_in_bed: async ({ world, tool }) => {

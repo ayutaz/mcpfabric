@@ -628,7 +628,12 @@ export async function castPortal(rt: AgentRuntime, ctx: JobContext, opts: Portal
       ctx.progress(`no lava within ${NEAR_LAVA} blocks: looking up to ${search} blocks`);
       const far = nearestLava(await lavaSources(rt, self, search), self);
       if (!far) {
-        throw new JobFailure(`no lava source in sight within ${search} blocks: go where you can see lava (open high ground, the edge of a ravine or a cave mouth; pools are common in deserts, savannas and badlands) and run cast_portal again`);
+        // Lava seen before (the map counts the lava surfaces a scan saw): where to go instead of a guess.
+        const seen = rt.map.findResources(world, at.dim, ["minecraft:lava"], self, 3);
+        const hint = seen.length
+          ? `; the map saw lava at ${seen.map((r) => `~${r.chunk.cx * 16 + 8} ${r.chunk.y ?? 64} ${r.chunk.cz * 16 + 8} (${Math.round(r.distance)}m)`).join(", ")}: travel_to the nearest and run cast_portal again there`
+          : "";
+        throw new JobFailure(`no lava source in sight within ${search} blocks${hint || ": go where you can see lava (open high ground, the edge of a ravine or a cave mouth; pools are common in deserts, savannas and badlands) and run cast_portal again"}`);
       }
       ctx.progress(`walking to the lava at ${fmtPos(far)}`);
       await travel(rt, ctx, far, { reach: 6, allowSwim: false });
