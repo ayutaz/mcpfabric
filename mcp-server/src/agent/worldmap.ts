@@ -38,6 +38,9 @@ export interface FrontierTarget {
   distanceChunks: number;
 }
 
+/** Chunk radii `frontierOut` tries in turn. */
+export const FRONTIER_RADII = [32, 64, 128];
+
 export interface FrontierOptions {
   /** Search radius around `from`, in chunks. */
   radius?: number;
@@ -168,6 +171,20 @@ export class WorldMap {
       }
     }
     return [...best.values()].sort((a, b) => a.score - b.score);
+  }
+
+  /**
+   * `frontier` at the first of `radii` (chunks) that finds any, with that radius. Around a base the map fills
+   * in: R2 (12-18 21:08) had 12856 chunks mapped, nothing unexplored within 32 of it, and the animals there all
+   * eaten, and the hunt for food had nowhere new to go.
+   */
+  frontierOut(world: string, dim: string, from: Pos, opts: Omit<FrontierOptions, "radius"> = {}, radii: number[] = FRONTIER_RADII): { radius: number; frontier: FrontierTarget[] } {
+    let radius = radii[0] ?? 32;
+    for (radius of radii) {
+      const frontier = this.frontier(world, dim, from, { ...opts, radius });
+      if (frontier.length > 0) return { radius, frontier };
+    }
+    return { radius, frontier: [] };
   }
 
   /**

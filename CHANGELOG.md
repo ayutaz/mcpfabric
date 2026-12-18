@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `explore_next` searches 64 and then 128 chunks out when nothing within 32 is unexplored, instead of answering "no frontier" around a well-mapped base.
 - Navigation drops two blocks at most when the player is at health 6 or less: a three-block drop off a jump or at a run lands with a point of fall damage.
 - `fight` with `hold` counts a struck mob that leaves the entity list as killed only when one more blow could have killed it; a blaze at full health hidden by the pocket shutting was counted as a kill.
 - `blaze_stand` no longer walks in among the blazes when its wait to heal ends still hurt with nothing to eat and the food bar under 18; it shuts a pocket where the player stands.

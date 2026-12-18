@@ -89,6 +89,17 @@ test("world map: frontier prefers the heading and avoids water; map renders", ()
   const west = map.frontier(W, here.dim, { x: 8, y: 64, z: 8 }, { heading: { dx: -1, dz: 0 } });
   assert.notEqual(west[0]!.cx, -3, "ocean frontier to the west is penalised");
 
+  // a map filled in for 40 chunks around: nothing within 32, the edge found farther out
+  const full = new WorldMap(openDatabase(":memory:"));
+  const ring: ChunkScan[] = [];
+  for (let cx = -40; cx <= 40; cx++) for (let cz = -40; cz <= 40; cz++) ring.push({ cx, cz, y: 64, biome: "minecraft:plains", counts: {} });
+  full.upsert(W, here.dim, ring);
+  assert.equal(full.frontier(W, here.dim, { x: 8, y: 64, z: 8 }).length, 0);
+  const out = full.frontierOut(W, here.dim, { x: 8, y: 64, z: 8 });
+  assert.equal(out.radius, 64);
+  assert.equal(Math.max(Math.abs(out.frontier[0]!.cx), Math.abs(out.frontier[0]!.cz)), 41);
+  assert.equal(map.frontierOut(W, here.dim, { x: 8, y: 64, z: 8 }).radius, 32, "a near frontier is found as before");
+
   const found = map.findResources(W, here.dim, ["diamond"], here);
   assert.equal(found[0]!.chunk.cx, 1);
   assert.deepEqual(found[0]!.matches, { "minecraft:diamond_ore": 2 });

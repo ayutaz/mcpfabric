@@ -771,8 +771,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       const world = await rt.world();
       const { at } = await rt.here();
       const heading = rt.kv.get<{ dx: number; dz: number }>(world, `explore.heading.${at.dim}`);
-      const frontier = rt.map.frontier(world, at.dim, at, heading ? { heading } : {});
-      if (frontier.length === 0) return rt.map.count(world, at.dim) === 0 ? "the map is empty here — run observe first" : "no frontier within 32 chunks";
+      const { radius, frontier } = rt.map.frontierOut(world, at.dim, at, heading ? { heading } : {});
+      if (frontier.length === 0) return rt.map.count(world, at.dim) === 0 ? "the map is empty here — run observe first" : `no frontier within ${radius} chunks`;
       return frontier
         .slice(0, args.count)
         .map((f) => {
