@@ -1181,6 +1181,41 @@ test("blaze_stand puts back a tunnel floor that fell when the cell over it was d
   }
 });
 
+test("blaze_stand puts back a tunnel floor that falls a moment after the cell over it was dug", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    // gravel under the tunnel at x 6 drops into a cave when the cell over it is dug (D1 01:35, D2 05:10 fell 20 blocks)
+    const call = world.call.bind(world);
+    let dropped = 0;
+    world.call = (async (method: string, params?: Record<string, unknown>) => {
+      const r = await call(method, params);
+      if (method === "interact.breakBlock" && Number(params?.x) === 6 && Number(params?.z) === 0 && Number(params?.y) <= 60 && !dropped) {
+        dropped = Math.floor(Number(params!.y));
+        // floating gravel falls a couple of ticks after the update, not at once (D1 12-18 08:45 at 228 51 -165)
+        setTimeout(() => { for (let y = 54; y < dropped; y++) world.blocks.delete(`6,${y},0`); }, 150);
+      }
+      return r;
+    }) as typeof world.call;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    const level = Number(/under the floor \(y (\d+)\)/.exec(log)![1]);
+    assert.ok(dropped, "the floor fell");
+    assert.match(world.blocks.get(`6,${level - 1},0`) ?? "", /netherrack/, "a floor put back under the step");
+    assert.match(log, /came up into the stand at 1[26] 6[34] -?[01] by the tunnel/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand waits for the fall down its shaft before it judges the step down", async () => {
   const h = setup();
   try {

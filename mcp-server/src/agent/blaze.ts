@@ -47,6 +47,8 @@ const TUNNEL_CLIMB_MAX = 14;
 const TUNNEL_MAX = 52;
 /** Open cells (a cave or a gap under the fortress) a tunnel walls itself through: floor, both sides and a roof each. */
 const OPEN_WALL_MAX = 12;
+/** How long after digging a tunnel cell its floor is read again (ms): falling blocks take a few ticks to go. */
+const FLOOR_SETTLE_MS = 400;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
 const SWEEP_EVERY_S = 120;
 /** No sweep out of the stand with this many blazes about. */
@@ -638,6 +640,9 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     // and D2 (05:10) through at 227-229 51 -164, 20 blocks down into the lava under the fortress.
     {
       const under = { ...next, y: level - 1 };
+      // After the falling blocks have had their ticks: floating gravel starts to fall a couple of ticks after the dig
+      // beside it, and read at once it was still there; D1 (12-18 08:45) stepped on and fell at 228 51 -165 again.
+      await ctx.sleep(FLOOR_SETTLE_MS);
       const [fl] = await rt.body.blocks([under]).catch(() => [] as BlockProbe[]);
       if (!solidProbe(fl) && !(await floorAt(under))) return stop(`with the floor gone at ${fmtPos(under)} after digging over it`);
     }
