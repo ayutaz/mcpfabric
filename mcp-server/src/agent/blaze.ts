@@ -869,6 +869,13 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
     ctx.log(`hurt as the wait ended (health ${end.toFixed(0)}): a pocket right here, to heal inside`);
     return true;
   }
+  // Nothing to eat and the food bar under 18: health is not coming back, and walking in among the blazes still
+  // hurt is a death (D2 12-18 14:46 went on at health 10 with nothing to eat and burned in the stand at health 2).
+  // The pocket right here is shut, and it bakes bread from any wheat carried.
+  if (end < START_HEALTH && (await rt.body.self()).food < 18 && !(await eatBest(rt, ctx).catch(() => false))) {
+    ctx.log(`health ${end.toFixed(0)} after ${seconds}s with nothing to eat: not walking in among the blazes, a pocket right here`);
+    return true;
+  }
   ctx.log(`health ${end.toFixed(0)} after ${seconds}s: going on`);
   return false;
 }
