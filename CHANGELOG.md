@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: `blaze_stand` still losing health in its shut stand at health 8 or less, with nothing open or burning, goes two blocks down under the stand, roofs it over and heals there.
 - Agent runtime: `fight`'s search legs (`seek`) keep to land and do not swim; a leg that needs a swim ends and the next one turns.
 - Agent runtime: `blaze_stand`'s tunnel reads the floor again a moment after digging a cell, when floating gravel set off by the dig has gone, not at once.
 - Agent runtime: `blaze_stand` waiting under the floor where it stands stays in its shaft when that went down a column or two over for a floor, instead of stepping back toward the open spot and out onto the corridor.

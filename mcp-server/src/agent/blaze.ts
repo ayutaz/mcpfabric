@@ -47,6 +47,8 @@ const TUNNEL_CLIMB_MAX = 14;
 const TUNNEL_MAX = 52;
 /** Open cells (a cave or a gap under the fortress) a tunnel walls itself through: floor, both sides and a roof each. */
 const OPEN_WALL_MAX = 12;
+/** Health at which a hurt player in a shut stand with nothing open goes down under it to heal. */
+const SINK_AT = 8;
 /** How long after digging a tunnel cell its floor is read again (ms): falling blocks take a few ticks to go. */
 const FLOOR_SETTLE_MS = 400;
 /** A hold by the spawner goes in spans this long, the rods swept up between them (an item lasts 300 s). */
@@ -1357,6 +1359,13 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         const mobs = (await rt.body.entities(4, ["hostile"]).catch(() => [] as NearbyEntity[])).map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`);
         ctx.log(`hurt in the shut stand (health ${lastHp.toFixed(1)} → ${me.health.toFixed(1)}): open ${open.map(fmtPos).join(", ") || "none"}; ${fire.join(", ") || "no fire round"}; ${mobs.join(", ") || "nothing within 4"}`);
         for (const c of open) await placeHeld(c);
+        // Still hurt and low with nothing found open or burning: under the stand, where nothing outside reaches. The
+        // shut stand lost health with "open none; no fire round" 29 times in the drills of 12-17/18, D2 (12-18 09:44)
+        // from 11.6 to 0 with two blazes at 2.6 and 4.7 m.
+        if (me.health <= SINK_AT && !open.length && !fire.length) {
+          const sunk = await sinkOut(true, "and still hurt in the shut stand");
+          if (sunk !== undefined) return sunk;
+        }
       }
       lastHp = me.health;
       // A fireball that landed in the stand before it shut leaves fire where the player stands, and it burns on
@@ -1423,7 +1432,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
    * no lava. Undefined when it did not go down (then the shield as before); true back up once it went.
    */
   let sinkMiss = "";
-  const sinkOut = async (toHeal = false): Promise<boolean | undefined> => {
+  const sinkOut = async (toHeal = false, why = "with the opening open"): Promise<boolean | undefined> => {
     const from = toHeal ? "to heal" : "from the wither skeleton";
     const f = stand.feet;
     const down = [{ ...f, y: f.y - 1 }, { ...f, y: f.y - 2 }];
@@ -1446,7 +1455,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
     const roof = await place(f);
     const low = (await rt.body.self()).health;
-    ctx.log(`${toHeal ? `health ${low.toFixed(0)} with the opening open` : "a wither skeleton in the opening"}: went down two blocks under the stand to ${fmtPos(down[1]!)}${roof === "ok" ? " and roofed it over" : ` (no roof: ${roof.slice(0, 40)})`} ${toHeal ? "to heal" : "until it goes"}`);
+    ctx.log(`${toHeal ? `health ${low.toFixed(0)} ${why}` : "a wither skeleton in the opening"}: went down two blocks under the stand to ${fmtPos(down[1]!)}${roof === "ok" ? " and roofed it over" : ` (no roof: ${roof.slice(0, 40)})`} ${toHeal ? "to heal" : "until it goes"}`);
     if (toHeal) {
       const healUntil = Date.now() + HEAL_IN_S * 1000;
       let starving = false;
