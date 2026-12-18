@@ -2172,6 +2172,28 @@ test("blaze_stand fetches a rod beside the stand while the crowd stays by the sp
   }
 });
 
+test("blaze_stand makes room for rods in a full inventory before it holds", async () => {
+  // R2 12-19 07:44-08:08: 36 slots of dirt, granite and cobblestone, 8 blazes killed and no rod picked up
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.slots.clear();
+    world.slots.set(0, { id: "minecraft:iron_sword", count: 1 });
+    for (let i = 1; i < 36; i++) world.slots.set(i, { id: i < 6 ? "minecraft:cobblestone" : i < 30 ? "minecraft:oak_log" : "minecraft:dirt", count: i < 6 || i >= 30 ? 64 : 1 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 2, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /inventory full: threw away/, log);
+    assert.equal(world.count("minecraft:oak_log"), 24, log);
+    assert.ok(world.count("minecraft:dirt") < 6 * 64, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
   const h = setup();
   try {

@@ -12,7 +12,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, makeRoom, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -64,6 +64,8 @@ const SWEEP_MAX_BLAZES = 3;
  * "but 11 blazes are within 16 blocks", and ended a 600 s hold with 5 kills and no rod.
  */
 const SWEEP_NEAR = 5;
+/** Free inventory slots made before a stand: rods, and what zombified piglins drop besides. */
+const ROD_ROOM = 3;
 const SWEEP_NEAR_HEALTH = 16;
 const SWEEP_CLOSE = 6;
 /** A tunnel begins at least this far from the cage (horizontally), out of the blazes' cloud. */
@@ -906,6 +908,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     minHealth = 1;
   }
   if (!/the_nether$/.test((await vitals(rt, minHealth)).dimension)) throw new JobFailure("blaze spawners are in Nether fortresses: go to the Nether first");
+  // Room for the rods first: a full inventory picks none up. R2 (12-19 07:44-08:08) held the stand three times with
+  // 36 slots of dirt, granite and cobblestone, killed 8 blazes and carried no rod while one lay 4 blocks off for 5 min.
+  await makeRoom(rt, ctx, ROD_ROOM);
   // Hurt while it waits to heal: the same pocket right here, not on in among them (D2 12-17 09:05 went on at
   // health 7 from "hurt while waiting" and withered away to a wither skeleton on the way).
   if ((opts.round ?? 1) === 1 && !sealFirst && (await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S))) {
