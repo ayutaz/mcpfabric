@@ -1404,7 +1404,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         const wheat = (counts["minecraft:wheat"] ?? 0) + 9 * (counts["minecraft:hay_block"] ?? 0);
         if (wheat >= 3) {
           try {
-            ctx.log(await craft(rt, ctx, { item: "minecraft:bread", count: Math.min(6, Math.floor(wheat / 3)) }));
+            ctx.log(await craft(rt, ctx, { item: "minecraft:bread", count: Math.min(6, Math.floor(wheat / 3)), stay: true }));
             continue;
           } catch (err) {
             ctx.log(`no bread from the wheat: ${err instanceof Error ? err.message.slice(0, 80) : String(err)}`);

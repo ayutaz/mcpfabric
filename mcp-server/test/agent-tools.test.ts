@@ -2269,6 +2269,12 @@ test("blaze_stand bakes the hay bale it carries when it is hurt with nothing els
     const j = rt.jobs.get(job.id)!;
     // D3 (12-18 05:39) gave up "with nothing to eat" with a hay bale in its pack, made bread out of the stand and died
     assert.ok(baked(), `${j.log.join("\n")}\n${String(j.result)}`);
+    // the table stays where it went: D2 and D4 (12-18 10:37, 10:43) walked out after it and the blazes killed them
+    const log = j.log.join("\n");
+    const left = /left the crafting_table at (-?\d+) (-?\d+) (-?\d+) \(staying put\)/.exec(log);
+    assert.ok(left, log);
+    assert.equal(world.blocks.get(`${left[1]},${left[2]},${left[3]}`), "minecraft:crafting_table");
+    assert.doesNotMatch(log, /took the crafting_table back/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

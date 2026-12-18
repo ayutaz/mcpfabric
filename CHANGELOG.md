@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Agent runtime: bread baked in `blaze_stand` stays in the stand: `craft` with `stay` opens no wall for the crafting table, walks to no table out of reach and leaves the table it placed instead of walking out to pick it up.
 - Agent runtime: `blaze_stand` does not wait in the open to heal before walking in with a hostile other than a blaze within 6 blocks (or one coming that near); it walls in where it is instead.
 - Agent runtime: `blaze_stand` still losing health in its shut stand at health 8 or less, with nothing open or burning, goes two blocks down under the stand, roofs it over and heals there.
 - Agent runtime: `fight`'s search legs (`seek`) keep to land and do not swim; a leg that needs a swim ends and the next one turns.

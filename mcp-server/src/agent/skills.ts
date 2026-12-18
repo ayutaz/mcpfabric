@@ -1376,7 +1376,7 @@ export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
 const TOOL_ITEM = /_(pickaxe|sword|axe|shovel|hoe)$|^minecraft:(bow|crossbow|shield|trident|mace|flint_and_steel|water_bucket)$/;
 
 /** Place a block from the inventory on free ground next to the player. */
-async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false): Promise<Pos> {
+async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false, stay = false): Promise<Pos> {
   const self = await rt.body.self();
   const fx = Math.floor(self.x);
   const fy = Math.floor(self.y);
@@ -1412,7 +1412,8 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
   const SOFT = (b: BlockProbe) => !b.air && b.hardness === 0 && !!b.id && !/water|lava|torch|rail|redstone|button|lever|bed|portal|fire/.test(b.id);
   const WALL = (b: BlockProbe) =>
     !b.air && (b.hardness ?? 99) > 0 && (b.hardness ?? 99) <= 3.5 && b.canHarvest !== false && !!b.id && !/ore|chest|barrel|bed|door|furnace|crafting|glass|shulker|spawner|obsidian|water|lava/.test(b.id);
-  for (const pass of ["free", "soft", "wall"] as const) {
+  // Staying put (in a walled stand): no wall opened for the table.
+  for (const pass of stay ? (["free", "soft"] as const) : (["free", "soft", "wall"] as const)) {
     for (let i = 0; i < probes.length; i += 2) {
       const at = probes[i]!;
       const below = probes[i + 1]!;
@@ -1446,6 +1447,7 @@ async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string
   // crafts in a minute failed in a river, and the model swam about between them).
   // Read again: bobbing at the surface reads "in water" one moment and not the next (12-13 04:44: the first read said
   // dry, the one after the failure said in water, so it never went ashore).
+  if (stay) throw new JobFailure(`no free cell beside ${fx} ${fy} ${fz} for the ${shortId(item)}, and not walking off for one`);
   const now = await rt.body.self();
   const afloat = now.inWater || self.inWater || !now.onGround;
   if (!ashore && afloat) {
@@ -1487,7 +1489,7 @@ async function dryGroundNear(rt: AgentRuntime, at: Pos, radius: number): Promise
 }
 
 /** Make sure a crafting table menu is open, walking to (or placing) a table if needed. Returns the table it placed. */
-async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<Pos | undefined> {
+async function openCraftingTable(rt: AgentRuntime, ctx: JobContext, stay = false): Promise<Pos | undefined> {
   let placed: Pos | undefined;
   const st = await rt.body.containerState();
   if (isCraftingMenu(st)) return;
@@ -1499,11 +1501,14 @@ async function openCraftingTable(rt: AgentRuntime, ctx: JobContext): Promise<Pos
     if (!counts[TABLE]) {
       throw new JobFailure("this recipe needs a crafting table: none within 32 blocks at about your level and none in the inventory (craft one from 4 planks)");
     }
-    table = await placeNextToPlayer(rt, ctx, TABLE);
+    table = await placeNextToPlayer(rt, ctx, TABLE, false, stay);
     placed = table;
   }
   const self = await rt.body.self();
-  if (distance(eyeOf(self), centerOf(table)) > REACH - 0.3) await travel(rt, ctx, table, { reach: 3 });
+  if (distance(eyeOf(self), centerOf(table)) > REACH - 0.3) {
+    if (stay) throw new JobFailure(`the crafting table at ${fmtPos(table)} is out of reach, and not walking off to it`);
+    await travel(rt, ctx, table, { reach: 3 });
+  }
   const { state } = await openContainerAt(rt, ctx, table);
   if (!isCraftingMenu(state)) throw new JobFailure(`the block at ${fmtPos(table)} did not open a crafting menu`);
   return placed;
@@ -1674,6 +1679,12 @@ async function runCraftStep(rt: AgentRuntime, ctx: JobContext, step: PlanStep): 
 export interface CraftOptions {
   item: string;
   count: number;
+  /**
+   * Stay where the player stands (a walled stand among blazes): no wall broken for a table and no walk to fetch it
+   * back. Bread baked in blaze_stand walked out after the table it placed (pickUpDrops paths to the drop, digging if
+   * need be), and D2 and D4 (12-18 10:37, 10:43) were killed by blazes right after "crafted bread".
+   */
+  stay?: boolean;
 }
 
 /** Craft `count` × `item`, including intermediate products, using recipe-book placement. */
@@ -1728,14 +1739,15 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
     for (const [i, step] of steps.entries()) {
       ctx.progress(`step ${i + 1}/${steps.length}: ${shortId(step.output.id)} ×${step.output.count}`);
       if (step.needsTable && !table) {
-        placed = await openCraftingTable(rt, ctx);
+        placed = await openCraftingTable(rt, ctx, opts.stay);
         table = true;
       }
       await runCraftStep(rt, ctx, step);
     }
   } finally {
     if (table) await rt.body.containerClose().catch(() => undefined);
-    if (placed) await takeTableBack(rt, ctx, placed);
+    if (placed && opts.stay) ctx.log(`left the crafting_table at ${fmtPos(placed)} (staying put)`);
+    else if (placed) await takeTableBack(rt, ctx, placed);
   }
   const now = (await rt.body.itemCounts())[item] ?? 0;
   return `crafted ${shortId(item)} in ${steps.length} step${steps.length === 1 ? "" : "s"}; you now have ${now}`;
