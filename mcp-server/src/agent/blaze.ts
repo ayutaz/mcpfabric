@@ -918,6 +918,8 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
 
 /** Blazes within 16 blocks that make leave_spawner tunnel away rather than say there is no need. */
 const LEAVE_CROWD = 2;
+/** Blocks from the spawner under the floor that count as away, though the tunnel stopped short of its end. */
+const LEAVE_FAR = 20;
 
 /**
  * Away from the blaze spawner under the floor, out of the blazes' sight, before anything else is done in the Nether
@@ -944,8 +946,22 @@ export async function leaveSpawner(rt: AgentRuntime, ctx: JobContext, opts: { wa
     cage = { x: Math.floor(blazes.reduce((s, b) => s + b.x, 0) / n), y: Math.floor(me.y), z: Math.floor(blazes.reduce((s, b) => s + b.z, 0) / n) };
   }
   ctx.log(`${blazes.length} blazes within 16 blocks: away from ${fmtPos(cage)} under the floor`);
-  if (!(await digAway(rt, ctx, cage, opts.waitSeconds ?? 20))) {
-    throw new JobFailure("no tunnel away under the floor here (open or lava below): stay in the pocket, blaze_stand again shuts it round you; do not craft or fight out among the blazes");
+  // Straight away from the spawner first, then the sides, then back past it: the first way out went through the
+  // fortress's open rooms below in four runs out of four (D1, E1, E2 12-19 14:45-14:56: "open under the floor",
+  // "tunnel stopped at open space"). A tunnel that stopped LEAVE_FAR or more from the spawner is away enough.
+  const from = { x: me.x - (cage.x + 0.5), z: me.z - (cage.z + 0.5) };
+  const dirs = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).slice().sort((a, b) => b[0] * from.x + b[1] * from.z - (a[0] * from.x + a[1] * from.z));
+  let away = false;
+  for (const [ux, uz] of dirs) {
+    ctx.checkpoint();
+    const now = await rt.body.self();
+    // digAway goes along the axis from this point to the player: two cells behind the player, the way chosen.
+    const behind = { x: Math.floor(now.x) - ux * 2, y: Math.floor(now.y), z: Math.floor(now.z) - uz * 2 };
+    away = await digAway(rt, ctx, behind, opts.waitSeconds ?? 20);
+    if (away || horizontalDistance(await rt.body.self(), cage) >= LEAVE_FAR) break;
+  }
+  if (!away && horizontalDistance(await rt.body.self(), cage) < LEAVE_FAR) {
+    throw new JobFailure("no tunnel away under the floor here (open or lava below on every side): stay in the pocket, blaze_stand again shuts it round you; do not craft or fight out among the blazes");
   }
   const at = await rt.body.self();
   const left = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;

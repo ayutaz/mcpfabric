@@ -1613,6 +1613,35 @@ test("leave_spawner tunnels away under the floor from the blazes by the spawner"
   }
 });
 
+test("leave_spawner tunnels another way when the way straight off has lava under the floor", async () => {
+  // D1, E1, E2 12-19 14:45-14:56: the way straight away from the spawner was open under the floor every time
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    const rock = (x: number, z: number) => { for (let y = 50; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack"); };
+    for (let x = 40; x <= 106; x++) for (let z = -4; z <= 4; z++) rock(x, z);
+    for (let x = 94; x <= 102; x++) for (let z = 5; z <= 60; z++) rock(x, z);
+    for (let x = 40; x <= 95; x++) for (let z = -4; z <= 4; z++) for (let y = 50; y <= 62; y++) world.set({ x, y, z }, "minecraft:lava");
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 98.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 6; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 100.5 + (i % 3), y: 67, z: -2.5, health: 200 });
+    const job = rt.jobs.start("leave_spawner", "test", (ctx) => leaveSpawner(rt, ctx, { waitSeconds: 1 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${j.result}\n${log}`);
+    assert.match(log, /no tunnel away/, log);
+    assert.ok(world.player.z > 20, `${world.player.x} ${world.player.y} ${world.player.z}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand digs away from a crowd under the rooms below, where there is rock all along", async () => {
   const h = setup();
   try {
