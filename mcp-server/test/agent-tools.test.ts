@@ -2258,12 +2258,16 @@ test("ender_pocket digs a 2-high shelter open toward the enderman and holds", as
     for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
     world.give("minecraft:cobblestone", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:iron_pickaxe", 1, 1);
     world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
+    // off the middle of the cell (E4 12-19 12:03 stayed on the edge of its hole and the roof would not go in)
+    world.player.x = 0.85;
+    world.player.z = 0.2;
     const job = rt.jobs.start("ender_pocket", "test", (ctx) => enderPocket(rt, ctx, { maxSeconds: 2 }));
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const j = rt.jobs.get(job.id)!;
     const log = j.log.join("\n");
     assert.match(log, /shelter at 0 63 0: dug one down, placed \d+ blocks?, open to the east/, log);
     assert.equal(world.player.y, 63, log);
+    assert.ok(world.paths.some((p) => p.x === 0.5 && p.z === 0.5 && (p.reachRadius as number) <= 0.2), JSON.stringify(world.paths));
     assert.ok(world.blocks.get("0,65,0"), "a roof over the head");
     for (const c of ["-1,64,0", "0,64,1", "0,64,-1"]) assert.ok(world.blocks.get(c), `a wall at ${c}`);
     assert.equal(world.blocks.get("1,64,0"), undefined, "the side toward the enderman is open");
