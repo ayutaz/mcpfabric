@@ -87,6 +87,11 @@ export class FakeWorld implements Bridge {
   passBeforePlace = new Map<string, number>();
   /** Breaking the block under the player drops it onto the next block down. */
   gravity = false;
+  /**
+   * Items keep their height: one is picked up only within 1.5 blocks up or down, and one lying on a broken block
+   * falls onto the next block down.
+   */
+  itemsFall = false;
   /** nav.pathTo finds no path at all while the player stands above this height. */
   strandedAbove?: number;
   /** nav.pathTo finds no path to a goal more than one block above the player. */
@@ -299,7 +304,7 @@ export class FakeWorld implements Bridge {
         }
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {
-          if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8) {
+          if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8 && (!this.itemsFall || Math.abs(d.y - p.y) <= 1.5)) {
             this.addItem(d.id, d.count);
             this.drops.splice(this.drops.indexOf(d), 1);
           }
@@ -428,7 +433,7 @@ export class FakeWorld implements Bridge {
           }
           // Like vanilla: an item within about a block is picked up.
           for (const dr of [...this.drops]) {
-            if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1) {
+            if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1 && (!this.itemsFall || Math.abs(dr.y - p.y) <= 1.5)) {
               this.addItem(dr.id, dr.count);
               this.drops.splice(this.drops.indexOf(dr), 1);
             }
@@ -505,6 +510,18 @@ export class FakeWorld implements Bridge {
         else if (id) {
           this.blocks.delete(key(a as P));
           this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y), z: Math.floor(a.z) + 0.5 });
+          if (this.itemsFall) {
+            for (const dr of [...this.drops]) {
+              if (Math.floor(dr.x) !== Math.floor(a.x) || Math.floor(dr.z) !== Math.floor(a.z) || dr.y <= Math.floor(a.y)) continue;
+              let y = Math.floor(dr.y);
+              while (y > -64 && !this.blockAt({ x: dr.x, y: y - 1, z: dr.z } as P)) y--;
+              dr.y = y;
+              if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1 && Math.abs(dr.y - p.y) <= 1.5) {
+                this.addItem(dr.id, dr.count);
+                this.drops.splice(this.drops.indexOf(dr), 1);
+              }
+            }
+          }
           if (this.gravity && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.floor(p.y) - 1) {
             let y = Math.floor(a.y);
             while (y > -64 && !this.blockAt({ x: a.x, y: y - 1, z: a.z } as P)) y--;

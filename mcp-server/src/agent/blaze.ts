@@ -64,6 +64,8 @@ const SWEEP_MAX_BLAZES = 3;
  * "but 11 blazes are within 16 blocks", and ended a 600 s hold with 5 kills and no rod.
  */
 const SWEEP_NEAR = 5;
+/** Highest a rod may lie over the stand's feet and still be fetched: from under it, by {@link dropItDown}. */
+const UNDER_MAX = 5.2;
 /** Free inventory slots made before a stand: rods, and what zombified piglins drop besides. */
 const ROD_ROOM = 3;
 const SWEEP_NEAR_HEALTH = 16;
@@ -402,7 +404,7 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
   // died within seconds, burnt once and once beaten down from 20 health by zombified piglins on the way.
   const blazes = about.filter((m) => /blaze$/.test(m.type)).length;
   let drops = (await rt.body.entities(14, ["item"]).catch(() => [] as NearbyEntity[]))
-    .filter((e) => e.item?.id === "minecraft:blaze_rod" && horizontalDistance(e, feet) <= SWEEP_RADIUS && Math.abs(e.y - feet.y) <= 4)
+    .filter((e) => e.item?.id === "minecraft:blaze_rod" && horizontalDistance(e, feet) <= SWEEP_RADIUS && e.y - feet.y >= -4 && e.y - feet.y <= UNDER_MAX)
     .sort((a, b) => horizontalDistance(a, feet) - horizontalDistance(b, feet))
     .slice(0, 4);
   if (!drops.length) return 0;
@@ -426,12 +428,26 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
     ctx.checkpoint();
     const had = await rods(rt);
     let why = "";
-    try {
-      await rt.body.pathTo({ x: d.x, y: d.y, z: d.z }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: d.y > feet.y + 0.9, allowSwim: false });
-      await waitNavigation(rt, ctx, 12_000);
-    } catch (err) {
-      if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
-      why = String((err as Error).message ?? err).slice(0, 80);
+    // A rod on top of a wall or a bridge deck over the stand: in under it at the feet's height, then up through
+    // what lies between, and it falls in. R2 (12-19 07:58-08:08) saw five of seven rods land on the deck 5 blocks
+    // over its stand, by the blazes, where the walker had no way up.
+    if (d.y >= feet.y + 1.5) {
+      try {
+        await rt.body.pathTo({ x: Math.floor(d.x) + 0.5, y: feet.y, z: Math.floor(d.z) + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar: false, allowSwim: false });
+        await waitNavigation(rt, ctx, 12_000);
+      } catch (err) {
+        if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+      }
+      await dropItDown(rt, ctx, d);
+    }
+    if ((await rods(rt)) <= had) {
+      try {
+        await rt.body.pathTo({ x: d.x, y: d.y, z: d.z }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: d.y > feet.y + 0.9, allowSwim: false });
+        await waitNavigation(rt, ctx, 12_000);
+      } catch (err) {
+        if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
+        why = String((err as Error).message ?? err).slice(0, 80);
+      }
     }
     await ctx.sleep(400);
     if ((await rods(rt)) <= had) await dropItDown(rt, ctx, d);

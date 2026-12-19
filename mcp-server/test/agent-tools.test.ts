@@ -2194,6 +2194,30 @@ test("blaze_stand makes room for rods in a full inventory before it holds", asyn
   }
 });
 
+test("blaze_stand fetches a rod from the deck over the stand by digging up under it", async () => {
+  // R2 12-19 07:58-08:08: five of seven rods on the deck 5 blocks over the stand, where the walker had no way up
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.itemsFall = true;
+    world.noPathUp = true;
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    for (let y = 66; y <= 68; y++) world.set({ x: 0, y, z: 3 }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:iron_pickaxe", 1, 1);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 0.5, y: 69, z: 3.5 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+    assert.match(log, /picked up 1 of the 1 rod drop round the stand/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
   const h = setup();
   try {
