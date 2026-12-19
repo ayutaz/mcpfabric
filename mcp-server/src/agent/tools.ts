@@ -29,7 +29,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
-import { SPAWNER_KEY, blazeStand, noteBlazes } from "./blaze.js";
+import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
 import { locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
@@ -258,7 +258,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1033,6 +1033,18 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     annotations: WRITE,
     run: async (rt, session, args) =>
       startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth) })),
+  },
+  {
+    name: "leave_spawner",
+    title: "Get away from the blaze spawner under the floor (job)",
+    description:
+      "Background job, in the Nether with blazes about (by the spawner, after blaze_stand): digs a walled tunnel away from the spawner a few blocks under the floor, out of the blazes' sight, about 40 blocks off, and waits there a moment. Do this before crafting, eating at leisure or setting off for anything else: crafting or walking among the blazes by the spawner burns you down in seconds. With fewer than 2 blazes within 16 blocks it says there is no need.",
+    inputSchema: {
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "leave_spawner", "away under the floor", args.waitSeconds, async (ctx) => leaveSpawner(rt, ctx)),
   },
   {
     name: "ender_pocket",

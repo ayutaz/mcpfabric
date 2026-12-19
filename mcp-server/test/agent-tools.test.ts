@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
-import { blazeStand } from "../src/agent/blaze.js";
+import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
 import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
@@ -227,6 +227,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 }), /stopped: health 11 with 1 pillager shooting[\s\S]*out of their line of sight/);
     world.mobs.length = 0;
     world.player.health = 20;
+  },
+  leave_spawner: async ({ world, tool }) => {
+    assert.match(await tool("leave_spawner", { waitSeconds: 5 }), /\[failed\][\s\S]*not in the Nether/);
+    world.player.dimension = "minecraft:the_nether";
+    assert.match(await tool("leave_spawner", { waitSeconds: 5 }), /\[done\][\s\S]*0 blazes within 16 blocks: no need/);
   },
   ender_pocket: async ({ tool }) => {
     assert.match(await tool("ender_pocket", { waitSeconds: 5 }), /\[failed\][\s\S]*no enderman within 32 blocks/);
@@ -1575,6 +1580,33 @@ test("blaze_stand digs away under the floor from a crowd of blazes at the spawne
     const log2 = rt.jobs.get(again.id)!.log.join("\n");
     assert.match(log2, /no tunnel away[\s\S]*a pocket where I stand/, log2);
     assert.doesNotMatch(log2, /back to the stand by the tunnel/, log2);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("leave_spawner tunnels away under the floor from the blazes by the spawner", async () => {
+  // R2 12-19 14:02: the stage after the rods began by the spawner with 13 blazes about; it crafted there and burned
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = 40; x <= 106; x++) for (let z = -4; z <= 4; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 100, y: 64, z: 0 }, "minecraft:spawner");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 98.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 6; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 100.5 + (i % 3), y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("leave_spawner", "test", (ctx) => leaveSpawner(rt, ctx, { waitSeconds: 1 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${j.result}\n${log}`);
+    assert.match(log, /6 blazes within 16 blocks: away from 100 64 0 under the floor/, log);
+    assert.match(String(j.result), /away under the floor at \d+ 59 -?\d, \d+ blocks from the spawner/, String(j.result));
+    assert.ok(world.player.x < 70, `${world.player.x}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -916,6 +916,42 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
   return false;
 }
 
+/** Blazes within 16 blocks that make leave_spawner tunnel away rather than say there is no need. */
+const LEAVE_CROWD = 2;
+
+/**
+ * Away from the blaze spawner under the floor, out of the blazes' sight, before anything else is done in the Nether
+ * (leave_spawner). R2 (12-19 14:02) took its seventh rod, the stage after began in the pocket by the spawner with 13
+ * blazes about, the model crafted a pickaxe and a sword there (the table went outside the walls) and burned from 19
+ * health to 0 in 40 seconds; E3 and E4 died so at the start of the same stage. With the walls of blaze_stand's
+ * tunnel round it, the player can craft and set off from there.
+ */
+export async function leaveSpawner(rt: AgentRuntime, ctx: JobContext, opts: { waitSeconds?: number } = {}): Promise<string> {
+  const me = await rt.body.self();
+  if (!/the_nether$/.test(me.dimension ?? "")) throw new JobFailure("you are not in the Nether: no spawner to leave");
+  const blazes = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
+  if (blazes.length < LEAVE_CROWD) return `${blazes.length} blaze${blazes.length === 1 ? "" : "s"} within 16 blocks: no need to leave under the floor, go on`;
+  let cage: Pos | undefined;
+  try {
+    const known = rt.kv.get<Pos & { at: number }>(await rt.world(), SPAWNER_KEY);
+    if (known && horizontalDistance(known, me) <= 24) cage = { x: known.x, y: known.y, z: known.z };
+  } catch {
+    cage = undefined;
+  }
+  // No spawner known close by: away from where the blazes are.
+  if (!cage) {
+    const n = blazes.length;
+    cage = { x: Math.floor(blazes.reduce((s, b) => s + b.x, 0) / n), y: Math.floor(me.y), z: Math.floor(blazes.reduce((s, b) => s + b.z, 0) / n) };
+  }
+  ctx.log(`${blazes.length} blazes within 16 blocks: away from ${fmtPos(cage)} under the floor`);
+  if (!(await digAway(rt, ctx, cage, opts.waitSeconds ?? 20))) {
+    throw new JobFailure("no tunnel away under the floor here (open or lava below): stay in the pocket, blaze_stand again shuts it round you; do not craft or fight out among the blazes");
+  }
+  const at = await rt.body.self();
+  const left = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
+  return `away under the floor at ${fmtPos(at)}, ${Math.round(horizontalDistance(at, cage))} blocks from the spawner, ${left} blaze${left === 1 ? "" : "s"} within 16 blocks: craft and set off from here`;
+}
+
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
   let minHealth = opts.minHealth ?? 8;
   // Too hurt to start: travel tells the model "blaze_stand right here walls you in" at health 2 with blazes shooting,
