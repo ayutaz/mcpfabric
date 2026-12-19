@@ -1038,7 +1038,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "ender_pocket",
     title: "Take ender pearls from a 2-high shelter (job)",
     description:
-      "Background job, with an enderman within 32 blocks (the Nether's warped forest is full of them): digs one block down where you stand, walls three sides at head height and roofs it with cobblestone/netherrack/dirt from your inventory (up to 9 blocks), leaving the side toward the nearest enderman open. An enderman is 3 blocks tall and cannot come in. Then holds like fight hold true with types [\"enderman\"]: it looks one in the eyes so it comes, hits its legs at the opening and picks up the pearls that fall close. Eats when hurt; stops at minHealth. Do not build a shelter by hand among endermen. Start it again when it ends until you hold the pearls you need.",
+      "Background job, with an enderman within 32 blocks (the Nether's warped forest is full of them): walls three sides at your feet and head where you stand and roofs it two blocks up with cobblestone/netherrack/dirt from your inventory (up to 8 blocks), leaving the side toward the nearest enderman open. An enderman is 3 blocks tall and cannot come in. Then holds like fight hold true with types [\"enderman\"]: it looks one in the eyes so it comes, hits its legs at the opening and picks up the pearls that fall close. Eats when hurt; stops at minHealth. Do not build a shelter by hand among endermen. Start it again when it ends until you hold the pearls you need.",
     inputSchema: {
       maxSeconds: z.number().int().min(30).max(900).optional().default(600),
       minHealth: z.number().min(1).max(19).optional().default(8),

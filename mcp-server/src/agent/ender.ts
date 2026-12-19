@@ -1,22 +1,23 @@
 /**
  * Ender pearls from a 2-high shelter (ender_pocket). The models were told to build one by hand in the warped forest
  * and died building it: E2 (12-19 11:09-11:13) laid cobblestone among eight endermen, was beaten down to 0.5 health
- * and burned. This job digs one block down where the player stands, walls three sides at head height, roofs it and
- * leaves the side toward the nearest enderman open. An enderman is 3 blocks tall and cannot come in; it stands at
+ * and burned. This job walls three sides at the feet and the head where the player stands, roofs it two blocks up
+ * and leaves the side toward the nearest enderman open. Nothing is dug: its first form dug one down first, and the
+ * block under the feet did not break twice in two (E1, E4 12-19 12:46). An enderman is 3 blocks tall and cannot come in; it stands at
  * the opening with its legs at the player's eyes. Then it holds like fight hold true with types ["enderman"]: it
  * looks one in the eyes, hits what comes and picks up the pearls that fall close.
  */
 import type { NearbyEntity } from "./body.js";
-import { WALL_BLOCK, digCell } from "./blaze.js";
+import { WALL_BLOCK } from "./blaze.js";
 import { fmtPos, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { fight, holdItem, makeRoom, waitFor, waitNavigation } from "./skills.js";
+import { fight, holdItem, makeRoom, waitNavigation } from "./skills.js";
 
 const SIDES: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-/** Blocks a whole shelter can take: three sides at feet and head, the open side's floor, a post and the roof. */
-const SHELTER_BLOCKS = 9;
-/** Close enough to a cell's middle for the player to drop into a hole dug under it (its hitbox is 0.6 wide). */
+/** Blocks a whole shelter can take: three sides at feet and head, a post and the roof. */
+const SHELTER_BLOCKS = 8;
+/** Close enough to a cell's middle for the walls beside it to go in (the player's hitbox is 0.6 wide). */
 const MIDDLE = 0.15;
 /** How far endermen are looked for before the shelter is built. */
 const SEEK_R = 32;
@@ -72,23 +73,16 @@ export async function enderPocket(rt: AgentRuntime, ctx: JobContext, opts: Ender
   const dz = near.z - (top.z + 0.5);
   const open: [number, number] = Math.abs(dx) >= Math.abs(dz) ? [dx >= 0 ? 1 : -1, 0] : [0, dz >= 0 ? 1 : -1];
   const walls = SIDES.filter(([sx, sz]) => !(sx === open[0] && sz === open[1]));
-  // One down: the feet go where the floor was, the head where the feet were, the roof one over that. From the
-  // middle of the cell: off it, the player stays on the edge of the hole, its head in the roof's cell, and the roof
-  // will not go in (E4 12-19 12:03, "217 67 -207 (CANNOT_PLACE)", open to the sky).
-  const floor = { ...top, y: top.y - 1 };
+  // From the middle of the cell: off it, the player's hitbox reaches into a wall's cell and the block will not go in
+  // (E4 12-19 12:03 left a cell "CANNOT_PLACE").
+  const floor = top;
   await toMiddle(rt, ctx, top);
-  if (!(await digCell(rt, ctx, floor))) throw new JobFailure(`could not dig the block under you at ${fmtPos(floor)}`);
-  if (!(await waitFor(ctx, async () => (await rt.body.self()).y < top.y - 0.5, 3000))) {
-    await toMiddle(rt, ctx, floor);
-    await waitFor(ctx, async () => (await rt.body.self()).y < top.y - 0.5, 2000);
-  }
-  // Lowest first, so each block has one under or beside it to go on.
+  // Lowest first, so each block has one under or beside it to go on: the feet, the head, a post, the roof.
   const cells: Pos[] = [
-    { x: top.x + open[0], y: floor.y, z: top.z + open[1] },
-    ...walls.map(([sx, sz]) => ({ x: top.x + sx, y: floor.y, z: top.z + sz })),
     ...walls.map(([sx, sz]) => ({ x: top.x + sx, y: top.y, z: top.z + sz })),
-    { x: top.x + walls[0]![0], y: top.y + 1, z: top.z + walls[0]![1] },
-    { x: top.x, y: top.y + 1, z: top.z },
+    ...walls.map(([sx, sz]) => ({ x: top.x + sx, y: top.y + 1, z: top.z + sz })),
+    { x: top.x + walls[0]![0], y: top.y + 2, z: top.z + walls[0]![1] },
+    { x: top.x, y: top.y + 2, z: top.z },
   ];
   let placed = 0;
   const missed: string[] = [];
@@ -112,7 +106,7 @@ export async function enderPocket(rt: AgentRuntime, ctx: JobContext, opts: Ender
     }
   }
   const side = open[0] ? (open[0] > 0 ? "east" : "west") : open[1] > 0 ? "south" : "north";
-  ctx.log(`shelter at ${fmtPos(floor)}: dug one down, placed ${placed} block${placed === 1 ? "" : "s"}, open to the ${side} toward the enderman at ${fmtPos(near)}`);
+  ctx.log(`shelter at ${fmtPos(floor)}: walled in where you stand, placed ${placed} block${placed === 1 ? "" : "s"}, open to the ${side} toward the enderman at ${fmtPos(near)}`);
   if (missed.length) ctx.log(`could not place ${missed.length}: ${missed.slice(0, 3).join(", ")}`);
   const held = await fight(rt, ctx, { radius: 16, types: ["enderman"], hold: true, maxSeconds, minHealth: opts.minHealth });
   const got = (await pearls(rt)) - start;

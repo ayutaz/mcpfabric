@@ -2248,13 +2248,12 @@ test("blaze_stand does not climb onto the deck for a rod it cannot dig down", as
   }
 });
 
-test("ender_pocket digs a 2-high shelter open toward the enderman and holds", async () => {
+test("ender_pocket walls in a 2-high shelter open toward the enderman and holds", async () => {
   // E2 12-19 11:09-11:13: built a shelter by hand among eight endermen and was beaten down and burned
   const h = setup();
   try {
     const { world, rt } = h;
     world.player.dimension = "minecraft:the_nether";
-    world.gravity = true;
     for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
     world.give("minecraft:cobblestone", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:iron_pickaxe", 1, 1);
     world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
@@ -2265,13 +2264,14 @@ test("ender_pocket digs a 2-high shelter open toward the enderman and holds", as
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const j = rt.jobs.get(job.id)!;
     const log = j.log.join("\n");
-    assert.match(log, /shelter at 0 63 0: dug one down, placed \d+ blocks?, open to the east/, log);
-    assert.equal(world.player.y, 63, log);
+    assert.match(log, /shelter at 0 64 0: walled in where you stand, placed 8 blocks, open to the east/, log);
+    assert.equal(world.player.y, 64, log);
     assert.ok(world.paths.some((p) => p.x === 0.5 && p.z === 0.5 && (p.reachRadius as number) <= 0.2), JSON.stringify(world.paths));
-    assert.ok(world.blocks.get("0,65,0"), "a roof over the head");
-    for (const c of ["-1,64,0", "0,64,1", "0,64,-1"]) assert.ok(world.blocks.get(c), `a wall at ${c}`);
+    assert.ok(world.blocks.get("0,66,0"), "a roof two blocks over the feet");
+    for (const c of ["-1,64,0", "0,64,1", "0,64,-1", "-1,65,0", "0,65,1", "0,65,-1"]) assert.ok(world.blocks.get(c), `a wall at ${c}`);
     assert.equal(world.blocks.get("1,64,0"), undefined, "the side toward the enderman is open");
-    assert.match(String(j.result), /\+0 ender pearls \(0 carried\) from the shelter at 0 63 0/, String(j.result));
+    assert.equal(world.blocks.get("1,65,0"), undefined, "open at the head too");
+    assert.match(String(j.result), /\+0 ender pearls \(0 carried\) from the shelter at 0 64 0/, String(j.result));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

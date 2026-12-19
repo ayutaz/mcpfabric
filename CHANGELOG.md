@@ -373,6 +373,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `ender_pocket` builds its shelter on the ground where the player stands (walls at the feet and the head, a roof two blocks up) instead of digging one block down first: in live games the block under the feet did not break.
 - `ender_pocket` steps onto the middle of the cell before it digs down, and into the hole if it did not drop in: off the middle the player stayed on the hole's edge with its head in the roof's cell, and the roof would not go in.
 - `blaze_stand` and the fight hold no longer climb more than 3 blocks to a dropped rod: a rod on the deck over a stand is only dug down from under it, since climbing onto the deck among the blazes got the player burnt and shot down.
 - `blaze_stand` fetches a rod lying up to 5 blocks over the stand (on a wall or a bridge deck by the blazes) by going in under it at the feet's height and digging up through what lies between, so the rod falls in; such rods were out of the sweep's reach.
