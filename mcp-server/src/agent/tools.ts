@@ -30,6 +30,7 @@ import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, noteBlazes } from "./blaze.js";
+import { enderPocket } from "./ender.js";
 import { locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
@@ -257,7 +258,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "pick_up_items",
+  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1032,6 +1033,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     annotations: WRITE,
     run: async (rt, session, args) =>
       startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth) })),
+  },
+  {
+    name: "ender_pocket",
+    title: "Take ender pearls from a 2-high shelter (job)",
+    description:
+      "Background job, with an enderman within 32 blocks (the Nether's warped forest is full of them): digs one block down where you stand, walls three sides at head height and roofs it with cobblestone/netherrack/dirt from your inventory (up to 9 blocks), leaving the side toward the nearest enderman open. An enderman is 3 blocks tall and cannot come in. Then holds like fight hold true with types [\"enderman\"]: it looks one in the eyes so it comes, hits its legs at the opening and picks up the pearls that fall close. Eats when hurt; stops at minHealth. Do not build a shelter by hand among endermen. Start it again when it ends until you hold the pearls you need.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(30).max(900).optional().default(600),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "ender_pocket", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => enderPocket(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth) })),
   },
   {
     name: "queue_next",

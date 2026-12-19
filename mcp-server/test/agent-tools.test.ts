@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand } from "../src/agent/blaze.js";
+import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -226,6 +227,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("travel_to", { x: 0, z: 0, waitSeconds: 30 }), /stopped: health 11 with 1 pillager shooting[\s\S]*out of their line of sight/);
     world.mobs.length = 0;
     world.player.health = 20;
+  },
+  ender_pocket: async ({ tool }) => {
+    assert.match(await tool("ender_pocket", { waitSeconds: 5 }), /\[failed\][\s\S]*no enderman within 32 blocks/);
   },
   blaze_stand: async ({ world, tool }) => {
     assert.match(await tool("blaze_stand", { waitSeconds: 5 }), /\[failed\][\s\S]*go to the Nether first/);
@@ -2238,6 +2242,47 @@ test("blaze_stand does not climb onto the deck for a rod it cannot dig down", as
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.ok(!world.paths.some((p) => (p.y as number) > 66 && p.allowPillar === true), JSON.stringify(world.paths));
     assert.match(log, /rod drops not reached: .*over the stand, not reached from under it/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("ender_pocket digs a 2-high shelter open toward the enderman and holds", async () => {
+  // E2 12-19 11:09-11:13: built a shelter by hand among eight endermen and was beaten down and burned
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.gravity = true;
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    world.give("minecraft:cobblestone", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:iron_pickaxe", 1, 1);
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
+    const job = rt.jobs.start("ender_pocket", "test", (ctx) => enderPocket(rt, ctx, { maxSeconds: 2 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /shelter at 0 63 0: dug one down, placed \d+ blocks?, open to the east/, log);
+    assert.equal(world.player.y, 63, log);
+    assert.ok(world.blocks.get("0,65,0"), "a roof over the head");
+    for (const c of ["-1,64,0", "0,64,1", "0,64,-1"]) assert.ok(world.blocks.get(c), `a wall at ${c}`);
+    assert.equal(world.blocks.get("1,64,0"), undefined, "the side toward the enderman is open");
+    assert.match(String(j.result), /\+0 ender pearls \(0 carried\) from the shelter at 0 63 0/, String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("ender_pocket refuses with no enderman about", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:cobblestone", 32, 2);
+    const job = rt.jobs.start("ender_pocket", "test", (ctx) => enderPocket(rt, ctx, { maxSeconds: 2 }));
+    for (let i = 0; i < 100 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(String(rt.jobs.get(job.id)!.result), /no enderman within 32 blocks/);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

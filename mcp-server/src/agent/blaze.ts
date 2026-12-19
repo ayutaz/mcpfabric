@@ -134,7 +134,7 @@ const HEAL_IN_S = 90;
 /** How far from the stand (blocks, level) the rods left lying are picked up when the hold ends. */
 const SWEEP_RADIUS = 8;
 
-const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
+export const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
 const DANGER = /lava|fire|magma|soul_sand_fire/;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 
@@ -297,7 +297,7 @@ async function rods(rt: AgentRuntime): Promise<number> {
 }
 
 /** Break one cell with a pickaxe in hand; whether it is air now. */
-async function digCell(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<boolean> {
+export async function digCell(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<boolean> {
   const [b] = await rt.body.blocks([cell], { tool: true });
   if (!b || !b.loaded) return false;
   if (b.air || (b.height ?? 1) === 0) return true;

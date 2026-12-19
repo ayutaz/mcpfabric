@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `ender_pocket` agent job: with an enderman in sight, digs one block down, walls three sides at head height and roofs a 2-high shelter open toward the endermen, then holds like `fight` with `hold` for them and picks up the pearls that fall close.
 - `blaze_stand` agent tool (job): at a fortress blaze spawner it picks a stand two blocks from the cage, walks or
   digs into it, fills the closed sides and the roof with blocks from the inventory, digs the opening toward the
   cage and holds there, hitting the blazes that come into reach and picking up their rods. It reports the rods it
