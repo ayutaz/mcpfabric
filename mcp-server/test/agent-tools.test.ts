@@ -1165,6 +1165,35 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand holds a pocket where its tunnel to the stand stopped under the floor", async () => {
+  // R2 12-19 20:28: the tunnel stopped 5 under the cage, it walked on over the floor among the blazes and burned
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // lava across the way under the floor
+    for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.set({ x: 7, y, z }, "minecraft:lava");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    let onFloor = false;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 2 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      onFloor ||= world.player.y >= 63 && world.player.x > 4;
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /tunnel stopped/, log);
+    assert.match(log, /the tunnel stopped under the floor with 3 blazes about: a pocket here at \d+ 5\d -?\d/, log);
+    assert.ok(!onFloor, `walked on over the floor toward the cage\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls its tunnel through an open gap under the floor", async () => {
   const h = setup();
   try {

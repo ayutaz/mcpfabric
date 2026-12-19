@@ -1216,7 +1216,24 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const under = here.y <= cage!.y - 4;
   if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > (under ? 1 : 4) && (under || horizontalDistance(cage!, here) > TUNNEL_FROM)) {
     const about = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - cage!.x, m.z - cage!.z) <= 20);
-    if (about.length >= TUNNEL_BLAZES && (await tunnelTo(rt, ctx, stand.feet))) here = await rt.body.self();
+    if (about.length >= TUNNEL_BLAZES) {
+      if (await tunnelTo(rt, ctx, stand.feet)) here = await rt.body.self();
+      else {
+        // Stopped under the floor: a pocket there, not the walk on over the floor among them. R2 (12-19 20:28): "tunnel
+        // stopped on the step to 214 64 -166: walking on from here", 5 under the cage with blazes about, walked up
+        // into them and burned within a minute.
+        const me = await rt.body.self();
+        if (me.y <= cage!.y - 3) {
+          const feet = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
+          const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];
+          const probes = new Map((await rt.body.blocks(near)).map((b) => [key(b), b]));
+          stand = pocketAt(feet, cage!, (p) => probes.get(key(p)));
+          aside = true;
+          here = me;
+          ctx.log(`the tunnel stopped under the floor with ${about.length} blazes about: a pocket here at ${fmtPos(feet)}, not the walk on over the floor among them`);
+        }
+      }
+    }
   }
   // Already on it (the pocket where the player stands): asking the walker for the cell it stands in failed
   // "no way to the stand" twice in D1 on 12-13.
