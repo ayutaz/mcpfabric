@@ -2127,6 +2127,8 @@ export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string
 const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
 /** How far from the held spot a drop may lie to be fetched (blocks). */
 const HOLD_PICKUP_RADIUS = 6;
+/** Highest over the hold's spot a drop is climbed to (a ledge, the spawner's step); higher is a deck among the blazes. */
+const HOLD_CLIMB_MAX = 3.2;
 /** A struck mob gone from sight counts as killed only at this health or less before the blow (an iron sword's critical hit is 9). */
 const KILL_HP = 9;
 /** No walk out of a hold for a drop with this many shooters within 16 blocks. */
@@ -2342,8 +2344,10 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         let got = await fetch(false);
         // A rod on a step above the stand (the spawner's platform, a ledge of the bridge): seven of the "could not
         // reach" rods of 12-14 and 12-15 lay one to three blocks up, and 11 blazes killed from stands left 1 rod.
-        // Climb to it with a block or two under the feet.
-        if (got <= 0 && drop.y > spot.y + 0.9) {
+        // Climb to it with a block or two under the feet. Not to a deck higher up, among the blazes: R2 and D3 (12-19
+        // 09:24, 09:51) climbed 5 blocks to rods by the spawner and were burnt and shot down; blaze_stand's sweep digs
+        // those down from under them.
+        if (got <= 0 && drop.y > spot.y + 0.9 && drop.y <= spot.y + HOLD_CLIMB_MAX) {
           ctx.log(`the ${shortId(id)} at ${fmtPos(drop)} is ${Math.round(drop.y - spot.y)} up: climbing to it`);
           got = await fetch(true);
         }

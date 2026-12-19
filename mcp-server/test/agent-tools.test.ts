@@ -2218,6 +2218,32 @@ test("blaze_stand fetches a rod from the deck over the stand by digging up under
   }
 });
 
+test("blaze_stand does not climb onto the deck for a rod it cannot dig down", async () => {
+  // R2 09:24 and D3 09:51 on 12-19: up among the blazes on the deck for a rod, burnt and shot down
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.itemsFall = true;
+    world.pillarUp = true;
+    world.noPathUp = true;
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    // bedrock-hard under the rod: nothing to dig through
+    for (let y = 64; y <= 68; y++) world.set({ x: 0, y, z: 3 }, "minecraft:bedrock");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:iron_pickaxe", 1, 1);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+    world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 0.5, y: 69, z: 3.5 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, round: 3, healFirstSeconds: 0 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.ok(!world.paths.some((p) => (p.y as number) > 66 && p.allowPillar === true), JSON.stringify(world.paths));
+    assert.match(log, /rod drops not reached: .*over the stand, not reached from under it/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walks straight at a rod the walker finds no way to", async () => {
   const h = setup();
   try {

@@ -372,6 +372,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `blaze_stand` and the fight hold no longer climb more than 3 blocks to a dropped rod: a rod on the deck over a stand is only dug down from under it, since climbing onto the deck among the blazes got the player burnt and shot down.
 - `blaze_stand` fetches a rod lying up to 5 blocks over the stand (on a wall or a bridge deck by the blazes) by going in under it at the feet's height and digging up through what lies between, so the rod falls in; such rods were out of the sweep's reach.
 - `blaze_stand` frees three inventory slots (junk stone and soil first) before it holds; with all 36 slots full it killed blazes and picked up none of their rods.
 - `blaze_stand` fetches the rods lying within 5 blocks of the stand even with a crowd of blazes by the spawner, at health 16 or more and with fewer than 3 blazes within 6 blocks; by a working spawner the crowd never thinned and every rod was left to despawn.

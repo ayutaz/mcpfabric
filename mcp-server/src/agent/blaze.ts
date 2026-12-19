@@ -431,7 +431,8 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
     // A rod on top of a wall or a bridge deck over the stand: in under it at the feet's height, then up through
     // what lies between, and it falls in. R2 (12-19 07:58-08:08) saw five of seven rods land on the deck 5 blocks
     // over its stand, by the blazes, where the walker had no way up.
-    if (d.y >= feet.y + 1.5) {
+    const high = d.y >= feet.y + 1.5;
+    if (high) {
       try {
         await rt.body.pathTo({ x: Math.floor(d.x) + 0.5, y: feet.y, z: Math.floor(d.z) + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: true, allowPillar: false, allowSwim: false });
         await waitNavigation(rt, ctx, 12_000);
@@ -439,8 +440,11 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
         if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
       }
       await dropItDown(rt, ctx, d);
+      // Never up onto the deck after it: R2 (09:24) and D3 (09:51) on 12-19 climbed to a rod among the blazes on it,
+      // the walker pillaring and the straight walk jumping, and were burnt and shot down from 13 and 20 health.
+      if ((await rods(rt)) <= had) why = "over the stand, not reached from under it";
     }
-    if ((await rods(rt)) <= had) {
+    if (!high && (await rods(rt)) <= had) {
       try {
         await rt.body.pathTo({ x: d.x, y: d.y, z: d.z }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: d.y > feet.y + 0.9, allowSwim: false });
         await waitNavigation(rt, ctx, 12_000);
@@ -450,8 +454,8 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
       }
     }
     await ctx.sleep(400);
-    if ((await rods(rt)) <= had) await dropItDown(rt, ctx, d);
-    if ((await rods(rt)) <= had) await straightTo(rt, ctx, d);
+    if (!high && (await rods(rt)) <= had) await dropItDown(rt, ctx, d);
+    if (!high && (await rods(rt)) <= had) await straightTo(rt, ctx, d);
     if ((await rods(rt)) <= had) {
       const me = await rt.body.self();
       misses.push(`${fmtPos(d)} (${why || `walked to ${Math.hypot(me.x - d.x, me.z - d.z).toFixed(1)} m of it`})`);
