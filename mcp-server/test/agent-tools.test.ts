@@ -1194,6 +1194,34 @@ test("blaze_stand holds a pocket where its tunnel to the stand stopped under the
   }
 });
 
+test("blaze_stand holds a pocket among blazes rather than walk to a spawner found far off", async () => {
+  // R2 12-20 01:28: by a second spawner, back toward the first 60 blocks off under fire, burned
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 106; x++) for (let z = -4; z <= 4; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y === 63 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 100, y: 64, z: 0, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 20.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 26.5 + i, y: 67, z: 2.5, health: 200 });
+    let maxX = 0;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 1 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      maxX = Math.max(maxX, world.player.x);
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /3 blazes within 16 blocks and the spawner found before 80 blocks off at 100 64 0: not walking there under their fire/, log);
+    assert.doesNotMatch(log, /going back to the spawner found at/, log);
+    assert.ok(maxX < 30, `walked toward the far spawner (x ${maxX})\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand walls its tunnel through an open gap under the floor", async () => {
   const h = setup();
   try {

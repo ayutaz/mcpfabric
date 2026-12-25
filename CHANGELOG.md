@@ -374,6 +374,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `blaze_stand` holds a pocket where it is when blazes are about and the spawner it found before is far off, instead of walking back to that spawner under their fire.
 - `blaze_stand` holds a pocket where its tunnel to the stand stopped under the floor, instead of walking on over the floor among the blazes.
 - `leave_spawner` tries the sides and the way back past the spawner when the way straight off is open or lava under the floor, and counts a tunnel that stopped 20 or more blocks off as away: the first way failed in four live runs out of four.
 - `ender_pocket` builds its shelter on the ground where the player stands (walls at the feet and the head, a roof two blocks up) instead of digging one block down first: in live games the block under the feet did not break.

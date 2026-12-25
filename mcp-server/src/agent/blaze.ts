@@ -1045,6 +1045,25 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
   }
   if (!cage && !holdHere && (opts.round ?? 1) === 1) {
+    // Blazes about here and the spawner found before far off: a pocket here, not the walk to it under their fire. R2
+    // (12-20 01:28) hunted by a second spawner, the next blaze_stand went back to the first, 60 blocks off, was shot
+    // from 20 to 0 on the way and burned.
+    let far: (Pos & { at: number }) | undefined;
+    try {
+      far = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
+    } catch {
+      far = undefined;
+    }
+    if (far && horizontalDistance(far, self) > THIN_FROM) {
+      const near = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
+      if (near >= TUNNEL_BLAZES) {
+        ctx.log(`${near} blazes within 16 blocks and the spawner found before ${Math.round(horizontalDistance(far, self))} blocks off at ${fmtPos(far)}: not walking there under their fire`);
+        stopped.here = true;
+        holdHere = true;
+      }
+    }
+  }
+  if (!cage && !holdHere && (opts.round ?? 1) === 1) {
     // The spawner found before: back to it.
     let known: (Pos & { at: number }) | undefined;
     try {
