@@ -373,7 +373,7 @@ const DIG_DOWN_ROUNDS = 8;
  * Break the block under the feet and drop onto the next, up to `max` times, only while the landing is at most three
  * blocks down and not a fluid. Returns how many blocks it went down.
  */
-async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number): Promise<number> {
+export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number): Promise<number> {
   const y0 = Math.floor((await rt.body.self()).y);
   for (let n = 0; n < max; n++) {
     ctx.checkpoint();

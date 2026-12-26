@@ -85,7 +85,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `shoot_crystals`, `branch_mine`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `shoot_crystals`, `break_cages`, `branch_mine`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -160,6 +160,10 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
 - **shoot_crystals**: in the End, shoots the end crystals in sight with the bow, nearest first, at full
   power and aimed for the arrow's drop (vanilla motion: 0.99 drag, 0.05 gravity per tick); a crystal
   missed three times (cage, pillar in the way) is reported with its position.
+- **break_cages**: in the End, for each end crystal inside an iron bar cage, pillars up on cobblestone beside
+  its pillar until level with it, mines a 3x3 hole in the bars facing out, digs back down, pillars a second column
+  8 blocks out on the same line and shoots the crystal through the hole with the bow (its blast next to the cage
+  kills or throws the player off), then digs down again. Needs a bow, arrows, a pickaxe and about 50 cobblestone.
 - **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
   within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
   scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava

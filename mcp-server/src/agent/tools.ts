@@ -31,7 +31,7 @@ import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, t
 import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
-import { locateStronghold, shootCrystals } from "./end.js";
+import { breakCagedCrystals, locateStronghold, shootCrystals } from "./end.js";
 import { branchMine } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -258,7 +258,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "build_structure", "branch_mine", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1146,6 +1146,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "shoot_crystals", `within ${args.radius}`, args.waitSeconds, (ctx) =>
         shootCrystals(rt, ctx, { radius: args.radius, maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
+      ),
+  },
+  {
+    name: "break_cages",
+    title: "Destroy the end crystals inside iron cages (job)",
+    description:
+      "Background job, in the End with a bow, arrows, a pickaxe and about 50 cobblestone per cage, the way a player does it: for each end crystal inside an iron bar cage (the ones shoot_crystals reports as caged), pillars up on cobblestone beside its pillar until level with the crystal, mines a 3x3 hole in the bars facing out, digs back down, pillars a second column 8 blocks out on the same line and shoots the crystal with the bow through the hole (from next to the cage its blast kills you or throws you off; from 8 blocks it is a few points). Run shoot_crystals first for the open ones.",
+    inputSchema: {
+      radius: z.number().int().min(16).max(160).optional().default(128),
+      maxSeconds: z.number().int().min(30).max(900).optional().default(600),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "break_cages", `within ${args.radius}`, args.waitSeconds, (ctx) =>
+        breakCagedCrystals(rt, ctx, { radius: args.radius, maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
       ),
   },
   {

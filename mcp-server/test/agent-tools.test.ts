@@ -619,6 +619,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.count("minecraft:arrow"), 6);
     assert.ok(world.looks.every((l) => l.y > 64), "aimed upwards, above the target line");
   },
+  break_cages: async ({ world, tool }) => {
+    assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[failed\][\s\S]*crystals are in the End/);
+    world.player.dimension = "minecraft:the_end";
+    assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[failed\][\s\S]*needs a bow and arrows/);
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9);
+    assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[failed\][\s\S]*needs cobblestone/);
+    world.give("minecraft:cobblestone", 64, 4);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+    assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[done\][\s\S]*no caged crystal in sight[\s\S]*crystals left in sight: 1\. The rest are open: shoot_crystals/);
+  },
   cast_portal: async ({ world, rt, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):
     // here only the checks before anything is touched.

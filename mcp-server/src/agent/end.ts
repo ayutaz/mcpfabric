@@ -7,7 +7,7 @@ import type { NearbyEntity, SelfState } from "./body.js";
 import { fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { eatBest, holdItem, TICK_SCALE, travel, vitals } from "./skills.js";
+import { centerOf, digDownHere, eatBest, holdItem, isNotFound, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const EYE = "minecraft:ender_eye";
 const EYE_ENTITY = "minecraft:eye_of_ender";
@@ -244,5 +244,190 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
       destroyed++;
       ctx.log(`crystal at ${fmtPos(c)} destroyed`);
     }
+  }
+}
+
+const BARS = "minecraft:iron_bars";
+const DIRS4 = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+/** Horizontal blocks from the crystal to the column it is shot from: its blast there is a few points in diamond armor. */
+const SHOOT_FROM = 8;
+
+export interface CageOptions {
+  radius?: number;
+  maxSeconds?: number;
+  minHealth?: number;
+}
+
+/**
+ * The crystals in iron bar cages, which no arrow from the ground reaches (A0, 12-26: two of the ten were left
+ * after an hour and a half of shoot_crystals, the model's own pillar scripts never got up, and the dragon stayed
+ * at 200 health through 29 deaths). For each, the way a player does it: pillar up on cobblestone beside its
+ * pillar until level with the crystal, mine a 3x3 hole in the bars facing out, dig back down the column, pillar a
+ * second column 8 blocks out on the same line and shoot the crystal with the bow through the hole. Shot from next to
+ * the cage its blast kills or throws the player off (about 14 damage in diamond armor on easy); from 8 blocks it is
+ * a few points.
+ */
+export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts: CageOptions = {}): Promise<string> {
+  const radius = opts.radius ?? 128;
+  const minHealth = opts.minHealth ?? 8;
+  const deadline = Date.now() + (opts.maxSeconds ?? 600) * 1000;
+  const self0 = await rt.body.self();
+  if (!/the_end$/.test(self0.dimension ?? "")) throw new JobFailure("end crystals are in the End: go through the end portal first");
+  const inv0 = await rt.body.inventory();
+  const has = (id: string) => [...inv0.hotbar, ...inv0.main].some((s) => s.id === id);
+  if (!has("minecraft:bow") || !has("minecraft:arrow")) throw new JobFailure("needs a bow and arrows");
+  if (!has("minecraft:cobblestone")) throw new JobFailure("needs cobblestone to pillar up (about 50 per cage)");
+  const steady = async () => vitals(rt, minHealth).catch(async (err) => {
+    const food = await eatBest(rt, ctx);
+    if (!food) throw err;
+    ctx.log(`ate ${food}`);
+    return rt.body.self();
+  });
+  const ring = (c: Pos, y: number): Pos[] => {
+    const out: Pos[] = [];
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) === 2 || Math.abs(dz) === 2) out.push({ x: c.x + dx, y, z: c.z + dz });
+    return out;
+  };
+  const scan = async () => {
+    const all = (await rt.body.entities(radius, ["object"])).filter((e) => e.type === CRYSTAL);
+    const caged: (NearbyEntity & { block: Pos })[] = [];
+    for (const e of all) {
+      const block = { x: Math.floor(e.x), y: Math.floor(e.y), z: Math.floor(e.z) };
+      const bs = await rt.body.blocks([...ring(block, block.y), ...ring(block, block.y + 1)]);
+      if (bs.some((b) => b.id === BARS)) caged.push({ ...e, block });
+    }
+    return { all, caged };
+  };
+  /** Ground level under a column (the first solid block below `top`), undefined over the void or when blocked. */
+  const groundUnder = async (x: number, z: number, top: number): Promise<number | undefined> => {
+    const down = await rt.body.blocks(Array.from({ length: 64 }, (_, k) => ({ x, y: top + 1 - k, z })));
+    if (down.some((b) => !b.loaded)) return undefined;
+    const g = down.findIndex((b) => !b.air && (b.height ?? 1) > 0);
+    return g < 2 ? undefined : top + 1 - g;
+  };
+  const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
+  /** Walk to the foot of the column at `col` and pillar up until the feet are at `top`. */
+  const pillarAt = async (col: Pos, ground: number, top: number, what: string): Promise<boolean> => {
+    let at = await rt.body.self();
+    if (!onColumn(at, col)) {
+      await travel(rt, ctx, { x: col.x + 0.5, y: ground + 1, z: col.z + 0.5 }, { reach: 0.6, minHealth, allowSwim: false });
+      at = await rt.body.self();
+    }
+    if (!onColumn(at, col)) {
+      await rt.body.pathTo({ x: col.x, y: ground + 1, z: col.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+      await waitNavigation(rt, ctx, 20_000);
+      if (!onColumn(await rt.body.self(), col)) {
+        ctx.log(`could not stand at the foot of the column ${col.x} ${col.z}`);
+        return false;
+      }
+    }
+    let fails = 0;
+    for (let hop = 0; hop < 40; hop++) {
+      ctx.checkpoint();
+      const s = await steady();
+      if (!onColumn(s, col)) break; // thrown off (the dragon)
+      const y = Math.floor(s.y);
+      if (y >= top) return true;
+      ctx.progress(`${what}: pillaring at ${col.x} ${col.z}, y ${y} of ${top}`);
+      await holdItem(rt, "minecraft:cobblestone");
+      try {
+        await rt.body.pathTo({ x: col.x, y: Math.min(y + 3, top), z: col.z }, { reachRadius: 0.8, timeoutSeconds: 30, allowDig: false, allowPillar: true, allowSwim: false });
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        if (++fails >= 3) break;
+        continue;
+      }
+      await waitNavigation(rt, ctx, 35_000);
+      if (Math.floor((await rt.body.self()).y) <= y && ++fails >= 3) break;
+    }
+    const end = await rt.body.self();
+    const ok = Math.floor(end.y) >= top && onColumn(end, col);
+    if (!ok) ctx.log(`did not get up the column at ${col.x} ${col.z} (at ${fmtPos(end)})`);
+    return ok;
+  };
+  let broken = 0;
+  let shots = 0;
+  const tried = new Map<string, number>();
+  for (;;) {
+    ctx.checkpoint();
+    const { all, caged } = await scan();
+    const open = caged.filter((c) => (tried.get(c.uuid) ?? 0) < 3);
+    const tail = `${broken} caged crystal${broken === 1 ? "" : "s"} destroyed with ${shots} arrow${shots === 1 ? "" : "s"}; crystals left in sight: ${all.length}${caged.length ? ` (caged: ${caged.map((c) => fmtPos(c)).join(", ")})` : ""}`;
+    if (caged.length === 0) return `no caged crystal in sight: ${tail}${all.length ? ". The rest are open: shoot_crystals" : ""}`;
+    if (open.length === 0) return `gave up on the rest after 3 tries each: ${tail}`;
+    if (Date.now() > deadline) return `time limit: ${tail}`;
+    const c = open[0]!;
+    tried.set(c.uuid, (tried.get(c.uuid) ?? 0) + 1);
+    const cy = c.block.y;
+    // An axis out from the pillar, nearest the player first, with ground under both columns: the near one just
+    // outside the pillar (its reach a few blocks under the top) and the far one SHOOT_FROM out.
+    const me = await steady();
+    const dirs = [...DIRS4].sort(([ax, az], [bx, bz]) =>
+      Math.hypot(c.block.x + ax * 4 - me.x, c.block.z + az * 4 - me.z) - Math.hypot(c.block.x + bx * 4 - me.x, c.block.z + bz * 4 - me.z));
+    let plan: { dx: number; dz: number; near: Pos; nearGround: number; far: Pos; farGround: number } | undefined;
+    for (const [dx, dz] of dirs) {
+      const probe = await rt.body.blocks(Array.from({ length: 8 }, (_, k) => ({ x: c.block.x + dx * (k + 1), y: cy - 3, z: c.block.z + dz * (k + 1) })));
+      const r = probe.findIndex((b) => b.id !== "minecraft:obsidian");
+      if (r < 0) continue;
+      const d = Math.max(r + 1, 3);
+      const near = { x: c.block.x + dx * d, y: cy, z: c.block.z + dz * d };
+      const far = { x: c.block.x + dx * Math.max(SHOOT_FROM, d + 3), y: cy, z: c.block.z + dz * Math.max(SHOOT_FROM, d + 3) };
+      const nearGround = await groundUnder(near.x, near.z, cy);
+      const farGround = await groundUnder(far.x, far.z, cy);
+      if (nearGround === undefined || farGround === undefined) continue;
+      plan = { dx, dz, near, nearGround, far, farGround };
+      break;
+    }
+    if (!plan) {
+      ctx.log(`no line out from the pillar of ${fmtPos(c)} with ground under both columns`);
+      tried.set(c.uuid, 3);
+      continue;
+    }
+    const { dx, dz, near, far } = plan;
+    const [px, pz] = [dz, dx];
+    // The hole: the ring cells on this axis and either side, from just under the crystal to above it.
+    const hole: Pos[] = [];
+    for (const side of [0, 1, -1]) for (const h of [-1, 0, 1]) hole.push({ x: c.block.x + dx * 2 + px * side, y: cy + h, z: c.block.z + dz * 2 + pz * side });
+    const barsLeft = async () => (await rt.body.blocks(hole)).some((b) => b.id === BARS);
+    if (await barsLeft()) {
+      if (!(await pillarAt(near, plan.nearGround, cy, `cage at ${fmtPos(c)}`))) continue;
+      const bs = await rt.body.blocks(hole, { tool: true });
+      for (const [n, cell] of hole.entries()) {
+        const b = bs[n]!;
+        if (b.id !== BARS) continue;
+        if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+        await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+        await rt.body.breakBlock(cell).catch(() => undefined);
+        // By hand a bar takes about 25 s (a pickaxe: under 1 s).
+        if (!(await waitFor(ctx, async () => (await rt.body.blocks([cell]))[0]?.air === true, Math.min(40_000, 3000 + (b.hardness ?? 5) * 7000)))) await rt.body.stopBreaking().catch(() => undefined);
+      }
+      if (await barsLeft()) {
+        ctx.log(`bars still in the way at ${fmtPos(c)} after mining`);
+        continue;
+      }
+      ctx.log(`opened the cage of ${fmtPos(c)} from ${near.x} ${near.z}`);
+      // Back down the column (its blocks one by one; the landing is always the next block).
+      await digDownHere(rt, ctx, cy - plan.nearGround);
+    }
+    if (!(await pillarAt(far, plan.farGround, cy, `shooting spot for ${fmtPos(c)}`))) continue;
+    let gone = false;
+    for (let shot = 0; shot < 3 && !gone; shot++) {
+      ctx.checkpoint();
+      await holdItem(rt, "minecraft:bow");
+      const s = await rt.body.self();
+      if (!onColumn(s, far)) break;
+      ctx.progress(`shooting the caged crystal at ${fmtPos(c)} through the hole`);
+      if (!(await shootAt(rt, ctx, s, { x: c.x, y: c.y + 0.8, z: c.z }))) break;
+      shots++;
+      await ctx.sleep(900 * TICK_SCALE + 300);
+      gone = !(await rt.body.entities(radius, ["object"])).some((e) => e.uuid === c.uuid);
+    }
+    // Down again, picking the cobblestone back up for the next cage.
+    if (onColumn(await rt.body.self(), far)) await digDownHere(rt, ctx, cy - plan.farGround);
+    if (gone) {
+      broken++;
+      tried.delete(c.uuid);
+      ctx.log(`caged crystal at ${fmtPos(c)} destroyed from ${far.x} ${far.z}`);
+    } else ctx.log(`caged crystal at ${fmtPos(c)} still there after shooting through the hole`);
   }
 }
