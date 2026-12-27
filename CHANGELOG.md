@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `npm run test:fast` (mcp-server): the whole suite in about two minutes instead of more than ten, with `agent-tools` split across one process per CPU (`test/shard.ts`).
 - `break_cages` agent job: destroys the end crystals inside iron bar cages the way a player does: pillars up beside the pillar, mines a hole in the bars, digs down, pillars a second column 8 blocks out and shoots the crystal through the hole with the bow.
 - `leave_spawner` agent job: in the Nether with blazes about, digs a walled tunnel away from the blaze spawner under the floor, out of their sight, so the player can craft and set off from there.
 - `ender_pocket` agent job: with an enderman in sight, digs one block down, walls three sides at head height and roofs a 2-high shelter open toward the endermen, then holds like `fight` with `hold` for them and picks up the pearls that fall close.

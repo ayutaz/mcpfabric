@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "./shard.js";
 import { z } from "zod";
 
 import { AgentRuntime } from "../src/agent/runtime.js";
