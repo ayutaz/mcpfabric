@@ -163,7 +163,9 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
 - **break_cages**: in the End, for each end crystal inside an iron bar cage, pillars up on cobblestone beside
   its pillar until level with it, mines a 3x3 hole in the bars facing out, digs back down, pillars a second column
   8 blocks out on the same line and shoots the crystal through the hole with the bow (its blast next to the cage
-  kills or throws the player off), then digs down again. Needs a bow, arrows, a pickaxe and about 50 cobblestone.
+  kills or throws the player off), then digs down again (stepping back onto the column first). A column whose foot
+  it cannot reach, or one left standing by an earlier try, makes it try another side. Needs a bow, arrows, a pickaxe
+  and about 50 cobblestone.
 - **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
   within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
   scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava

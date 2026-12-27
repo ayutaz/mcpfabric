@@ -32,6 +32,7 @@ npm install
 npm run build       # -> dist/index.js
 npm run typecheck   # tsc --noEmit (sources and tests)
 npm test            # unit tests + agent jobs against a simulated world
+npm run test:fast   # the same tests, agent-tools split across one process per CPU (about 2 minutes)
 ```
 
 ## Run
