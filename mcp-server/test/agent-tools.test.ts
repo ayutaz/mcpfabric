@@ -628,6 +628,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.give("minecraft:cobblestone", 64, 4);
     world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
     assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[done\][\s\S]*no caged crystal in sight[\s\S]*crystals left in sight: 1\. The rest are open: shoot_crystals/);
+    // Caged, with a cobblestone column left by an earlier try on every side: its top is not ground to walk to.
+    world.set({ x: 22, y: 80, z: 0 }, "minecraft:iron_bars");
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      world.set({ x: 20 + dx, y: 77, z: dz }, "minecraft:obsidian");
+      for (let y = 64; y <= 79; y++) world.set({ x: 20 + dx * 3, y, z: dz * 3 }, "minecraft:cobblestone");
+    }
+    const left = await tool("break_cages", { waitSeconds: 30 });
+    assert.match(left, /\[done\][\s\S]*gave up on the rest after 3 tries each[\s\S]*caged: 21 80 1/);
+    assert.match(left, /no line out from the pillar/);
+    assert.ok(!world.calls.some((c) => c === "nav.pathTo" || c.startsWith("placeAt:")), "it walked nowhere and placed nothing");
   },
   cast_portal: async ({ world, rt, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):

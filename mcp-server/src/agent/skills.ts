@@ -1557,9 +1557,9 @@ async function takeTableBack(rt: AgentRuntime, ctx: JobContext, at: Pos): Promis
 }
 
 /** Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters). */
-const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|[a-z_]+_sapling)$/;
-/** Of these, keep this many stacks and throw the rest. */
-const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand|sandstone|deepslate|stone)$/;
+const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|leaf_litter|[a-z_]+_sapling)$/;
+/** Of these, keep this many stacks and throw the rest (end stone and the Nether's blocks: A1, 12-26, the inventory was full of them). */
+const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand|sandstone|deepslate|stone|end_stone|basalt|smooth_basalt|blackstone|soul_soil)$/;
 
 /**
  * A craft with a full inventory has nowhere to put the result and fails as "the recipe book would not fill the

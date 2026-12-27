@@ -248,6 +248,7 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
 }
 
 const BARS = "minecraft:iron_bars";
+const COBBLE = "minecraft:cobblestone";
 const DIRS4 = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 /** Horizontal blocks from the crystal to the column it is shot from: its blast there is a few points in diamond armor. */
 const SHOOT_FROM = 8;
@@ -298,11 +299,16 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     }
     return { all, caged };
   };
-  /** Ground level under a column (the first solid block below `top`), undefined over the void or when blocked. */
+  /**
+   * Ground level under a column (the first solid block below `top`), undefined over the void, when blocked, or
+   * on a column of cobblestone left by an earlier try (A1, 12-26: its top was taken for the ground, the foot of
+   * the column was then up in the air and travel to it failed the whole job). The End has no cobblestone.
+   */
   const groundUnder = async (x: number, z: number, top: number): Promise<number | undefined> => {
     const down = await rt.body.blocks(Array.from({ length: 64 }, (_, k) => ({ x, y: top + 1 - k, z })));
     if (down.some((b) => !b.loaded)) return undefined;
     const g = down.findIndex((b) => !b.air && (b.height ?? 1) > 0);
+    if (g >= 0 && down[g]!.id === COBBLE) return undefined;
     return g < 2 ? undefined : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
@@ -310,7 +316,13 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
   const pillarAt = async (col: Pos, ground: number, top: number, what: string): Promise<boolean> => {
     let at = await rt.body.self();
     if (!onColumn(at, col)) {
-      await travel(rt, ctx, { x: col.x + 0.5, y: ground + 1, z: col.z + 0.5 }, { reach: 0.6, minHealth, allowSwim: false });
+      try {
+        await travel(rt, ctx, { x: col.x + 0.5, y: ground + 1, z: col.z + 0.5 }, { reach: 0.6, minHealth, allowSwim: false });
+      } catch (err) {
+        if (!(err instanceof JobFailure)) throw err;
+        ctx.log(`could not walk to the foot of the column ${col.x} ${col.z}: ${err.message}`);
+        return false;
+      }
       at = await rt.body.self();
     }
     if (!onColumn(at, col)) {
@@ -344,6 +356,20 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const ok = Math.floor(end.y) >= top && onColumn(end, col);
     if (!ok) ctx.log(`did not get up the column at ${col.x} ${col.z} (at ${fmtPos(end)})`);
     return ok;
+  };
+  /**
+   * Back down a column to its foot, taking its cobblestone back. The player first steps back onto the top of the
+   * column: in A1 (12-26) it stood one block off it after mining the bars, digDownHere broke nothing there and the
+   * walk to the far column then started 20 blocks up and timed out step after step.
+   */
+  const descend = async (col: Pos, ground: number, top: number): Promise<void> => {
+    if (!onColumn(await rt.body.self(), col)) {
+      await rt.body.pathTo({ x: col.x, y: top, z: col.z }, { reachRadius: 0.4, timeoutSeconds: 10, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+      await waitNavigation(rt, ctx, 12_000);
+    }
+    if (onColumn(await rt.body.self(), col)) await digDownHere(rt, ctx, top - ground + 1);
+    const y = Math.floor((await rt.body.self()).y);
+    if (y > ground + 2) ctx.log(`still ${y - ground - 1} blocks above the ground after digging down the column ${col.x} ${col.z}`);
   };
   let broken = 0;
   let shots = 0;
@@ -407,7 +433,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       }
       ctx.log(`opened the cage of ${fmtPos(c)} from ${near.x} ${near.z}`);
       // Back down the column (its blocks one by one; the landing is always the next block).
-      await digDownHere(rt, ctx, cy - plan.nearGround);
+      await descend(near, plan.nearGround, cy);
     }
     if (!(await pillarAt(far, plan.farGround, cy, `shooting spot for ${fmtPos(c)}`))) continue;
     let gone = false;
@@ -423,7 +449,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       gone = !(await rt.body.entities(radius, ["object"])).some((e) => e.uuid === c.uuid);
     }
     // Down again, picking the cobblestone back up for the next cage.
-    if (onColumn(await rt.body.self(), far)) await digDownHere(rt, ctx, cy - plan.farGround);
+    await descend(far, plan.farGround, cy);
     if (gone) {
       broken++;
       tried.delete(c.uuid);
