@@ -3332,6 +3332,8 @@ async function takeBedBack(rt: AgentRuntime, ctx: JobContext, bed: Pos & { id: s
   const count = async () => Object.entries(await rt.body.itemCounts()).filter(([id]) => BED.test(id)).reduce((a, [, n]) => a + n, 0);
   const before = await count();
   await collect(rt, ctx, { blocks: [bed.id], count: 1, radius: 8, dig: false, maxSeconds: 30 }).catch(() => "");
+  // A bed on a ledge drops its item over the edge, beyond the few blocks collect looks in (NT2 12-29 00:43).
+  if ((await count()) <= before) await pickUpDrops(rt, ctx, [bed], totalItems(await rt.body.itemCounts()), 4, 14).catch(() => false);
   const ok = (await count()) > before;
   ctx.log(ok ? `took the ${shortId(bed.id)} at ${fmtPos(bed)} back` : `could not take the ${shortId(bed.id)} at ${fmtPos(bed)} back`);
   return ok;
