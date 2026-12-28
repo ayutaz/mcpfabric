@@ -2084,6 +2084,30 @@ test("a hold on the dragon steps out of its breath on the ground and holds on fr
   }
 });
 
+test("a hold on the dragon leaves a pearl lying in its breath and fetches one out of it", async () => {
+  for (const [inCloud, want] of [[true, false], [false, true]] as const) {
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_end";
+      world.followY = true;
+      for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+      world.give("minecraft:diamond_sword", 1, 0);
+      world.mobs.push({ uuid: "d1", type: "minecraft:ender_dragon", x: 0.5, y: 90, z: 0.5, health: 200 });
+      if (inCloud) world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 4.5, y: 64, z: 0.5, health: 1, radius: 1.5 });
+      world.drops.push({ uuid: "p1", id: "minecraft:ender_pearl", count: 1, x: 4.5, y: 64, z: 0.5 });
+      const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["ender_dragon"], radius: 32, maxSeconds: 2 }));
+      for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      const log = rt.jobs.get(job.id)!.log.join("\n");
+      assert.equal(/fetching 1x ender_pearl/.test(log), want, `${inCloud ? "in" : "out of"} the breath: ${log}`);
+      assert.doesNotMatch(log, /stepped out of the dragon's breath/, "the player itself was never in it");
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
+  }
+});
+
 test("a hold on the dragon reports its health from first to last sight and the part struck", async () => {
   const h = setup();
   try {

@@ -2188,6 +2188,8 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let hits = 0;
   let dodged = 0;
   let breathAt = 0;
+  let clouds: NearbyEntity[] = [];
+  const inBreath = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
   let kills = 0;
   let ate = 0;
   let picked = 0;
@@ -2225,8 +2227,8 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     // of it to the nearest clear spot round it, as near the first spot as can be, and the hold goes on from there.
     if (types?.some((t) => /ender_dragon$/.test(t)) && Date.now() - breathAt >= BREATH_CHECK_MS) {
       breathAt = Date.now();
-      const clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
-      const inside = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
+      clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
+      const inside = inBreath;
       if (inside(self)) {
         const c = clouds.filter((e) => Math.abs(e.y - self.y) <= 2.5).sort((a, b) => Math.hypot(a.x - self.x, a.z - self.z) - Math.hypot(b.x - self.x, b.z - self.z))[0]!;
         const out = Array.from({ length: 8 }, (_, k) => {
@@ -2367,7 +2369,9 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       // Not out of the walls with a crowd of shooters about, near or not: D1 (12-17 09:22) went for a rod with 13
       // blazes within 16 blocks of its pocket, did not reach it and was fireballed on the way back.
       const shooters = mobs.filter((m) => SHOOTER.test(m.type) && m.distance <= 16).length;
-      if (drop && mobs.every((m) => m.distance > 8) && shooters < HOLD_FETCH_MAX_SHOOTERS) {
+      // Not into the dragon's breath for a drop: F1 (12-28 14:11) went for an ender pearl by the fountain with the
+      // dragon at 47 of 200 and died of its magic there.
+      if (drop && mobs.every((m) => m.distance > 8) && shooters < HOLD_FETCH_MAX_SHOOTERS && !inBreath(drop)) {
         await lower();
         ctx.log(`fetching ${drop.item!.count}x ${shortId(drop.item!.id)} at ${fmtPos(drop)}`);
         // pathTo only starts the walk: wait for it before turning back, or the walk back replaces it at once and the
