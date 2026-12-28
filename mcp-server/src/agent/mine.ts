@@ -1023,8 +1023,12 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     rehold = false;
     ctx.progress(`tunnel ${opts.direction} at y ${feet.y}: ${dug}/${opts.length}`);
     const ahead = add(feet, d);
-    const cells = [up(ahead, 1), ahead];
-    const open = new Set([...cells, feet, up(feet, 1)].map(key));
+    // On a block lower than a full one (soul sand, farmland, a path, a slab) the head is over the tunnel's two cells:
+    // its third one has to be open too for the first step (B2 12-29: "could not step to 103 89 35" from y 89.875 on
+    // soul sand, a block of it at the head's height ahead). After a step the player stands at the tunnel's level.
+    const high = dug === 0 && start.y - feet.y > 0.05;
+    const cells = high ? [up(ahead, 2), up(ahead, 1), ahead] : [up(ahead, 1), ahead];
+    const open = new Set([...cells, feet, up(feet, 1), ...(high ? [up(feet, 2)] : [])].map(key));
     const around = cells.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !open.has(key(p)));
     let t = Date.now();
     const probes = await rt.body.blocks([...cells, ...around]);
@@ -1032,7 +1036,7 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     const hazard = probes.find((b) => HAZARD.test(b.id ?? ""));
     if (hazard) throw new JobFailure(summary(`${shortId(hazard.id!)} ahead at ${fmtPos(hazard)}`));
     const inCells = probes.slice(0, cells.length).find((b) => targets.has(b.id ?? ""));
-    const over = probes.find((b) => b.x === ahead.x && b.y === ahead.y + 2 && b.z === ahead.z);
+    const over = probes.find((b) => b.x === ahead.x && b.y === cells[0]!.y + 1 && b.z === ahead.z);
     t = Date.now();
     for (const [k, c] of cells.entries()) {
       const why = await breakCell(c, probes[k], k === 0 && FALLING.test(over?.id ?? ""));
@@ -1084,7 +1088,12 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
   const { x0, z0, x1, z1 } = opts.area;
   const inArea = (p: Pos) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1;
   const guard = new Guard(rt, ctx);
-  const feetOf = (s: Pos): Pos => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
+  // Standing on a block lower than a full one (soul sand at y 89 puts the feet at 89.875), that block is the one under
+  // the feet, not the one under it.
+  const feetOf = (s: Pos & { onGround?: boolean }): Pos => {
+    const y = Math.floor(s.y + 0.01);
+    return { x: Math.floor(s.x), y: s.onGround && s.y - y > 0.05 ? y + 1 : y, z: Math.floor(s.z) };
+  };
   const start = feetOf(await rt.body.self());
   let dug = 0;
   let moves = 0;

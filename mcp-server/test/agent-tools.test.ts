@@ -1018,6 +1018,55 @@ test("find_stronghold goes on from a given chunk corner and climbs onto the room
   }
 });
 
+test("dig_tunnel steps on from soul sand with the head a block higher than the tunnel", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    // B2 (12-29 02:54): on soul sand at y 89 the feet are at 89.875 and the head reaches into y 91; the tunnel at
+    // y 89 opened 89 and 90 ahead, a block of soul sand at 91 stayed, and every first step failed.
+    world.followY = true;
+    world.headroom = true;
+    for (let x = 95; x <= 106; x++) for (let z = 34; z <= 36; z++) for (let y = 87; y <= 93; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    world.set({ x: 104, y: 89, z: 35 }, "minecraft:soul_sand").set({ x: 103, y: 91, z: 35 }, "minecraft:soul_sand");
+    for (const y of [90, 91]) world.blocks.delete(`104,${y},35`);
+    for (const y of [89, 90]) world.blocks.delete(`103,${y},35`);
+    Object.assign(world.player, { x: 104.3, y: 89.875, z: 35.5 });
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    const out = await tool("dig_tunnel", { direction: "west", length: 3, waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*end of the tunnel: 3 blocks of tunnel west at y 89 from 104 89 35 to 101 89 35/, out);
+    assert.equal(world.blocks.get("103,91,35"), undefined, "the block at the head's height is broken");
+    assert.equal(world.blocks.get("102,91,35"), "minecraft:netherrack", "only the first step opens a third block");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_stronghold digs its shaft from soul sand: the block under the feet is the soul sand", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.worldId = "sp:soul-sand-test";
+    world.give("minecraft:ender_eye", 2).give("minecraft:diamond_pickaxe", 1);
+    world.followY = true;
+    world.gravity = true;
+    world.stronghold = { x: 992, z: 304 };
+    for (let x = 988; x <= 1002; x++) for (let z = 300; z <= 314; z++) {
+      world.set({ x, y: 63, z }, "minecraft:soul_sand");
+      for (let y = 21; y < 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    }
+    for (let x = 994; x <= 998; x++) for (let z = 306; z <= 310; z++) world.set({ x, y: 20, z }, "minecraft:stone_bricks").set({ x, y: 10, z }, "minecraft:mossy_stone_bricks");
+    Object.assign(world.player, { x: 1000.5, y: 63.875, z: 311.5 });
+    const out = await tool("find_stronghold", { x: 992, z: 304, waitSeconds: 50 });
+    const m = /\[done\][\s\S]*in the stronghold's first room at \d+ 11 \d+ \(its chunk corner 992 304\): broke through the stone_bricks at (\d+) 20 (\d+); now at \d+ 11 \d+: a shaft of 43 blocks from y 64/.exec(out);
+    assert.ok(m, out);
+    assert.equal(world.blocks.get(`${m[1]},63,${m[2]}`), undefined, "the soul sand under the feet is broken");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job ends the shelter reflex that holds the player for a spawner's silverfish", async () => {
   const h = setup();
   try {

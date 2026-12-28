@@ -8,6 +8,8 @@ import type { Bridge, Recipe } from "../src/agent/body.js";
 
 type P = { x: number; y: number; z: number };
 const key = (p: P) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
+/** The top of a solid block lower than a full one (the player stands on it there), else 1. */
+const partialHeight = (id: string) => (/soul_sand$|:mud$/.test(id) ? 0.875 : /farmland$|dirt_path$/.test(id) ? 0.9375 : 1);
 
 const POI = /(chest|barrel|crafting_table|furnace|_bed|spawner|nether_portal)$/;
 const DROPS: Record<string, string> = {
@@ -56,6 +58,11 @@ export class FakeWorld implements Bridge {
   navNudge: { dx: number; dz: number } | undefined;
   /** With gravity: the player stands on any block under its 0.6-wide box, not only the one under its centre. */
   hitbox = false;
+  /**
+   * A step by nav.pathTo into the next column needs room there for the player's box (1.8 high) at its present height:
+   * from soul sand (y .875) that is three blocks.
+   */
+  headroom = false;
   /** When it returns true, nav.pathTo from the player's spot to that target finds no path. */
   noPath: ((p: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }) => boolean) | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
@@ -286,7 +293,7 @@ export class FakeWorld implements Bridge {
           const id = state?.replace(/\[.*$/, "");
           const out: Record<string, unknown> = { ...pos, loaded: true, air: !id, id: id ?? "minecraft:air", state: state ?? "minecraft:air" };
           if (id) {
-            out.height = /torch|flower|short_grass|tall_grass|peony|rose_bush|poppy|dandelion|_sign|rail|_button|_pressure_plate/.test(id) ? 0 : /_carpet$/.test(id) ? 0.0625 : /_fence$|_wall$/.test(id) ? 1.5 : 1;
+            out.height = /torch|flower|short_grass|tall_grass|peony|rose_bush|poppy|dandelion|_sign|rail|_button|_pressure_plate/.test(id) ? 0 : /_carpet$/.test(id) ? 0.0625 : /_fence$|_wall$/.test(id) ? 1.5 : partialHeight(id);
             out.climbable = /ladder|vine|scaffolding/.test(id);
           }
           if (a.tool && id) {
@@ -308,6 +315,11 @@ export class FakeWorld implements Bridge {
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPath?.(p, target)) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.needsDig.has(key(target)) && !a.allowDig) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.headroom && Math.abs(Math.floor(a.x) - Math.floor(p.x)) + Math.abs(Math.floor(a.z) - Math.floor(p.z)) === 1) {
+          for (let y = Math.floor(p.y + 0.01); y <= Math.floor(p.y + 1.79); y++) {
+            if (this.blockAt({ x: Math.floor(a.x), y, z: Math.floor(a.z) } as P)) throw new BridgeError({ code: "not_found", message: "No path found" });
+          }
+        }
         if (this.strandedAbove !== undefined && p.y > this.strandedAbove) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathUp && a.y > p.y + 1 && !(this.pillarUp && a.allowPillar === true)) throw new BridgeError({ code: "not_found", message: "No path found" });
@@ -335,6 +347,9 @@ export class FakeWorld implements Bridge {
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
         p.z = Math.floor(a.z) + 0.5;
         p.y = this.followY ? Math.floor(a.y) : 64;
+        // On a block lower than a full one (soul sand): on its top.
+        const floorId = this.followY ? this.blockAt({ x: Math.floor(a.x), y: p.y - 1, z: Math.floor(a.z) } as P)?.replace(/\[.*$/, "") : undefined;
+        if (floorId && partialHeight(floorId) < 1) p.y = p.y - 1 + partialHeight(floorId);
         this.navState = "reached";
         if (onTop && this.navNudge) {
           p.x += this.navNudge.dx;
@@ -594,11 +609,11 @@ export class FakeWorld implements Bridge {
               }
             }
           }
-          if (this.gravity && !this.hitbox && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.floor(p.y) - 1) {
+          if (this.gravity && !this.hitbox && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.ceil(p.y - 0.05) - 1) {
             let y = Math.floor(a.y);
             while (y > -64 && !this.blockAt({ x: a.x, y: y - 1, z: a.z } as P)) y--;
             p.y = y;
-          } else if (this.gravity && this.hitbox && Math.floor(a.y) === Math.floor(p.y) - 1) {
+          } else if (this.gravity && this.hitbox && Math.floor(a.y) === Math.ceil(p.y - 0.05) - 1) {
             // With hitbox: the player (0.6 wide) stands on any block under its box, and falls once none is left.
             const under = (y: number) => [[-0.3, -0.3], [-0.3, 0.3], [0.3, -0.3], [0.3, 0.3]].some(([ox, oz]) => this.blockAt({ x: Math.floor(p.x + ox!), y, z: Math.floor(p.z + oz!) } as P));
             if (!under(Math.floor(a.y))) {
