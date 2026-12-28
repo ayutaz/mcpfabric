@@ -210,6 +210,32 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
   const misses = new Map<string, number>();
   const far = new Set<string>();
   const moved = new Set<string>();
+  const cages = new Map<string, boolean>();
+  let dodged = 0;
+  let offFountain = false;
+  /**
+   * Out of the dragon's breath. B1 (12-28 19:14-19:28, ten crystals up, the dragon strafing) lost 4 health a second
+   * standing to shoot, 17 to 1 in eight seconds twice, and died to its magic: its fireballs burst into a cloud where
+   * the player stands. Checked before each draw and while each arrow flies; out to the nearest clear spot round it.
+   */
+  const outOfBreath = async (): Promise<boolean> => {
+    const me = await rt.body.self();
+    const clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
+    const inside = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
+    if (!inside(me)) return false;
+    const c = clouds.filter((e) => Math.abs(e.y - me.y) <= 2.5).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]!;
+    const out = Array.from({ length: 8 }, (_, k) => {
+      const a = (k * Math.PI) / 4;
+      const d = (c.radius ?? 3) + BREATH_MARGIN + 1.5;
+      return { x: c.x + Math.cos(a) * d, y: me.y, z: c.z + Math.sin(a) * d };
+    }).filter((q) => !inside(q) && Math.hypot(q.x, q.z) >= PERCH_R).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0];
+    if (!out) return false;
+    await rt.body.stopUsing().catch(() => undefined);
+    await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 5, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
+    await waitNavigation(rt, ctx, 6_000);
+    if (dodged++ < 5) ctx.log(`stepped out of the dragon's breath at ${fmtPos(c)} to ${fmtPos(await rt.body.self())}`);
+    return true;
+  };
   const left = async () => (await rt.body.entities(radius, ["object"])).filter((e) => e.type === CRYSTAL);
   /** Iron bars round the crystal (a cage): no spot on the ground gets an arrow in. */
   const caged = async (c: Pos): Promise<boolean> => {
@@ -227,12 +253,35 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
       return rt.body.self();
     });
     const crystals = await left();
-    const open = crystals.filter((c) => (misses.get(c.uuid) ?? 0) < 3 && !far.has(c.uuid));
     const summary = (why: string) => {
-      const rest = crystals.length ? `; ${crystals.length} left: ${crystals.map((c) => `${fmtPos(c)}${(misses.get(c.uuid) ?? 0) >= 3 ? " (missed 3 times: caged or hidden)" : far.has(c.uuid) ? " (out of bow range)" : ""}`).join(", ")}` : "";
+      const rest = crystals.length ? `; ${crystals.length} left: ${crystals.map((c) => `${fmtPos(c)}${cages.get(c.uuid) ? " (caged: break_cages)" : (misses.get(c.uuid) ?? 0) >= 3 ? " (missed 3 times: caged or hidden)" : far.has(c.uuid) ? " (out of bow range)" : ""}`).join(", ")}` : "";
       return `${why}: ${destroyed} crystal${destroyed === 1 ? "" : "s"} destroyed with ${shots} arrow${shots === 1 ? "" : "s"}${rest}`;
     };
     if (crystals.length === 0) return summary("no crystal left in sight");
+    // A caged one takes no arrow from the ground: B1 (12-28) shot three at each before moving on, standing in the
+    // dragon's fire. Leave them to break_cages from the start.
+    for (const c of crystals) {
+      if (!cages.has(c.uuid)) cages.set(c.uuid, await caged(c));
+      if (cages.get(c.uuid)) misses.set(c.uuid, 3);
+    }
+    if (await outOfBreath()) continue;
+    // Off the fountain, where the dragon perches and breathes (B1 died at 0 63 28 to its magic): out to PERCH_SPOT
+    // toward the next crystal before standing to shoot.
+    const open = crystals.filter((c) => (misses.get(c.uuid) ?? 0) < 3 && !far.has(c.uuid));
+    const firstOpen = open[0];
+    if (firstOpen && !offFountain && Math.hypot(self.x, self.z) < PERCH_R) {
+      offFountain = true;
+      const r = Math.hypot(firstOpen.x, firstOpen.z);
+      const k = r > 0 ? Math.max(PERCH_R, Math.min(PERCH_SPOT, r - PERCH_R)) / r : 0;
+      const spot = { x: Math.round(firstOpen.x * k), y: 64, z: Math.round(firstOpen.z * k) };
+      ctx.log(`off the fountain (the dragon perches there) to ${spot.x} ${spot.z} to shoot`);
+      try {
+        await travel(rt, ctx, spot, { reach: 3, minHealth });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+      }
+      continue;
+    }
     // Hidden or out of range from here, not caged: walk to the island's side of its pillar, SHOOT_SPOT blocks in from
     // it, and shoot again. In A1 (12-26) the model walked to a new spot by hand after each "nothing more to shoot",
     // a minute or more of turns each time.
@@ -270,8 +319,12 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
       continue;
     }
     shots++;
-    // Flight time: about distance / 2.5 ticks.
-    await ctx.sleep(((c.distance / 2.5) * 50 + 400) * TICK_SCALE + 300);
+    // Flight time: about distance / 2.5 ticks; out of the breath meanwhile.
+    const landed = Date.now() + ((c.distance / 2.5) * 50 + 400) * TICK_SCALE + 300;
+    while (Date.now() < landed) {
+      await ctx.sleep(Math.min(300, Math.max(0, landed - Date.now())));
+      await outOfBreath();
+    }
     if ((await left()).some((e) => e.uuid === c.uuid)) misses.set(c.uuid, (misses.get(c.uuid) ?? 0) + 1);
     else {
       destroyed++;
@@ -283,6 +336,12 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
 const BARS = "minecraft:iron_bars";
 const COBBLE = "minecraft:cobblestone";
 const DIRS4 = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+/** Within this many blocks of the fountain the dragon perches and breathes; shoot_crystals shoots from PERCH_SPOT out. */
+const PERCH_R = 10;
+const PERCH_SPOT = 20;
+/** How far (blocks) shoot_crystals looks for the dragon's breath on the ground, and the margin round a cloud. */
+const BREATH_SEEN = 16;
+const BREATH_MARGIN = 0.8;
 /** Horizontal blocks in from a pillar (toward the island's middle) that shoot_crystals walks to for a crystal it could not hit. */
 const SHOOT_SPOT = 22;
 /** Horizontal blocks from the crystal to the column it is shot from: its blast there is a few points in diamond armor. */

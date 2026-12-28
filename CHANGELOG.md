@@ -379,6 +379,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `shoot_crystals` steps out of the dragon's breath before each draw and while each arrow flies, shoots from 20 blocks out instead of from the fountain where the dragon perches, and leaves caged crystals to `break_cages` from the start instead of shooting three arrows at each.
 - `travel_to` (when it may dig) and `dig_up` first move a pickaxe kept in the main inventory into a free hotbar slot: the walker digs with hotbar items only, so with the pickaxe in the main inventory every stone block cost bare-hand time, `travel_to` ended "no route ... even digging" from under a hill and `dig_up` dug its staircase by hand.
 - `dig_up` with a pickaxe digs a staircase step block by block (taking falling gravel out until it stops) when the walker turns from every side, as in a pocket of gravel, instead of ending "no way up".
 - `fight` for animals makes room in a full inventory before the hunt, and the junk thrown to make room (there and in `pick_up_items`, crafting) takes in flowers, Nether roots, shroomlights, nether brick fences, wart blocks, eggs and raw copper: a full inventory picked up mutton into its stack and no wool, so no bed could be made.

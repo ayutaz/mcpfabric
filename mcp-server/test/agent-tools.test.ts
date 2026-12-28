@@ -650,9 +650,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.caged.add("c2");
     // Its cage: shoot_crystals walks nowhere for it.
     for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) === 2 || Math.abs(dz) === 2) world.set({ x: 40 + dx, y: 90, z: dz }, "minecraft:iron_bars");
+    // The dragon's breath where the player will stand to shoot (B1 12-28: 17 to 1 health in eight seconds, standing).
+    world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 10.5, y: 64, z: 0.5, health: 1, radius: 2 });
     const out = await tool("shoot_crystals", { waitSeconds: 50 });
-    assert.match(out, /\[done\][\s\S]*nothing more to shoot from here: 1 crystal destroyed with 4 arrows; 1 left: 41 90 1 \(missed 3 times/);
-    assert.equal(world.count("minecraft:arrow"), 6);
+    // the caged one takes no arrow; the player leaves the fountain, where the dragon perches, and the breath
+    assert.match(out, /\[done\][\s\S]*nothing more to shoot from here: 1 crystal destroyed with 1 arrow; 1 left: 41 90 1 \(caged: break_cages\)/, out);
+    assert.match(out, /off the fountain \(the dragon perches there\) to 11 0 to shoot[\s\S]*stepped out of the dragon's breath at 11 64 1 to/);
+    assert.ok(Math.hypot(world.player.x - 10.5, world.player.z - 0.5) > 2.8, `out of the cloud: ${world.player.x} ${world.player.z}`);
+    assert.equal(world.count("minecraft:arrow"), 9);
     assert.ok(world.looks.every((l) => l.y > 64), "aimed upwards, above the target line");
   },
   break_cages: async ({ world, tool }) => {
