@@ -63,7 +63,7 @@ export class FakeWorld implements Bridge {
   worn: Record<string, { id: string; count: number }> = {};
   /** Hostile mobs around the player. */
   /** `drop`: what the mob leaves when killed, `dropAt` how far from where it died (a fish's floats up and drifts). */
-  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; vx?: number; vz?: number; drop?: string; dropAt?: { x: number; y: number; z: number } }[] = [];
+  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; radius?: number; vx?: number; vz?: number; drop?: string; dropAt?: { x: number; y: number; z: number } }[] = [];
   /** Game messages for events.getRecent; `sleepRefusal` makes a bed answer with that message instead. */
   events: { id: number; type: string; data: Record<string, unknown> }[] = [];
   sleepRefusal?: string;
@@ -354,7 +354,8 @@ export class FakeWorld implements Bridge {
           }
         }
         this.calls.push(`attack:${a.uuid}`);
-        return "ok";
+        // like the mod: a hit on the dragon lands on one of its parts
+        return mob && /ender_dragon$/.test(mob.type) ? { ok: true, part: "head" } : "ok";
       }
       case "player.getEquipment":
         return { ...this.worn };

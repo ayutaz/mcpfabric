@@ -100,6 +100,8 @@ export interface NearbyEntity extends Pos {
   vx?: number;
   vz?: number;
   health?: number;
+  /** An area effect cloud's radius (the dragon's breath on the ground). */
+  radius?: number;
   item?: { id: string; count: number };
 }
 
@@ -220,7 +222,8 @@ export class Body {
   }
 
   /** Attack an entity; ok is false when it was out of reach and nothing was sent. */
-  attack(uuid: string): Promise<{ ok?: boolean }> {
+  /** `part`: the part of a many-part mob the hit landed on (the ender dragon: head, neck, body, wings, tail). */
+  attack(uuid: string): Promise<{ ok?: boolean; part?: string }> {
     return this.bridge.call("interact.attackEntity", { uuid });
   }
 

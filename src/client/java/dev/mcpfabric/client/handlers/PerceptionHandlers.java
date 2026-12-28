@@ -19,6 +19,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
@@ -429,8 +430,9 @@ public final class PerceptionHandlers {
 		if (e instanceof Enemy) return "hostile";
 		if (e instanceof LivingEntity) return "passive";
 		// Objects the End stages are about: a thrown eye of ender flies toward the stronghold, and the
-		// crystals heal the dragon. Other non-living entities (arrows, orbs, boats) stay "other".
-		if (e instanceof EyeOfEnder || e instanceof EndCrystal) return "object";
+		// crystals heal the dragon, and the dragon's breath lies on the ground as a cloud that hurts whoever stands in
+		// it. Other non-living entities (arrows, orbs, boats) stay "other".
+		if (e instanceof EyeOfEnder || e instanceof EndCrystal || e instanceof AreaEffectCloud) return "object";
 		return "other";
 	}
 
@@ -450,6 +452,7 @@ public final class PerceptionHandlers {
 			o.addProperty("z", e.getZ());
 			o.addProperty("distance", Math.sqrt(e.distanceToSqr(player)));
 			if (e instanceof LivingEntity living) o.addProperty("health", living.getHealth());
+			if (e instanceof AreaEffectCloud cloud) o.addProperty("radius", cloud.getRadius());
 			if (e instanceof EyeOfEnder) {
 				o.addProperty("vx", e.getDeltaMovement().x);
 				o.addProperty("vz", e.getDeltaMovement().z);

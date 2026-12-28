@@ -2146,6 +2146,10 @@ const SHIELD = "minecraft:shield";
 const MELEE = /^minecraft:(wither_skeleton|zombie|husk|drowned|zombie_villager|zombified_piglin|piglin_brute|vindicator|hoglin|zoglin|enderman|spider|cave_spider)$/;
 /** How close a `threat` mob comes before a hold calls onThreat (blocks). */
 const THREAT_REACH = 4;
+/** How often a dragon hold looks for its breath on the ground (ms), how far (blocks), and the margin round a cloud. */
+const BREATH_CHECK_MS = 400;
+const BREATH_SEEN = 16;
+const BREATH_MARGIN = 0.8;
 /** The player-inventory index of the off hand (inventory.swapSlots). */
 const OFFHAND_SLOT = 40;
 
@@ -2179,8 +2183,11 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     blocking = false;
     await rt.body.stopUsing().catch(() => undefined);
   };
-  const spot = await rt.body.self();
+  let spot: Pos = await rt.body.self();
+  const home = { ...spot };
   let hits = 0;
+  let dodged = 0;
+  let breathAt = 0;
   let kills = 0;
   let ate = 0;
   let picked = 0;
@@ -2193,8 +2200,13 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
+  // The dragon's health when the hold first saw it and last saw it: whether the holds wear it down or crystals heal it
+  // back is what decides between fighting on and going for the caged crystals (A0, 12-28).
+  const dragon: { first?: number; last?: number; part?: string } = {};
+  const dragonNote = () =>
+    dragon.first === undefined ? "" : `; dragon health ${dragon.first.toFixed(0)} → ${(dragon.last ?? dragon.first).toFixed(0)} of 200${dragon.part ? ` (last hit on its ${dragon.part})` : ""}`;
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${dragonNote()}`;
   try {
   for (;;) {
     ctx.checkpoint();
@@ -2203,6 +2215,35 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     const seen = await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]);
     const mobs = seen.filter(want).sort((a, b) => a.distance - b.distance);
     const near = mobs.filter((m) => m.distance <= holdReach(m.type));
+    const drag = mobs.find((m) => /ender_dragon$/.test(m.type) && m.health !== undefined);
+    if (drag) {
+      dragon.first ??= drag.health;
+      dragon.last = drag.health;
+    }
+    // The dragon's breath lies on the ground as a cloud that hurts whoever stands in it: about 20 of A1's 35 deaths
+    // (12-26) were its magic, and in F1 (12-28) holds by the fountain stood in it until they stopped at minHealth. Out
+    // of it to the nearest clear spot round it, as near the first spot as can be, and the hold goes on from there.
+    if (types?.some((t) => /ender_dragon$/.test(t)) && Date.now() - breathAt >= BREATH_CHECK_MS) {
+      breathAt = Date.now();
+      const clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
+      const inside = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
+      if (inside(self)) {
+        const c = clouds.filter((e) => Math.abs(e.y - self.y) <= 2.5).sort((a, b) => Math.hypot(a.x - self.x, a.z - self.z) - Math.hypot(b.x - self.x, b.z - self.z))[0]!;
+        const out = Array.from({ length: 8 }, (_, k) => {
+          const a = (k * Math.PI) / 4;
+          const d = (c.radius ?? 3) + BREATH_MARGIN + 1.5;
+          return { x: c.x + Math.cos(a) * d, y: self.y, z: c.z + Math.sin(a) * d };
+        }).filter((p) => !inside(p)).sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z))[0];
+        if (out) {
+          await lower();
+          await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 6, allowDig: false, allowPillar: false }).catch(() => undefined);
+          await waitNavigation(rt, ctx, 7_000);
+          spot = await rt.body.self();
+          if (dodged++ < 5) ctx.log(`stepped out of the dragon's breath at ${fmtPos(c)} to ${fmtPos(spot)}`);
+          continue;
+        }
+      }
+    }
     // A blaze hold left wither skeletons alone (not one of its types) while they came into the opening: D2 and D1
     // (12-16) died in the pocket to them, D3 fled one into lava.
     const threat = opts.threat && opts.onThreat ? seen.find((m) => opts.threat!.test(m.type) && m.distance <= THREAT_REACH) : undefined;
@@ -2278,7 +2319,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         throw new JobFailure(`stopped for safety: health ${self.health.toFixed(0)}/${self.maxHealth.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
       }
     }
-    ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed`);
+    ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed${dragon.last !== undefined ? ` · dragon ${dragon.last.toFixed(0)}/200` : ""}`);
     // Between swings at a mob in reach, the shield toward the nearest shooter: a blaze's fireball sets the player
     // alight, and 20 of the 30 Nether deaths of 12-16 06:00-12:00 were fire, most of them in a stand striking blazes
     // with the shield down for the whole of the sword's cooldown.
@@ -2303,11 +2344,12 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         // whole group: D4 (12-16 14:58, 16:26, 16:41) was slain by them three times at its blaze stand.
         if (!PROVOKABLE.test(m.type) && seen.some((c) => PROVOKABLE.test(c.type) && !want(c) && Math.hypot(c.x - m.x, c.z - m.z) <= 2.2 && Math.abs(c.y - m.y) <= 1.5)) continue;
         await rt.body.lookAt({ x: m.x, y: m.y + holdAim(m.type), z: m.z }).catch(() => undefined);
-        const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
+        const r: { ok?: boolean; part?: string } = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
         if (r.ok !== false) {
           hits++;
           lastHit = Date.now();
           struck.set(m.uuid, { at: lastHit, hp: m.health });
+          if (r.part) dragon.part = r.part;
           swung = true;
           break;
         }

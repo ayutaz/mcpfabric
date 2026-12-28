@@ -22,6 +22,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.EnderDragonPart;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -294,19 +296,21 @@ public final class InteractHandlers {
 				LocalPlayer p = ClientMc.player();
 				Entity e = findEntity(uuid);
 				return new EntityAim(ClientMc.level().dimension(), e.getUUID(), e.getName().getString(),
-						ClientMc.canReachEntity(p, e, ENTITY_REACH_BUFFER));
+						ClientMc.canReachEntity(p, strikePart(p, e), ENTITY_REACH_BUFFER));
 			});
 			if (!aim.inReach()) return outOfReach(aim);
 			// The client only predicts the hit: with an integrated server, report the target's health there.
 			ServerLevel level = ServerSide.level(aim.dimension());
 			Float before = level == null ? null : ServerSide.call(level, () -> serverHealth(level, aim.entity()));
-			ClientMc.call(() -> {
+			String part = ClientMc.call(() -> {
 				LocalPlayer p = ClientMc.player();
-				ClientMc.gameMode().attack(p, findEntity(uuid));
+				Entity target = strikePart(p, findEntity(uuid));
+				ClientMc.gameMode().attack(p, target);
 				swingAttack(p);
-				return null;
+				return target instanceof EnderDragonPart dp ? dp.name : null;
 			});
 			JsonObject o = Json.ok("attacked " + aim.name());
+			if (part != null) o.addProperty("part", part);
 			if (level == null) {
 				o.addProperty("note", "Connected to a remote server: the attack was sent but its effect cannot be confirmed.");
 				return o;
@@ -364,6 +368,28 @@ public final class InteractHandlers {
 
 	/** An entity action's target, read on the client thread. */
 	private record EntityAim(ResourceKey<Level> dimension, UUID entity, String name, boolean inReach) {}
+
+	/**
+	 * What a hit on {@code e} strikes. The ender dragon's own entity takes a hit as one on its body (a quarter of the
+	 * damage plus one: 2.75 from a diamond sword), its head takes it whole, so a dragon is struck on its head when the
+	 * head is in reach, else on its nearest part in reach (a player's swing lands on the part under the crosshair).
+	 * Every other entity is struck as it is.
+	 */
+	private static Entity strikePart(LocalPlayer p, Entity e) {
+		if (!(e instanceof EnderDragon dragon)) return e;
+		if (ClientMc.canReachEntity(p, dragon.head, ENTITY_REACH_BUFFER)) return dragon.head;
+		Entity best = e;
+		double bestDist = Double.MAX_VALUE;
+		for (EnderDragonPart part : dragon.getSubEntities()) {
+			if (!ClientMc.canReachEntity(p, part, ENTITY_REACH_BUFFER)) continue;
+			double d = part.getBoundingBox().distanceToSqr(p.getEyePosition());
+			if (d < bestDist) {
+				bestDist = d;
+				best = part;
+			}
+		}
+		return best;
+	}
 
 	private static JsonObject outOfReach(EntityAim aim) {
 		JsonObject o = new JsonObject();

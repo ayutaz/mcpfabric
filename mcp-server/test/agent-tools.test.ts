@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
+import { breakCagedCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
@@ -1937,6 +1938,82 @@ test("a hold that douses puts out the fire a fireball left in and round its spot
     assert.match(j.log.join("\n"), /put out the fire at /, j.log.join("\n"));
     assert.match(String(j.result), /put out fire 1 time/);
     assert.ok(!world.blocks.has("1,64,0") && !world.blocks.has("0,65,0"), "both fires are out");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages bridges out from the opened cage and shoots from the bridge, with no second column", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.followY = true;
+    for (let x = 14; x <= 34; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+    for (let y = 64; y <= 79; y++) for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:obsidian");
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [79, 80, 81]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:iron_bars");
+    }
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9).give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+    world.caged.add("c1");
+    world.player.x = 30.5;
+    world.player.y = 64;
+    world.player.z = 0.5;
+    // An arrow gets in once the bars on its line are gone.
+    const open = setInterval(() => {
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(open);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
+    for (let x = 24; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobblestone", `bridge at ${x}`);
+    assert.ok(!world.paths.some((p) => (p as { x: number }).x === 28 && (p as { y: number }).y < 79), "no walk to a second column's foot");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hold on the dragon steps out of its breath on the ground and holds on from there", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.followY = true;
+    for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+    world.give("minecraft:diamond_sword", 1, 0);
+    world.mobs.push({ uuid: "d1", type: "minecraft:ender_dragon", x: 0.5, y: 80, z: 0.5, health: 200 });
+    world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 0.5, y: 64, z: 0.5, health: 1, radius: 3 });
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["ender_dragon"], radius: 32, maxSeconds: 2 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.match(j.log.join("\n"), /stepped out of the dragon's breath at 1 64 1 to /, j.log.join("\n"));
+    assert.match(String(j.result), /stepped out of the dragon's breath 1 time/, String(j.result));
+    assert.ok(Math.hypot(world.player.x - 0.5, world.player.z - 0.5) > 3.8, "out of the cloud");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hold on the dragon reports its health from first to last sight and the part struck", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+    world.give("minecraft:diamond_sword", 1, 0);
+    world.mobs.push({ uuid: "d1", type: "minecraft:ender_dragon", x: 2.5, y: 64, z: 0.5, health: 200 });
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["ender_dragon"], maxSeconds: 2 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const m = /dragon health 200 → (\d+) of 200 \(last hit on its head\)/.exec(String(j.result));
+    assert.ok(m && Number(m[1]) < 200, String(j.result));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

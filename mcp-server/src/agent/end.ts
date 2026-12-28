@@ -312,6 +312,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     return g < 2 ? undefined : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
+  const besideColumn = (s: Pos, col: Pos) => Math.abs(Math.floor(s.x) - col.x) <= 1 && Math.abs(Math.floor(s.z) - col.z) <= 1;
   /** Walk to the foot of the column at `col` and pillar up until the feet are at `top`. */
   const pillarAt = async (col: Pos, ground: number, top: number, what: string): Promise<boolean> => {
     let at = await rt.body.self();
@@ -337,9 +338,9 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     for (let hop = 0; hop < 40; hop++) {
       ctx.checkpoint();
       const s = await steady();
-      if (!onColumn(s, col)) break; // thrown off (the dragon)
       const y = Math.floor(s.y);
-      if (y >= top) return true;
+      if (y >= top && besideColumn(s, col)) return true;
+      if (!onColumn(s, col) && !(y > ground + 2 && besideColumn(s, col))) break; // thrown off (the dragon)
       ctx.progress(`${what}: pillaring at ${col.x} ${col.z}, y ${y} of ${top}`);
       await holdItem(rt, "minecraft:cobblestone");
       try {
@@ -353,7 +354,9 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       if (Math.floor((await rt.body.self()).y) <= y && ++fails >= 3) break;
     }
     const end = await rt.body.self();
-    const ok = Math.floor(end.y) >= top && onColumn(end, col);
+    // The walker's pillar moves can end the climb on a block beside the column (F1 12-28: "did not get up the column at
+    // -31 24 (at -31 83 25)", at the right height one block off): up there next to it is as good.
+    const ok = Math.floor(end.y) >= top && besideColumn(end, col);
     if (!ok) ctx.log(`did not get up the column at ${col.x} ${col.z} (at ${fmtPos(end)})`);
     return ok;
   };
@@ -415,6 +418,51 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const hole: Pos[] = [];
     for (const side of [0, 1, -1]) for (const h of [-1, 0, 1]) hole.push({ x: c.block.x + dx * 2 + px * side, y: cy + h, z: c.block.z + dz * 2 + pz * side });
     const barsLeft = async () => (await rt.body.blocks(hole)).some((b) => b.id === BARS);
+    /** Up to three arrows at the crystal from `spot` (standing on it); whether the crystal is gone. */
+    const shootThrough = async (spot: Pos): Promise<boolean> => {
+      for (let shot = 0; shot < 3; shot++) {
+        ctx.checkpoint();
+        await holdItem(rt, "minecraft:bow");
+        const s = await rt.body.self();
+        if (!onColumn(s, spot)) return false;
+        ctx.progress(`shooting the caged crystal at ${fmtPos(c)} through the hole`);
+        if (!(await shootAt(rt, ctx, s, { x: c.x, y: c.y + 0.8, z: c.z }))) return false;
+        shots++;
+        await ctx.sleep(900 * TICK_SCALE + 300);
+        if (!(await rt.body.entities(radius, ["object"])).some((e) => e.uuid === c.uuid)) return true;
+      }
+      return false;
+    };
+    /**
+     * From the top of the near column, lay cobblestone at the feet's level - 1 out along the axis to the far spot and
+     * walk out on it; whether the player stands on the far end at the crystal's height.
+     */
+    const bridgeOut = async (from: Pos, to: Pos, y: number): Promise<boolean> => {
+      const steps = Math.abs(to.x - from.x) + Math.abs(to.z - from.z);
+      for (let k = 1; k <= steps; k++) {
+        ctx.checkpoint();
+        await steady();
+        const cell = { x: from.x + dx * k, y: y - 1, z: from.z + dz * k };
+        ctx.progress(`cage at ${fmtPos(c)}: bridging out, ${k} of ${steps}`);
+        const [under] = await rt.body.blocks([cell]);
+        if (under?.air !== false) {
+          await holdItem(rt, COBBLE);
+          const r = await rt.body.placeAt(cell, COBBLE).catch((err: Error) => ({ result: err.message, placed: false }));
+          if (!/^success/i.test(r.result) && (await rt.body.blocks([cell]))[0]?.air !== false) {
+            ctx.log(`could not lay the bridge at ${fmtPos(cell)} (${r.result})`);
+            return false;
+          }
+        }
+        await rt.body.pathTo({ x: cell.x, y, z: cell.z }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+        await waitNavigation(rt, ctx, 10_000);
+        const s = await rt.body.self();
+        if (!onColumn(s, cell) || Math.floor(s.y) !== y) {
+          ctx.log(`not on the bridge at ${fmtPos(cell)} (at ${fmtPos(s)})`);
+          return false;
+        }
+      }
+      return true;
+    };
     if (await barsLeft()) {
       if (!(await pillarAt(near, plan.nearGround, cy, `cage at ${fmtPos(c)}`))) continue;
       const bs = await rt.body.blocks(hole, { tool: true });
@@ -432,22 +480,27 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         continue;
       }
       ctx.log(`opened the cage of ${fmtPos(c)} from ${near.x} ${near.z}`);
+      // Out along a bridge at the crystal's height, shot from its end, back along it and down the one column: in F1
+      // (12-28) the walk down and over to the far column's foot got stuck and the model did it this way by hand in three
+      // minutes. The second column stays the way when the bridge cannot be laid.
+      const out = await bridgeOut(near, far, cy);
+      if (out) {
+        const gone = await shootThrough(far);
+        await rt.body.pathTo({ x: near.x, y: cy, z: near.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+        await waitNavigation(rt, ctx, 18_000);
+        await descend(near, plan.nearGround, cy);
+        if (gone) {
+          broken++;
+          tried.delete(c.uuid);
+          ctx.log(`caged crystal at ${fmtPos(c)} destroyed from the bridge at ${far.x} ${far.z}`);
+        } else ctx.log(`caged crystal at ${fmtPos(c)} still there after shooting through the hole from the bridge`);
+        continue;
+      }
       // Back down the column (its blocks one by one; the landing is always the next block).
       await descend(near, plan.nearGround, cy);
     }
     if (!(await pillarAt(far, plan.farGround, cy, `shooting spot for ${fmtPos(c)}`))) continue;
-    let gone = false;
-    for (let shot = 0; shot < 3 && !gone; shot++) {
-      ctx.checkpoint();
-      await holdItem(rt, "minecraft:bow");
-      const s = await rt.body.self();
-      if (!onColumn(s, far)) break;
-      ctx.progress(`shooting the caged crystal at ${fmtPos(c)} through the hole`);
-      if (!(await shootAt(rt, ctx, s, { x: c.x, y: c.y + 0.8, z: c.z }))) break;
-      shots++;
-      await ctx.sleep(900 * TICK_SCALE + 300);
-      gone = !(await rt.body.entities(radius, ["object"])).some((e) => e.uuid === c.uuid);
-    }
+    const gone = await shootThrough(far);
     // Down again, picking the cobblestone back up for the next cage.
     await descend(far, plan.farGround, cy);
     if (gone) {

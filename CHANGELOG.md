@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- The entity list (`surroundings`, `query_entities`) reports area effect clouds, the dragon's breath lying on the ground among them, as objects with their radius, and `fight` with `hold` on the ender dragon steps out of such a cloud to the nearest clear spot round it and holds on from there, instead of standing in it until its health limit stops the job.
+- `fight` with `hold` reports the ender dragon's health when it first and last saw it (and the part its last hit landed on) in its result and progress, so a model can tell whether its holds wear the dragon down or the crystals heal it back.
 - `npm run test:fast` (mcp-server): the whole suite in about two minutes instead of more than ten, with `agent-tools` split across one process per CPU (`test/shard.ts`).
 - `break_cages` agent job: destroys the end crystals inside iron bar cages the way a player does: pillars up beside the pillar, mines a hole in the bars, digs down, pillars a second column 8 blocks out and shoots the crystal through the hole with the bow.
 - `leave_spawner` agent job: in the Nether with blazes about, digs a walled tunnel away from the blaze spawner under the floor, out of their sight, so the player can craft and set off from there.
@@ -376,6 +378,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `break_cages` lays a cobblestone bridge out along its line at the crystal's height once the cage is open and shoots from its end, then walks back and digs down the one column; the second column 8 blocks out is only the way when the bridge cannot be laid. A climb that ends at the crystal's height on a block beside the column counts as up (it used to be taken as a failed climb).
+- A hit on the ender dragon (`interact.attackEntity` with the dragon's uuid) lands on its head when the head is in reach, else on its nearest part in reach, and the result names the part. It used to strike the dragon's own entity, which the game takes as a hit on the body: a quarter of the damage plus one (2.75 from a diamond sword instead of 7).
 - `break_cages` steps back onto its column before digging down it (standing a block off, it dug nothing and the walk to the far column started high up), gives up one direction instead of failing the whole job when the foot of a column cannot be reached, and does not take a cobblestone column left by an earlier try for the ground. A full inventory also throws away leaf litter and the third and later stacks of end stone, basalt, blackstone and soul soil.
 - `blaze_stand` holds a pocket where it is when blazes are about and the spawner it found before is far off, instead of walking back to that spawner under their fire.
 - `blaze_stand` holds a pocket where its tunnel to the stand stopped under the floor, instead of walking on over the floor among the blazes.
