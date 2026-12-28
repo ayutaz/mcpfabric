@@ -2033,7 +2033,8 @@ test("break_cages bridges out from the opened cage and shoots from the bridge, w
     const j = rt.jobs.get(job.id)!;
     const log = j.log.join("\n");
     assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
-    for (let x = 24; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobblestone", `bridge at ${x}`);
+    for (let x = 25; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobblestone", `bridge at ${x}`);
+    assert.equal(world.blocks.get("24,79,0"), undefined, "its first block taken off before digging down the column");
     assert.ok(!world.paths.some((p) => (p as { x: number }).x === 28 && (p as { y: number }).y < 79), "no walk to a second column's foot");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
@@ -2067,7 +2068,8 @@ test("break_cages pillars and bridges on cobbled deepslate when it carries next 
     const j = rt.jobs.get(job.id)!;
     const log = j.log.join("\n");
     assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
-    for (let x = 24; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobbled_deepslate", `bridge at ${x}`);
+    for (let x = 25; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobbled_deepslate", `bridge at ${x}`);
+    assert.equal(world.blocks.get("24,79,0"), undefined, "its first block taken off before digging down the column");
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
@@ -2075,46 +2077,48 @@ test("break_cages pillars and bridges on cobbled deepslate when it carries next 
 });
 
 test("break_cages shoots from the bridge's end and digs down the column when the walker stops half a block off", async () => {
-  const h = setup();
-  try {
-    const { world, rt } = h;
-    world.player.dimension = "minecraft:the_end";
-    world.followY = true;
-    world.gravity = true;
-    world.hitbox = true;
-    // The walker stops within 0.6 of a block's centre: here always 0.55 toward the pillar, on the block before.
-    world.navNudge = { dx: -0.55, dz: 0 };
-    for (let x = 14; x <= 34; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
-    for (let y = 64; y <= 79; y++) for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:obsidian");
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-      if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [79, 80, 81]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:iron_bars");
-    }
-    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9).give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
-    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
-    world.caged.add("c1");
-    world.player.x = 30.5;
-    world.player.y = 64;
-    world.player.z = 0.5;
-    // The near column, once up it (the fake walker places no pillar blocks).
-    let built = false;
-    const open = setInterval(() => {
-      if (!built && world.player.y >= 80) {
-        for (let y = 64; y <= 79; y++) world.set({ x: 23, y, z: 0 }, "minecraft:cobblestone");
-        built = true;
+  for (const nudge of [-0.55, 0.45]) {
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_end";
+      world.followY = true;
+      world.gravity = true;
+      world.hitbox = true;
+      // The walker stops within 0.6 of a block's centre: 0.55 toward the pillar (on the block before), or 0.45 out (over the edge of the first bridge block, as in F1 12-28 14:31).
+      world.navNudge = { dx: nudge, dz: 0 };
+      for (let x = 14; x <= 34; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+      for (let y = 64; y <= 79; y++) for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:obsidian");
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [79, 80, 81]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:iron_bars");
       }
-      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
-    }, 5);
-    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
-    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
-    clearInterval(open);
-    const j = rt.jobs.get(job.id)!;
-    const log = j.log.join("\n");
-    assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
-    assert.ok(world.player.y < 70, `down the column (at y ${world.player.y})`);
-    assert.doesNotMatch(log, /not on the bridge|still \d+ blocks above the ground/, log);
-  } finally {
-    await h.rt.jobs.cancel().catch(() => undefined);
-    h.rt.close();
+      world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9).give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
+      world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+      world.caged.add("c1");
+      world.player.x = 30.5;
+      world.player.y = 64;
+      world.player.z = 0.5;
+      // The near column, once up it (the fake walker places no pillar blocks).
+      let built = false;
+      const open = setInterval(() => {
+        if (!built && world.player.y >= 80) {
+          for (let y = 64; y <= 79; y++) world.set({ x: 23, y, z: 0 }, "minecraft:cobblestone");
+          built = true;
+        }
+        if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+      }, 5);
+      const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+      for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      clearInterval(open);
+      const j = rt.jobs.get(job.id)!;
+      const log = j.log.join("\n");
+      assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
+      assert.ok(world.player.y < 70, `down the column (at y ${world.player.y})`);
+      assert.doesNotMatch(log, /not on the bridge|still \d+ blocks above the ground/, log);
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
   }
 });
 

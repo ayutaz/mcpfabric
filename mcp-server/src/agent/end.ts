@@ -569,6 +569,16 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         const gone = await shootThrough(far);
         await rt.body.pathTo({ x: near.x, y: cy, z: near.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
         await waitNavigation(rt, ctx, 18_000);
+        // Off with the bridge's first block before digging down: standing over its edge the player stays up on it when
+        // the column's top goes (F1 12-28 14:31: "still 22 blocks above the ground", at -33.5 83 21.2 by the column -34 21).
+        const first = { x: near.x + dx, y: cy - 1, z: near.z + dz };
+        const [fb] = await rt.body.blocks([first], { tool: true });
+        if (fb && fb.air === false && PILLAR_BLOCK.test(fb.id ?? "")) {
+          if (fb.bestSlot !== undefined) await rt.body.selectHotbar(fb.bestSlot).catch(() => undefined);
+          await rt.body.lookAt(centerOf(first)).catch(() => undefined);
+          await rt.body.breakBlock(first).catch(() => undefined);
+          if (!(await waitFor(ctx, async () => (await rt.body.blocks([first]))[0]?.air === true, 3000 + (fb.hardness ?? 2) * 3000))) await rt.body.stopBreaking().catch(() => undefined);
+        }
         await descend(near, plan.nearGround, cy);
         if (gone) {
           broken++;
