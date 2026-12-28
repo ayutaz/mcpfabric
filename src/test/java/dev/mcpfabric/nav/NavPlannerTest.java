@@ -78,6 +78,24 @@ class NavPlannerTest {
 	}
 
 	@Test
+	void walksDiagonallyOnFlatGroundWithoutClippingCorners() {
+		List<NavPlanner.Step> p = path(new Grid(), ALL, new NavPos(0, 1, 0), new NavPos(6, 1, 6));
+		assertNotNull(p);
+		assertEquals(6, p.size(), "six corner steps, not twelve on four sides");
+		assertTrue(p.stream().allMatch(s -> s.move() == NavPlanner.Move.WALK));
+		// A block beside the corner: that step goes round it on the sides, never across its corner.
+		Grid g = new Grid().set(1, 1, 0, STONE).set(1, 2, 0, STONE);
+		List<NavPlanner.Step> q = path(g, WALK_ONLY, new NavPos(0, 1, 0), new NavPos(1, 1, 1));
+		assertNotNull(q);
+		assertEquals(List.of(new NavPos(0, 1, 1), new NavPos(1, 1, 1)), q.stream().map(NavPlanner.Step::pos).toList());
+		// In open water too: a swim off to the side takes corner steps, not a zigzag on four sides.
+		List<NavPlanner.Step> w = path(new Grid().river(-10, 10, 3), opts(false, false, true, 0), new NavPos(0, 0, 0), new NavPos(6, 0, 6));
+		assertNotNull(w);
+		assertEquals(6, w.size(), "six corner strokes");
+		assertTrue(w.stream().allMatch(s -> s.move() == NavPlanner.Move.SWIM));
+	}
+
+	@Test
 	void stepsUpOneBlockWithoutDigging() {
 		Grid g = new Grid().wall(3, 1, STONE);
 		List<NavPlanner.Step> p = path(g, ALL, new NavPos(0, 1, 0), new NavPos(0, 2, 3));

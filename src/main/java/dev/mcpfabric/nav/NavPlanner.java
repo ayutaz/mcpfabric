@@ -43,8 +43,11 @@ public final class NavPlanner {
 	static final double SWIM_UP = 1.2;
 	static final double PILLAR = 4.0;
 	static final double NEAR_LAVA = 6.0;
+	/** A step to a corner neighbour on the level. */
+	static final double DIAGONAL = Math.sqrt(2);
 
 	private static final int[][] DIRS = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+	private static final int[][] DIAGS = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 
 	/** The kind of move that reaches a step; the executor drives each one differently. */
 	public enum Move {
@@ -163,6 +166,17 @@ public final class NavPlanner {
 			}
 		}
 
+		// Walk or swim to a corner neighbour on the level, only with both cells beside the corner clear for the body (no
+		// corner clipped). On four sides only, a walk 30 degrees off an axis went a fifth farther than the straight line,
+		// in a staircase of steps, and a swim zigzagged at two thirds of its straight speed.
+		if ((grounded && feet.kind() == NavCell.Kind.OPEN) || feet.kind() == NavCell.Kind.WATER) {
+			for (int[] d : DIAGS) {
+				NavPos h = p.offset(d[0], 0, d[1]);
+				if (!clearBody(p.offset(d[0], 0, 0)) || !clearBody(p.offset(0, 0, d[1])) || !clearBody(h) || !canOccupy(h)) continue;
+				out.add(node(cur, h, flatMove(h), List.of(), flatCost(h) * DIAGONAL, goal, 0));
+			}
+		}
+
 		// Climb a ladder or vine up / down.
 		NavPos above = p.above();
 		if (c(above).kind() == NavCell.Kind.CLIMB && (feet.kind() == NavCell.Kind.CLIMB || grounded) && canOccupy(above)) {
@@ -229,6 +243,15 @@ public final class NavPlanner {
 	private boolean open(NavPos p) {
 		NavCell cell = c(p);
 		return cell.passable() && cell.kind() != NavCell.Kind.WATER;
+	}
+
+	/** Open air or water for feet and head (no door, ladder or block): a diagonal step may cut across it. */
+	private boolean clearBody(NavPos p) {
+		return clear(c(p)) && clear(c(p.above()));
+	}
+
+	private static boolean clear(NavCell cell) {
+		return cell.kind() == NavCell.Kind.OPEN || cell.kind() == NavCell.Kind.WATER;
 	}
 
 	/** Can the body rest with its feet in {@code p}: room for feet and head, and something holding it. */
