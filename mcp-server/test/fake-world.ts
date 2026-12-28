@@ -69,7 +69,7 @@ export class FakeWorld implements Bridge {
   worn: Record<string, { id: string; count: number }> = {};
   /** Hostile mobs around the player. */
   /** `drop`: what the mob leaves when killed, `dropAt` how far from where it died (a fish's floats up and drifts). */
-  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; radius?: number; vx?: number; vz?: number; drop?: string; dropAt?: { x: number; y: number; z: number } }[] = [];
+  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; radius?: number; vx?: number; vy?: number; vz?: number; drop?: string; dropAt?: { x: number; y: number; z: number } }[] = [];
   /** Game messages for events.getRecent; `sleepRefusal` makes a bed answer with that message instead. */
   events: { id: number; type: string; data: Record<string, unknown> }[] = [];
   sleepRefusal?: string;
@@ -337,8 +337,13 @@ export class FakeWorld implements Bridge {
         for (const [uuid, life] of [...this.eyeLife]) {
           const eye = this.mobs.find((m) => m.uuid === uuid);
           if (!eye) continue;
-          if (life > 1) this.eyeLife.set(uuid, life - 1);
-          else {
+          if (life > 1) {
+            this.eyeLife.set(uuid, life - 1);
+            // On along its flight: up toward a point 12 blocks on, or down to the mark when that is nearer.
+            eye.x += eye.vx ?? 0;
+            eye.y += eye.vy ?? 0;
+            eye.z += eye.vz ?? 0;
+          } else {
             this.eyeLife.delete(uuid);
             this.mobs.splice(this.mobs.indexOf(eye), 1);
             this.drops.push({ uuid: `drop-${++this.seq}`, id: "minecraft:ender_eye", count: 1, x: eye.x + (eye.vx ?? 0) * 8, y: 64, z: eye.z + (eye.vz ?? 0) * 8 });
@@ -400,7 +405,7 @@ export class FakeWorld implements Bridge {
           const d = Math.hypot(this.stronghold.x - p.x, this.stronghold.z - p.z);
           const uuid = `eye-${++this.seq}`;
           this.mobs.push({ uuid, type: "minecraft:eye_of_ender", kind: "object", x: p.x, y: p.y + 1.5, z: p.z, health: 1,
-            vx: ((this.stronghold.x - p.x) / d) * 0.5, vz: ((this.stronghold.z - p.z) / d) * 0.5 });
+            vx: ((this.stronghold.x - p.x) / d) * 0.5, vy: d <= 12 ? -0.5 : 0.2, vz: ((this.stronghold.z - p.z) / d) * 0.5 });
           this.eyeLife.set(uuid, 3);
           return { target: "air", result: "SUCCESS" };
         }

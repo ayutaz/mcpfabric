@@ -1055,3 +1055,162 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
   }
   return summary(targets.size ? `end of the tunnel, no ${[...targets].map(shortId).join("/")} in its walls` : "end of the tunnel");
 }
+
+export interface ShaftOptions {
+  /** The columns (x z, inclusive) to dig in: the room the shaft is to open, first choice its lowest x and z. */
+  area: { x0: number; z0: number; x1: number; z1: number };
+  /** Blocks that end the shaft: the first one under the feet is broken and the player drops through it. */
+  stopAt: RegExp;
+  /** Not below this level. */
+  minY?: number;
+  maxSeconds?: number;
+  minHealth?: number;
+}
+
+/** How far down a shaft looks for the floor of a cave it is about to open (blocks under the block it breaks). */
+const SHAFT_LOOK = 10;
+
+/**
+ * A 1x1 shaft straight down in `area`, until a `stopAt` block is under the feet: break it and drop into what lies
+ * under it. Water or lava in or beside the next block, or under it, moves the shaft one column over within `area`;
+ * a cave under it is dropped into while the fall leaves `minHealth` + 4. Only for a known spot under the player: a
+ * shaft to nowhere in particular is the way into lava, and a staircase (branch_mine) is the way down for that.
+ */
+export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOptions): Promise<string> {
+  const t0 = Date.now();
+  const deadline = t0 + (opts.maxSeconds ?? 300) * 1000;
+  const minHealth = opts.minHealth ?? 8;
+  const minY = opts.minY ?? -60;
+  const { x0, z0, x1, z1 } = opts.area;
+  const inArea = (p: Pos) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1;
+  const guard = new Guard(rt, ctx);
+  const feetOf = (s: Pos): Pos => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
+  const start = feetOf(await rt.body.self());
+  let dug = 0;
+  let moves = 0;
+  let pick = "";
+  const tried = new Set<string>();
+  const summary = (why: string, at: Pos) => {
+    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block` : "";
+    return `${why}: a shaft of ${dug} block${dug === 1 ? "" : "s"} from y ${start.y} to y ${at.y}${moves ? ` (moved over ${moves} time${moves === 1 ? "" : "s"})` : ""}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
+  };
+  const holdBest = async (at: Pos): Promise<void> => {
+    const inv = await rt.body.inventory();
+    const best = [...inv.hotbar, ...inv.main].filter((s) => PICK_TIER[s.id] !== undefined).sort((a, b) => PICK_TIER[b.id]! - PICK_TIER[a.id]!)[0];
+    if (!best) throw new JobFailure(summary("no pickaxe left", at));
+    pick = best.id;
+    if (best.slot < 9) {
+      if (inv.selectedSlot !== best.slot) await rt.body.selectHotbar(best.slot);
+    } else await holdItem(rt, best.id);
+  };
+  /** Break `cell` until it stays open (gravel comes down into it); "" when open, else why not. */
+  const clear = async (cell: Pos): Promise<string> => {
+    for (let k = 0; k < 8; k++) {
+      const [b] = await rt.body.blocks([cell]);
+      if (!b?.loaded) return `${fmtPos(cell)} is not loaded`;
+      if (b.air || (b.height ?? 1) === 0) return "";
+      if (HAZARD.test(b.id ?? "") || /bedrock|barrier/.test(b.id ?? "")) return `${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
+      await rt.body.lookAt(centerOf(cell));
+      await rt.body.breakBlock(cell);
+      const ok = await waitFor(ctx, async () => {
+        const [n] = await rt.body.blocks([cell]);
+        return !!n && (n.air === true || n.id !== b.id);
+      }, 6000, 50);
+      if (!ok) {
+        await rt.body.stopBreaking().catch(() => undefined);
+        return `could not break the ${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
+      }
+    }
+    return `${fmtPos(cell)} keeps filling up`;
+  };
+  /** Over to the next column in the area (dig its two cells at the feet and head, walk in); why not, or "". */
+  const moveOver = async (feet: Pos, why: string): Promise<string> => {
+    tried.add(`${feet.x},${feet.z}`);
+    const sides = NEIGHBOURS.filter((n) => n.y === 0).map((n) => add(feet, n)).filter((c) => inArea(c) && !tried.has(`${c.x},${c.z}`));
+    for (const side of sides) {
+      const probes = await rt.body.blocks([side, up(side, 1), up(side, -1)]);
+      if (probes.some((b) => HAZARD.test(b.id ?? ""))) continue;
+      if ((await clear(up(side, 1))) || (await clear(side))) continue;
+      try {
+        await rt.body.pathTo({ x: side.x + 0.5, y: side.y, z: side.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
+      } catch {
+        // checked below
+      }
+      await waitFor(ctx, async () => {
+        const s = feetOf(await rt.body.self());
+        return s.x === side.x && s.z === side.z;
+      }, 4000, 50);
+      await rt.body.navStop().catch(() => undefined);
+      const s = feetOf(await rt.body.self());
+      if (s.x === side.x && s.z === side.z) {
+        moves++;
+        ctx.log(`${why}: moved the shaft over to ${fmtPos(s)}`);
+        return "";
+      }
+    }
+    return `${why}, and no other column of the area to move to`;
+  };
+
+  let failed = 0;
+  for (;;) {
+    ctx.checkpoint();
+    const self = await rt.body.self();
+    const feet = feetOf(self);
+    if (Date.now() > deadline) throw new JobFailure(summary("time limit reached", feet));
+    if (!inArea(feet)) throw new JobFailure(summary(`not over the spot (${x0} ${z0} to ${x1} ${z1}) but at ${fmtPos(feet)}`, feet));
+    if (feet.y - 1 < minY) throw new JobFailure(summary(`down to y ${feet.y} and no ${opts.stopAt.source} under it`, feet));
+    await guard.check();
+    if (dug % 4 === 0) await vitals(rt, minHealth);
+    if (dug % 8 === 0) await holdBest(feet);
+    ctx.progress(`shaft down at ${feet.x} ${feet.z}: y ${feet.y}, ${dug} dug`);
+    const under = up(feet, -1);
+    const sides = NEIGHBOURS.filter((n) => n.y === 0).map((n) => add(under, n));
+    const below = Array.from({ length: SHAFT_LOOK }, (_, k) => up(under, -1 - k));
+    const probes = await rt.body.blocks([under, ...sides, ...below]);
+    const u = probes[0]!;
+    if (!u.loaded) throw new JobFailure(summary(`${fmtPos(under)} is not loaded`, feet));
+    if (opts.stopAt.test(u.id ?? "")) {
+      ctx.log(`${shortId(u.id!)} under the feet at ${fmtPos(under)}: breaking through`);
+      await holdBest(feet);
+      const why = await clear(under);
+      if (why) throw new JobFailure(summary(`found ${shortId(u.id!)} at ${fmtPos(under)} but ${why}`, feet));
+      await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 4000, 100);
+      let last = NaN;
+      await waitFor(ctx, async () => {
+        const y = (await rt.body.self()).y;
+        const still = y === last;
+        last = y;
+        return still;
+      }, 3000, 150);
+      const s = feetOf(await rt.body.self());
+      return summary(`broke through the ${shortId(u.id!)} at ${fmtPos(under)}; now at ${fmtPos(s)}`, s);
+    }
+    const wet = probes.slice(0, 1 + sides.length).find((b) => HAZARD.test(b.id ?? ""));
+    const k = probes.slice(1 + sides.length).findIndex((b) => !b.loaded || (!b.air && (b.height ?? 1) > 0) || HAZARD.test(b.id ?? ""));
+    const land = k >= 0 ? probes[1 + sides.length + k]! : undefined;
+    const drop = k + 1;
+    let why = "";
+    if (wet) why = `${shortId(wet.id!)} at ${fmtPos(wet)}`;
+    else if (land && HAZARD.test(land.id ?? "")) why = `${shortId(land.id!)} ${drop} under the next block, at ${fmtPos(land)}`;
+    else if (!u.air && (u.height ?? 1) > 0 && !land) why = `a cave over ${SHAFT_LOOK} deep under ${fmtPos(under)}`;
+    else if (!u.air && drop > 3 && self.health - (drop - 3) < minHealth + 4) why = `a drop of ${drop} under ${fmtPos(under)} at health ${self.health}`;
+    if (why) {
+      const no = await moveOver(feet, why);
+      if (no) throw new JobFailure(summary(no, feet));
+      continue;
+    }
+    if (drop > 3 && !u.air) ctx.log(`a cave under ${fmtPos(under)}: dropping ${drop} into it`);
+    const no = await clear(under);
+    if (no) {
+      if (++failed >= 3) throw new JobFailure(summary(`stopped: ${no}`, feet));
+      continue;
+    }
+    const fell = await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 3000, 50);
+    if (!fell) {
+      if (++failed >= 3) throw new JobFailure(summary(`did not go down from ${fmtPos(feet)}`, feet));
+      continue;
+    }
+    failed = 0;
+    dug++;
+  }
+}

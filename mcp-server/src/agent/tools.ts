@@ -31,7 +31,7 @@ import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, t
 import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
-import { breakCagedCrystals, locateStronghold, shootCrystals } from "./end.js";
+import { breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -262,7 +262,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "find_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1156,6 +1156,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "locate_stronghold", `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
         locateStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds }),
+      ),
+  },
+  {
+    name: "find_stronghold",
+    title: "Find the stronghold and dig down into it (job)",
+    description:
+      "Background job, in the open Overworld with 2+ eyes of ender (3+ to confirm): finds the stronghold and takes you into it. Throws an eye, walks `baseline` blocks at right angles, throws a second, and crosses the lines; the eyes fly to the corner of the chunk the stronghold starts in, so it takes the chunk corner the lines point at. Travels there (sprinting), throws one more eye beside it to confirm, then digs a 1x1 shaft straight down 3 blocks in from the corner until it meets the stone bricks of the stronghold's first room (a spiral staircase) and drops in. It moves the shaft over around water and lava, and picks the eyes back up when it can. Takes 5-20 minutes, most of it the travel: follow it with job_status.",
+    inputSchema: {
+      baseline: z.number().int().min(40).max(400).optional().default(120).describe("Blocks to walk sideways between the first two throws."),
+      maxSeconds: z.number().int().min(120).max(3600).optional().default(1500),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "find_stronghold", `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
+        findStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds }),
       ),
   },
   {

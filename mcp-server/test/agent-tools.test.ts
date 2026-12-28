@@ -641,6 +641,31 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.player.dimension = "minecraft:the_nether";
     assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*only fly in the Overworld/);
   },
+  find_stronghold: async ({ world, tool }) => {
+    world.give("minecraft:ender_eye", 1);
+    assert.match(await tool("find_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*need 2 eyes/);
+    world.give("minecraft:ender_eye", 3).give("minecraft:diamond_pickaxe", 1);
+    world.followY = true;
+    world.gravity = true;
+    // The eyes fly to the corner of the chunk the stronghold starts in; its first room is 2 to 6 in from it, the
+    // inside 3 to 5, its ceiling here at y 20 and its floor at y 10.
+    world.stronghold = { x: 992, z: 304 };
+    for (let x = 988; x <= 1002; x++) for (let z = 300; z <= 314; z++) {
+      world.set({ x, y: 63, z }, "minecraft:grass_block");
+      for (let y = 21; y < 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    }
+    for (let x = 994; x <= 998; x++) for (let z = 306; z <= 310; z++) {
+      world.set({ x, y: 20, z }, "minecraft:stone_bricks").set({ x, y: 10, z }, "minecraft:mossy_stone_bricks");
+    }
+    // Lava beside the shaft's first column on the way down: it moves over.
+    world.set({ x: 995, y: 50, z: 306 }, "minecraft:lava");
+    const out = await tool("find_stronghold", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*the eyes point at the chunk corner 992 304/, out);
+    assert.match(out, /a throw beside it flew [\s\S]*: the stronghold starts in the chunk at 992 304/);
+    assert.match(out, /lava at 995 50 306: moved the shaft over to 99\d 51 30\d/);
+    assert.match(out, /in the stronghold's first room at 99\d 11 30\d \(its chunk corner 992 304, confirmed by a throw beside it\): broke through the stone_bricks at 99\d 20 30\d/);
+    assert.ok(world.player.y < 12 && world.player.y >= 11, `dropped into the room: ${world.player.y}`);
+  },
   shoot_crystals: async ({ world, tool }) => {
     assert.match(await tool("shoot_crystals", { waitSeconds: 30 }), /\[failed\][\s\S]*crystals are in the End/);
     world.player.dimension = "minecraft:the_end";
