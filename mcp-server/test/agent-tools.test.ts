@@ -643,6 +643,47 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.player.dimension = "minecraft:the_nether";
     assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*only fly in the Overworld/);
   },
+  explore_stronghold: async ({ world, tool }) => {
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    // A small stronghold in solid stone bricks: the first room, a corridor east with a dead end off it to the north,
+    // iron bars across the corridor and the portal room past them (frames on a raised platform over lava, stairs up).
+    for (let x = -2; x <= 44; x++) for (let z = -20; z <= 20; z++) for (let y = 27; y <= 38; y++) world.set({ x, y, z }, "minecraft:stone_bricks");
+    const carve = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number) => {
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) world.blocks.delete(`${x},${y},${z}`);
+    };
+    carve(0, 4, -2, 2, 30, 33);
+    carve(5, 41, -1, 1, 30, 32);
+    carve(11, 13, -16, -3, 30, 32);
+    carve(32, 43, -6, 6, 30, 35);
+    for (let z = -1; z <= 1; z++) for (let y = 30; y <= 32; y++) world.set({ x: 30, y, z }, "minecraft:iron_bars");
+    for (let x = 36; x <= 40; x++) for (let z = -2; z <= 2; z++) world.set({ x, y: 30, z }, "minecraft:stone_bricks");
+    for (let x = 37; x <= 39; x++) {
+      world.set({ x, y: 31, z: -2 }, "minecraft:end_portal_frame").set({ x, y: 31, z: 2 }, "minecraft:end_portal_frame");
+      for (let z = -1; z <= 1; z++) world.set({ x, y: 31, z }, "minecraft:end_portal").set({ x, y: 30, z }, "minecraft:lava");
+    }
+    for (let z = -1; z <= 1; z++) {
+      world.set({ x: 36, y: 31, z }, "minecraft:end_portal_frame").set({ x: 40, y: 31, z }, "minecraft:end_portal_frame");
+      world.set({ x: 35, y: 30, z }, "minecraft:stone_brick_stairs");
+    }
+    Object.assign(world.player, { x: 2.5, y: 30, z: 0.5 });
+    let reads = 0;
+    let behind = 0;
+    world.onBlocks = (positions) => {
+      reads += positions.length;
+      // Nothing past the bars is read before they are broken (the room is out of sight behind them).
+      const closed = [-1, 0, 1].every((z) => [30, 31].every((y) => world.blocks.get(`30,${y},${z}`)));
+      if (closed && positions.some((p) => p.x > 30)) behind++;
+    };
+    const out = await tool("explore_stronghold", { waitSeconds: 50 });
+    world.onBlocks = undefined;
+    assert.match(out, /\[done\][\s\S]*opened the iron_bars at 30 3\d -?\d/, out);
+    assert.match(out, /found the end portal room: 12 portal frames around 38 31 0; standing beside the stairs of its platform at 3[45] 30 -?\d, off the portal/, out);
+    assert.equal(behind, 0, "nothing behind the bars was read before they were opened");
+    assert.ok(reads > 0);
+    const s = world.player;
+    assert.ok(!/end_portal|lava/.test(world.blocks.get(`${Math.floor(s.x)},${Math.floor(s.y) - 1},${Math.floor(s.z)}`) ?? ""), "not on the portal");
+  },
   find_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 1);
     assert.match(await tool("find_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*need 2 eyes/);

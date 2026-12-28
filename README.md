@@ -372,7 +372,7 @@ claude --dangerously-load-development-channels server:mcpfabric
 **agent runtime** ([docs/AGENT.md](docs/AGENT.md)) — persistent per-world memory, goals, map and background jobs:
 `agent_brief`, `observe`, `map_view`, `surroundings` (mobs, items and places relative to your view), `remember`, `recall`, `memory_update`, `memory_verify`,
 `goal_add`, `goal_update`, `goal_list`, `plan_craft`, `get_recipes`, `explore_next`,
-jobs `travel_to` / `dig_up` / `explore` / `collect_blocks` / `craft_item` / `fight` / `sleep_in_bed` / `cast_portal` / `locate_stronghold` / `find_stronghold` / `shoot_crystals` / `break_cages` / `branch_mine` / `dig_tunnel` / `blaze_stand` / `pick_up_items` with `job_status` / `job_cancel` (and `queue_next` to line up the next one),
+jobs `travel_to` / `dig_up` / `explore` / `collect_blocks` / `craft_item` / `fight` / `sleep_in_bed` / `cast_portal` / `locate_stronghold` / `find_stronghold` / `explore_stronghold` / `shoot_crystals` / `break_cages` / `branch_mine` / `dig_tunnel` / `blaze_stand` / `pick_up_items` with `job_status` / `job_cancel` (and `queue_next` to line up the next one),
 `open_container` / `container_transfer` / `close_container`, building from a plan:
 `build_plan`, `build_verify`, `build_structure`; `open_dashboard` shows a live
 panel (position, vitals, job, map, goals, inventory and a STOP button) in hosts that render

@@ -85,7 +85,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `shoot_crystals`, `break_cages`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `explore_stronghold`, `shoot_crystals`, `break_cages`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -156,6 +156,10 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   corner of the chunk the stronghold starts in), a throw beside it to confirm, and a 1x1 shaft straight down over
   the inside of the stronghold's first room (3 to 5 blocks in from that corner) until it breaks through its stone
   bricks. It moves the shaft over around water and lava.
+- **explore_stronghold**: from inside a stronghold, walks to the nearest part of it not seen yet until the end portal
+  room is in sight, then stands beside the stairs of the portal's platform. It reads only what the player could see:
+  blocks are probed outward from the open space around the player (16 blocks), never through a wall. Doors and iron
+  bars in the way are broken; the places it stood are kept in `agent.db`, so a second run goes on away from them.
 - **dig_tunnel**: one straight 1x2 tunnel, `length` blocks in a direction at the level the player stands on, dug
   block by block with the best pickaxe (no path search a step). Ends at water or lava ahead, or when a `stopAt` block
   shows in the walls, floor or ceiling it opens; then it goes into that block's place and says where.

@@ -32,6 +32,7 @@ import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
 import { breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
+import { exploreStronghold } from "./stronghold.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -262,7 +263,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "find_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "find_stronghold", "explore_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1175,6 +1176,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "find_stronghold", args.x !== undefined && args.z !== undefined ? `from ${args.x} ${args.z}` : `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
         findStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds, x: args.x, z: args.z }),
+      ),
+  },
+  {
+    name: "explore_stronghold",
+    title: "Walk the stronghold until the end portal room is in sight (job)",
+    description:
+      "Background job, inside a stronghold (after find_stronghold): follows its corridors, stairs and rooms until the end portal room comes into sight, then stands beside the stairs of the portal's platform, off the black portal blocks. It sees only what the player could see from the open space it walks through, goes to the nearest part not seen yet each time, breaks the doors and iron bars in the way and hits silverfish that come close. The places it has stood are kept: run again after it stops, it goes on away from them. Takes 2-15 minutes: follow it with job_status.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(60).max(3600).optional().default(900),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "explore_stronghold", "to the portal room", args.waitSeconds, (ctx) =>
+        exploreStronghold(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
       ),
   },
   {
