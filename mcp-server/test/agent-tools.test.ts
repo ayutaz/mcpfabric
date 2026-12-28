@@ -651,31 +651,33 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.gravity = true;
     // The eyes fly to the corner of the chunk the stronghold starts in; its first room is 2 to 6 in from it, the
     // inside 3 to 5, its ceiling here at y 20 and its floor at y 10.
-    world.stronghold = { x: 992, z: 304 };
-    for (let x = 988; x <= 1002; x++) for (let z = 300; z <= 314; z++) {
+    world.stronghold = { x: 192, z: 64 };
+    for (let x = 188; x <= 202; x++) for (let z = 60; z <= 74; z++) {
       world.set({ x, y: 63, z }, "minecraft:grass_block");
       for (let y = 21; y < 63; y++) world.set({ x, y, z }, "minecraft:stone");
     }
-    for (let x = 994; x <= 998; x++) for (let z = 306; z <= 310; z++) {
+    for (let x = 194; x <= 198; x++) for (let z = 66; z <= 70; z++) {
       world.set({ x, y: 20, z }, "minecraft:stone_bricks").set({ x, y: 10, z }, "minecraft:mossy_stone_bricks");
     }
     // Lava beside the shaft's first column on the way down: it moves over.
-    world.set({ x: 996, y: 50, z: 307 }, "minecraft:lava");
+    world.set({ x: 196, y: 50, z: 67 }, "minecraft:lava");
     // The player stands off the middle of its cell, over the next one too (S1 12-28: "did not go down").
     world.hitbox = true;
     world.navNudge = { dx: 0.35, dz: 0.35 };
     // The mod refuses to break the block under the feet over open space without allowDrop (S1 12-29: the room's ceiling).
     world.dropGuard = true;
-    const out = await tool("find_stronghold", { waitSeconds: 50 });
-    assert.match(out, /\[done\][\s\S]*the eyes point at the chunk corner 992 304/, out);
-    assert.match(out, /a throw beside it flew [\s\S]*: the stronghold starts in the chunk at 992 304/);
-    assert.match(out, /lava at 996 50 307: moved the shaft over to 99\d 51 30\d/);
-    assert.match(out, /standing over the edge of 99\d 30\d[\s\S]* too: breaking those blocks as well/);
-    assert.match(out, /in the stronghold's first room at 99\d 11 30\d \(its chunk corner 992 304, confirmed by a throw beside it\): broke through the stone_bricks at 99\d 20 30\d/);
+    // About 200 blocks off: the walk there polls the walker in real time (a 1000-block one took 35 of the 50 s).
+    let out = await tool("find_stronghold", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*the eyes point at the chunk corner 192 64/, out);
+    assert.match(out, /a throw beside it flew [\s\S]*: the stronghold starts in the chunk at 192 64/);
+    assert.match(out, /lava at 196 50 67: moved the shaft over to 19\d 51 6\d/);
+    assert.match(out, /standing over the edge of 19\d 6\d[\s\S]* too: breaking those blocks as well/);
+    assert.match(out, /in the stronghold's first room at 19\d 11 6\d \(its chunk corner 192 64, confirmed by a throw beside it\): broke through the stone_bricks at 19\d 20 6\d/);
     assert.ok(world.player.y < 12 && world.player.y >= 11, `dropped into the room: ${world.player.y}`);
     // Cut off and started again, it goes on from the corner it took, with no first throws.
     const again = await tool("find_stronghold", { waitSeconds: 1 });
-    assert.match(again, /going on to the chunk corner 992 304 \(from the last find_stronghold\), no first throws/, again);
+    assert.match(again, /going on to the chunk corner 192 64 \(from the last find_stronghold\), no first throws/, again);
     await tool("job_cancel", {});
   },
   shoot_crystals: async ({ world, tool }) => {
