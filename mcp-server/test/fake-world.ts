@@ -60,6 +60,9 @@ export class FakeWorld implements Bridge {
   noPath: ((p: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }) => boolean) | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
   navDetour: { dx: number; dz: number } | undefined;
+  /** nav.pathTo arrives only after this many nav.status polls (a walk takes time); 0: at once. */
+  navPolls = 0;
+  private arriving: { polls: number; arrive: () => void } | undefined;
   /** The first placeAt calls at each cell find the sword in hand (the guard reflex took it up). */
   swordBeforePlace = 0;
   private swordSeen = new Map<string, number>();
@@ -309,6 +312,21 @@ export class FakeWorld implements Bridge {
         }
         // Arrive on the target when asked to get closer than a block, else next to it.
         const onTop = (a.reachRadius ?? 1) < 1;
+        if (this.navPolls > 0 && !this.arriving) {
+          const params = { ...a, reachRadius: a.reachRadius };
+          this.arriving = { polls: this.navPolls, arrive: () => {
+            const polls = this.navPolls;
+            this.navPolls = 0;
+            try {
+              this.paths.pop();
+              this.handle("nav.pathTo", params);
+            } finally {
+              this.navPolls = polls;
+            }
+          } };
+          this.navState = "moving";
+          return { started: true, pathLength: 5 };
+        }
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
         p.z = Math.floor(a.z) + 0.5;
         p.y = this.followY ? Math.floor(a.y) : 64;
@@ -333,6 +351,11 @@ export class FakeWorld implements Bridge {
         return { started: true, pathLength: 5 };
       }
       case "nav.status":
+        if (this.arriving && --this.arriving.polls <= 0) {
+          const { arrive } = this.arriving;
+          this.arriving = undefined;
+          arrive();
+        }
         return { active: this.navState === "moving", state: this.navState };
       case "nav.stop":
         this.navState = "stopped";

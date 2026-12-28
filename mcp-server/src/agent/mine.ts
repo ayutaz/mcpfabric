@@ -8,7 +8,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor } from "./skills.js";
+import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 export interface MineOptions {
@@ -1151,7 +1151,30 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
     return `${why}, and no other column of the area to move to`;
   };
 
+  /**
+   * The cells beside `cell` the player's box (0.6 wide) also stands over: breaking the one under its middle then drops
+   * nothing (S1 12-28: "did not go down" at 596.8 1380.9, off the middle of its cell).
+   */
+  const alsoUnder = (s: Pos, cell: Pos): Pos[] => {
+    const fx = s.x - Math.floor(s.x);
+    const fz = s.z - Math.floor(s.z);
+    const dx = fx < 0.3 ? -1 : fx > 0.7 ? 1 : 0;
+    const dz = fz < 0.3 ? -1 : fz > 0.7 ? 1 : 0;
+    const out: Pos[] = [];
+    if (dx) out.push({ x: cell.x + dx, y: cell.y, z: cell.z });
+    if (dz) out.push({ x: cell.x, y: cell.y, z: cell.z + dz });
+    if (dx && dz) out.push({ x: cell.x + dx, y: cell.y, z: cell.z + dz });
+    return out;
+  };
+  // Onto the middle of the column first: off it, the player still stands on the next cell's block.
+  const s0 = await rt.body.self();
+  if (alsoUnder(s0, feetOf(s0)).length) {
+    await rt.body.pathTo({ x: start.x + 0.5, y: start.y, z: start.z + 0.5 }, { reachRadius: 0.25, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+    await waitNavigation(rt, ctx, 5000).catch(() => undefined);
+  }
+
   let failed = 0;
+  let edgeSaid = false;
   for (;;) {
     ctx.checkpoint();
     const self = await rt.body.self();
@@ -1174,7 +1197,10 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       await holdBest(feet);
       const why = await clear(under);
       if (why) throw new JobFailure(summary(`found ${shortId(u.id!)} at ${fmtPos(under)} but ${why}`, feet));
-      await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 4000, 100);
+      for (const c of alsoUnder(self, under)) await clear(c);
+      if (!(await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 4000, 100))) {
+        throw new JobFailure(summary(`broke the ${shortId(u.id!)} at ${fmtPos(under)} but did not drop through it`, feet));
+      }
       let last = NaN;
       await waitFor(ctx, async () => {
         const y = (await rt.body.self()).y;
@@ -1204,6 +1230,13 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
     if (no) {
       if (++failed >= 3) throw new JobFailure(summary(`stopped: ${no}`, feet));
       continue;
+    }
+    // Standing on the edge of a block beside it too (off the middle of the cell): break those as well.
+    const edge = alsoUnder(self, under);
+    for (const c of edge) await clear(c);
+    if (edge.length && !edgeSaid) {
+      edgeSaid = true;
+      ctx.log(`standing over the edge of ${edge.map((c) => `${c.x} ${c.z}`).join(", ")} too: breaking ${edge.length === 1 ? "that block" : "those blocks"} as well`);
     }
     const fell = await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 3000, 50);
     if (!fell) {

@@ -1165,13 +1165,15 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "Background job, in the open Overworld with 2+ eyes of ender (3+ to confirm): finds the stronghold and takes you into it. Throws an eye, walks `baseline` blocks at right angles, throws a second, and crosses the lines; the eyes fly to the corner of the chunk the stronghold starts in, so it takes the chunk corner the lines point at. Travels there (sprinting), throws one more eye beside it to confirm, then digs a 1x1 shaft straight down 3 blocks in from the corner until it meets the stone bricks of the stronghold's first room (a spiral staircase) and drops in. It moves the shaft over around water and lava, and picks the eyes back up when it can. Takes 5-20 minutes, most of it the travel: follow it with job_status.",
     inputSchema: {
       baseline: z.number().int().min(40).max(400).optional().default(120).describe("Blocks to walk sideways between the first two throws."),
+      x: z.number().int().optional().describe("With z: the chunk corner a find_stronghold before gave (no first two throws). A run cut off goes on from its own corner without them."),
+      z: z.number().int().optional(),
       maxSeconds: z.number().int().min(120).max(3600).optional().default(1500),
       waitSeconds,
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "find_stronghold", `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
-        findStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds }),
+      startJob(rt, session, "find_stronghold", args.x !== undefined && args.z !== undefined ? `from ${args.x} ${args.z}` : `baseline ${args.baseline}`, args.waitSeconds, (ctx) =>
+        findStronghold(rt, ctx, { baseline: args.baseline, maxSeconds: args.maxSeconds, x: args.x, z: args.z }),
       ),
   },
   {

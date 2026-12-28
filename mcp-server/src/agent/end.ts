@@ -90,10 +90,14 @@ export async function throwEye(rt: AgentRuntime, ctx: JobContext): Promise<EyeTh
       continue;
     }
     const had = await count(rt, EYE);
+    // Walk all the way onto it: the eye comes down about 12 blocks off, three seconds' walk. S1 (12-28 practice) lost
+    // all four eyes it threw with a 0.3 s wait after the walk started, and B1 the same way both of its own.
     await rt.body.pathTo(drop, { reachRadius: 0.5, timeoutSeconds: 12 }).catch(() => undefined);
-    await ctx.sleep(300);
-    recovered = (await count(rt, EYE)) > had;
+    await waitNavigation(rt, ctx, 12_000).catch(() => undefined);
+    recovered = await waitFor(ctx, async () => (await count(rt, EYE)) > had, 1500);
+    if (!recovered) await rt.body.navStop().catch(() => undefined);
   }
+  ctx.log(recovered ? "picked the eye back up" : "the eye was not picked up (it broke, or came down out of reach)");
   return { x: self.x, y: self.y, z: self.z, bearing, recovered, sank };
 }
 
@@ -199,7 +203,16 @@ export function strongholdCorner(lines: (Pos & { bearing: number })[], near: Pos
 
 export interface FindOptions extends LocateOptions {
   minHealth?: number;
+  /** Where the eyes point already (a chunk corner a run before gave, or about there): no first two throws. */
+  x?: number;
+  z?: number;
 }
+
+/**
+ * The chunk corner each world's last find_stronghold took, by world id: a run cut off (by the night, S1 12-28 at the
+ * travel's half) goes on from it instead of throwing two more eyes.
+ */
+const knownCorner = new Map<string, Pos>();
 
 /**
  * Find the stronghold and go into it: two throws crossed, the chunk corner the eyes fly to, a throw beside it to
@@ -211,16 +224,30 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
   const deadline = t0 + (opts.maxSeconds ?? 1500) * 1000;
   const minHealth = opts.minHealth ?? 8;
   const eyes0 = await count(rt, EYE);
-  const { a, b, hit, throws } = await twoThrows(rt, ctx, opts.baseline ?? 120, deadline);
-  if (!hit) {
-    throw new JobFailure(`the two lines are about parallel: the stronghold is far (over ~2000 blocks) to the ${compass(b.bearing)}. Travel 1000 blocks along ${b.bearing.toFixed(0)}° and run find_stronghold again. ${throws}`);
-  }
-  const lines: (Pos & { bearing: number })[] = [a, b];
+  const world = await rt.world();
+  const self0 = await rt.body.self();
+  if (!/overworld$/.test(self0.dimension ?? "")) throw new JobFailure(`the stronghold is found from the Overworld (you are in ${shortId(self0.dimension ?? "?")})`);
+  const lines: (Pos & { bearing: number })[] = [];
   const refuted = new Set<string>();
-  let corner = strongholdCorner(lines, hit)!;
+  let corner: Pos;
+  let throws = "no throws (it went on from a known chunk corner)";
+  const given = opts.x !== undefined && opts.z !== undefined ? { x: opts.x, y: 0, z: opts.z } : knownCorner.get(world);
+  if (given) {
+    corner = { x: Math.round(given.x / 16) * 16, y: 0, z: Math.round(given.z / 16) * 16 };
+    ctx.log(`going on to the chunk corner ${corner.x} ${corner.z} (${opts.x !== undefined ? "given" : "from the last find_stronghold"}), no first throws`);
+  } else {
+    const two = await twoThrows(rt, ctx, opts.baseline ?? 120, deadline);
+    throws = two.throws;
+    if (!two.hit) {
+      throw new JobFailure(`the two lines are about parallel: the stronghold is far (over ~2000 blocks) to the ${compass(two.b.bearing)}. Travel 1000 blocks along ${two.b.bearing.toFixed(0)}° and run find_stronghold again. ${throws}`);
+    }
+    lines.push(two.a, two.b);
+    corner = strongholdCorner(lines, two.hit)!;
+    ctx.log(`the lines cross at ${Math.round(two.hit.x)} ${Math.round(two.hit.z)}: the eyes point at the chunk corner ${corner.x} ${corner.z}`);
+  }
+  knownCorner.set(world, corner);
   const times: string[] = [`throws ${((Date.now() - t0) / 1000).toFixed(0)} s`];
-  ctx.log(`the lines cross at ${Math.round(hit.x)} ${Math.round(hit.z)}: the eyes point at the chunk corner ${corner.x} ${corner.z}`);
-  const above = (c: Pos) => ({ x: c.x + 3.5, y: Math.round(a.y), z: c.z + 3.5 });
+  const above = (c: Pos) => ({ x: c.x + 4.5, y: Math.round(self0.y), z: c.z + 4.5 });
   let confirmed = false;
   for (let k = 0; k < 3; k++) {
     if (Date.now() > deadline) throw new JobFailure(`time limit on the way to ${corner.x} ${corner.z}; ${throws}`);
@@ -249,13 +276,14 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
     if (!next) break;
     ctx.log(`a throw beside ${corner.x} ${corner.z} flew ${t.bearing.toFixed(0)}° instead of ${want.toFixed(0)}°: going on to ${next.x} ${next.z}`);
     corner = next;
+    knownCorner.set(world, corner);
   }
   // The shaft over the first room's inside (3 by 3, 3 to 5 in from the corner), from its x and z nearest the corner.
   const t2 = Date.now();
   const area = { x0: corner.x + 3, z0: corner.z + 3, x1: corner.x + 5, z1: corner.z + 5 };
   const s0 = await rt.body.self();
   if (!(Math.floor(s0.x) >= area.x0 && Math.floor(s0.x) <= area.x1 && Math.floor(s0.z) >= area.z0 && Math.floor(s0.z) <= area.z1)) {
-    await rt.body.pathTo({ x: area.x0 + 0.5, y: s0.y, z: area.z0 + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: true, allowSwim: false }).catch(() => undefined);
+    await rt.body.pathTo({ x: area.x0 + 1.5, y: s0.y, z: area.z0 + 1.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: true, allowSwim: false }).catch(() => undefined);
     await waitNavigation(rt, ctx, 20_000).catch(() => undefined);
   }
   const { digShaft } = await import("./mine.js");
@@ -264,7 +292,7 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
     shaft = await digShaft(rt, ctx, { area, stopAt: STRONGHOLD_BLOCK, maxSeconds: Math.max(60, (deadline - Date.now()) / 1000), minHealth });
   } catch (err) {
     if (!(err instanceof JobFailure)) throw err;
-    throw new JobFailure(`${err.message}. The stronghold starts under the chunk at ${corner.x} ${corner.z}${confirmed ? " (a throw beside it confirmed it)" : ""}, its first room 3 to 5 blocks in from that corner and 30 to 80 down: dig there by another way (a staircase, or dig_tunnel at its level). ${throws}`);
+    throw new JobFailure(`${err.message}. The stronghold starts under the chunk at ${corner.x} ${corner.z}${confirmed ? " (a throw beside it confirmed it)" : ""}, its first room 3 to 5 blocks in from that corner and 30 to 80 down: run find_stronghold again (it goes on from that corner with no first throws), or dig there another way (a staircase, or dig_tunnel at its level). ${throws}`);
   }
   times.push(`shaft ${((Date.now() - t2) / 1000).toFixed(0)} s`);
   const eyes = await count(rt, EYE);
