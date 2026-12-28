@@ -90,6 +90,8 @@ export class FakeWorld implements Bridge {
   lineOfSight = false;
   /** Biome of a chunk by "cx,cz" in perception.scan (plains otherwise). */
   biomes = new Map<string, string>();
+  /** Surface height of a chunk by "cx,cz" in perception.scan (64 otherwise; null for water). */
+  surfaceY = new Map<string, number | null>();
   /** nav.pathTo puts the player at the target's height (else always on y 64). */
   followY = false;
   /** Blocks placed land this far from the cell aimed at (as when the game takes another face of the block). */
@@ -245,7 +247,8 @@ export class FakeWorld implements Bridge {
               const [x, , z] = k.split(",").map(Number);
               if (Math.floor(x! / 16) === cx && Math.floor(z! / 16) === cz && /_ore$|_log$/.test(id)) counts[id] = (counts[id] ?? 0) + 1;
             }
-            chunks.push({ cx, cz, y: 64, biome: this.biomes.get(`${cx},${cz}`) ?? "minecraft:plains", counts });
+            const sy = this.surfaceY.get(`${cx},${cz}`);
+            chunks.push({ cx, cz, y: sy === undefined ? 64 : sy ?? undefined, biome: this.biomes.get(`${cx},${cz}`) ?? "minecraft:plains", counts });
           }
         }
         const inArea = (x: number, z: number) => Math.abs(Math.floor(x / 16) - pcx) <= radius && Math.abs(Math.floor(z / 16) - pcz) <= radius;

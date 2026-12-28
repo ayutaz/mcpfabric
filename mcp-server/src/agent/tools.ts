@@ -861,14 +861,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "travel_to",
     title: "Travel to a position (job)",
     description:
-      "Background job: go to a position (or a remembered place by id) in path-finding segments, routing around obstacles and stopping if health gets low. Walks, swims, climbs ladders, opens doors, and where needed digs through blocks and pillars up on cobblestone/dirt from the hotbar. Longer range than navigate_to. A walk of more than 16 blocks to somewhere on the surface (or of more than 96 blocks to anywhere) that starts underground in the Overworld climbs out first, rather than going on through caves. Returns a job id at once.",
+      "Background job: go to a position (or a remembered place by id) in path-finding segments, routing around obstacles and stopping if health gets low. Walks, swims, climbs ladders, opens doors, and where needed digs through blocks and pillars up on cobblestone/dirt from the hotbar. Longer range than navigate_to. A walk of more than 16 blocks to somewhere on the surface (or of more than 96 blocks to anywhere) that starts underground in the Overworld climbs out first, rather than going on through caves. One call goes any distance (about 3 blocks a second over hills and water, so 1500 blocks take some 8 minutes): follow it with job_status rather than splitting the trip into legs. Returns a job id at once.",
     inputSchema: {
       x: z.number().optional(),
       y: z.number().optional().describe("Defaults to the mapped surface height there, else your height."),
       z: z.number().optional(),
       place: z.number().int().optional().describe("Memory id of a place to go to instead of coordinates."),
       reach: z.number().min(0.5).max(16).optional().default(2),
-      sprint: z.boolean().optional(),
+      sprint: z.boolean().optional().describe("Defaults to on for walks of more than 48 blocks."),
       allowDig: z.boolean().optional().default(true).describe("Dig through blocks when going around is longer."),
       allowPillar: z.boolean().optional().default(true).describe("Pillar up on throwaway blocks from the hotbar."),
       allowSwim: z.boolean().optional().default(true).describe("Swim across water."),
@@ -928,12 +928,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       return startJob(rt, session, "travel", `to ${label}`, args.waitSeconds, (ctx) =>
         travel(rt, ctx, target, {
           reach: args.reach,
-          ...(args.sprint ? { sprint: true } : {}),
+          ...(args.sprint !== undefined ? { sprint: args.sprint } : {}),
           climbFirst: true,
           allowDig: args.allowDig,
           allowPillar: args.allowPillar,
           allowSwim: args.allowSwim,
           ...(args.minHealth !== undefined ? { minHealth: args.minHealth } : retreat ? { minHealth: 1 } : {}),
+          ...(args.place === undefined && args.y === undefined ? { surface: true } : {}),
         }),
       );
     },

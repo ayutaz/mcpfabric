@@ -111,7 +111,11 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   underground in the Overworld
   climbs out first (`dig_up`), so it does not go on through caves. It walks in segments of about 40 blocks, since the A* walker has a node budget. It
   fans out to the sides when the straight line is blocked and uses the mapped surface height of
-  the chunks along the way. A target more than 8 blocks below and nearly underneath is reached
+  the chunks along the way (on the surface whatever their height; from a cave or a valley only near the
+  player's own). A walk of more than 48 blocks sprints unless `sprint` is false, looks around before it sets
+  off and every second segment, and starts each segment a few blocks before the last one ends, so the walker
+  does not stop in between. Without `y` the target follows the mapped surface there, and the walk arrives
+  within `reach` on the level (or within 12 blocks when no path leads closer). A target more than 8 blocks below and nearly underneath is reached
   down a staircase, 8 blocks down and across at a time; when the walker finds no path that way either, it
   digs the staircase itself (as `branch_mine` does) down to the target's level and walks on. The walker (the same one behind `navigate_to`) walks, steps up one
   block, drops at most three blocks (more only into water or onto a ladder), swims at the surface,

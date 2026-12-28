@@ -193,13 +193,21 @@ export class PackStop extends JobFailure {
   }
 }
 
-/** Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. */
-export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos } = {}): Promise<string> {
+/**
+ * Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. With `handoff`, returns
+ * `handoff` while the walk is still going once it is that close to its target, so the caller can start the next leg
+ * before the walker stops (the walker lets go of every key at the end of a path, and sprinting starts over). With
+ * `digStepMs`, one dig or pillar step that takes longer than that is `stuck` (else only the walker's 45 s step limit
+ * ends it).
+ */
+export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos; handoff?: number; digStepMs?: number } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
   let best = Infinity;
   let remaining = Infinity;
   let lastProgress = Date.now();
+  let stepNodes: number | undefined;
+  let stepAt = Date.now();
   let looked = 0;
   for (;;) {
     await ctx.sleep(250);
@@ -250,6 +258,14 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
     if (await guard.check()) lastProgress = Date.now(); // fighting back is not being stuck
     const st = await rt.body.navStatus();
     if (!st.active) return st.state;
+    if (opts.handoff !== undefined && st.distance !== undefined && st.distance <= opts.handoff) return "handoff";
+    if (st.remainingNodes !== stepNodes) {
+      stepNodes = st.remainingNodes;
+      stepAt = Date.now();
+    } else if (opts.digStepMs !== undefined && (st.move === "dig" || st.move === "pillar") && Date.now() - stepAt > opts.digStepMs) {
+      await rt.body.navStop();
+      return "stuck";
+    }
     // A finished step is progress even on a detour; digging and pillaring are bounded by the walker itself.
     if ((st.remainingNodes !== undefined && st.remainingNodes < remaining) || st.move === "dig" || st.move === "pillar") {
       remaining = Math.min(remaining, st.remainingNodes ?? remaining);
@@ -323,6 +339,13 @@ function waypoints(rt: AgentRuntime, world: string, self: SelfState, target: Pos
   const uz = dz / h;
   const lengths = h <= SEGMENT ? [h * 0.6] : [SEGMENT, SEGMENT * 0.5];
   const seen = new Set(out.map((w) => posKey(w.pos)));
+  // Standing on the Overworld's surface (not in a cave or a valley under it), the measured surface of the chunk ahead
+  // is where the feet go, however high: at the player's own height a waypoint over a valley hangs in the air and one
+  // toward a hill sits inside it, and the walker finds no path to either (a 1500-block test walk, 12-28, ended "no
+  // route" on a hillside at y 93 with the land ahead at y 66 to 71, every waypoint at y 93).
+  const here = chunkOf(self);
+  const hereY = rt.map.get(world, self.dimension, here.cx, here.cz)?.y;
+  const onSurface = self.dimension === "minecraft:overworld" && hereY != null && self.y >= hereY - 4;
   for (const len of lengths) {
     for (const deg of [0, 35, -35, 70, -70]) {
       const a = (deg * Math.PI) / 180;
@@ -332,10 +355,10 @@ function waypoints(rt: AgentRuntime, world: string, self: SelfState, target: Pos
       const pz = self.z + rz * len;
       const { cx, cz } = chunkOf({ x: px, z: pz });
       const chunk = rt.map.get(world, self.dimension, cx, cz);
-      let pos: Pos = { x: Math.floor(px), y: Math.floor(self.y), z: Math.floor(pz) };
-      // Snap to the chunk centre at its measured surface — but only near the current height: from
-      // a cave or a valley the surface far above is not a walkable goal.
-      const snap = chunk?.y != null && Math.abs(chunk.y - self.y) <= 6;
+      // Snap to the chunk centre at its measured surface — but from a cave or a valley only near the current height:
+      // the surface far above is not a walkable goal from there.
+      const snap = chunk?.y != null && (onSurface || Math.abs(chunk.y - self.y) <= 6);
+      let pos: Pos = { x: Math.floor(px), y: snap ? chunk!.y! : Math.floor(self.y), z: Math.floor(pz) };
       if (snap) {
         const centre = { x: cx * 16 + 8, y: chunk!.y!, z: cz * 16 + 8 };
         // Snapping must still make progress toward the target.
@@ -358,6 +381,12 @@ export interface TravelOptions extends NavMoves {
   climbFirst?: boolean;
   /** Walking away from here (a crowded blaze spawner): a crowd of blazes about does not stop the walk. */
   awayFrom?: Pos;
+  /**
+   * The target's height is a guess (travel_to without y): it follows the map's measured surface there once the map
+   * knows it, and the walk has arrived on getting within reach on the level (or within SURFACE_NEAR when no path
+   * leads closer, as over water).
+   */
+  surface?: boolean;
 }
 
 /** The walker's move flags, all on unless the caller turned one off. */
@@ -379,6 +408,20 @@ function noRouteHint(moves: Required<NavMoves>): string {
  * blocks from y 43 up to the surface went through a cave, past a zombie and a skeleton, and the player died.
  */
 const CLIMB_FIRST = 16;
+/** Walks longer than this (blocks, level) sprint unless the caller says not to. */
+const SPRINT_FROM = 48;
+/**
+ * On a long walk, one dig or pillar step that takes longer than this ends the leg, and the next is planned from there.
+ * A 1500-block test walk (12-28) jumped in place for the walker's whole 45 s step limit on one dig step up a hillside;
+ * with a pickaxe a step takes a second or two.
+ */
+const DIG_STEP_MS = 15_000;
+/** A walk to a guessed height (TravelOptions.surface) that finds no path closer has arrived within this (level). */
+const SURFACE_NEAR = 12;
+/** Legs between looks around (observe, 6 chunks out) that tell later waypoints the height of the land ahead. */
+const OBSERVE_EVERY = 2;
+/** A leg hands over to the next this many blocks before its waypoint's reach (a sprint covers 1.4 blocks a poll). */
+const HANDOFF = 4;
 /** Beyond this (blocks, level) a walk that starts underground climbs out even toward a target deep down. */
 const CLIMB_FAR = 96;
 /** How far to the side of the target travel_to's staircase down may wander (it spirals around the column). */
@@ -474,6 +517,7 @@ async function bridgeToIsland(rt: AgentRuntime, ctx: JobContext, minHealth: numb
 }
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
+  target = { ...target }; // its height may follow the map (opts.surface)
   const reach = opts.reach ?? 2;
   const minHealth = opts.minHealth ?? 6;
   const world = await rt.world();
@@ -492,6 +536,12 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let climbed = false;
   let dugDown = 0;
   let bridged = false;
+  // A long walk sprints unless the caller says not to: walking is 4.3 blocks a second and sprinting 5.6. B1 (12-28)
+  // walked 1170 blocks to a stronghold at 1.25 blocks a second in legs of 300, none of them sprinting.
+  const long = horizontalDistance(first, target) > SPRINT_FROM;
+  const sprint = opts.sprint ?? long;
+  // The leg the walker is still on after a handoff (see waitNavigation): the next leg starts from where it is now.
+  let rolling: Waypoint | undefined;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
   // zombies and spiders caught the player one after another.
@@ -515,24 +565,43 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       }
     }
   }
+  // A long walk looks around first, so that its first waypoints know the height of the land ahead.
+  if (long) await rt.observe({ radius: 6 }).catch(() => undefined);
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
-    const left = distance(self, target);
+    if (opts.surface) {
+      const { cx, cz } = chunkOf(target);
+      const y = rt.map.get(world, self.dimension, cx, cz)?.y;
+      if (y != null) target.y = y;
+    }
+    // A guessed height: arrived once within reach on the level (a 1500-block test walk, 12-28, ended "no route" 4
+    // blocks from its target, whose height was the start's, 8 blocks above the ground there).
+    const left = opts.surface ? horizontalDistance(self, target) : distance(self, target);
     ctx.progress(`${fmtDistance(left)} to ${fmtPos(target)}`);
-    if (left <= reach + 0.75) return `arrived near ${fmtPos(target)} after ${segments} segment${segments === 1 ? "" : "s"}`;
+    if (left <= reach + 0.75) {
+      if (rolling) await rt.body.navStop();
+      return `arrived near ${fmtPos(target)} after ${segments} segment${segments === 1 ? "" : "s"}`;
+    }
 
     let started: Waypoint | undefined;
     const candidates = waypoints(rt, world, self, target, reach);
     for (const wp of candidates) {
       try {
         // Digging through a segment takes longer than walking it.
-        await rt.body.pathTo(wp.pos, { reachRadius: wp.reach, sprint: opts.sprint ?? false, timeoutSeconds: 90, ...moves });
+        await rt.body.pathTo(wp.pos, { reachRadius: wp.reach, sprint, timeoutSeconds: 90, ...moves });
         started = wp;
         break;
       } catch (err) {
         if (!isNotFound(err)) throw err;
       }
+    }
+    // No next leg from mid-stride: walk the one under way to its end, and plan again from there.
+    const draining = !started && rolling !== undefined;
+    if (draining) started = rolling;
+    rolling = undefined;
+    if (!started && opts.surface && left <= SURFACE_NEAR) {
+      return `arrived ${fmtDistance(left)} from ${fmtPos(target)} on the level (no path closer from ${fmtPos(self)}) after ${segments} segment${segments === 1 ? "" : "s"}`;
     }
     if (!started) {
       failures++;
@@ -589,9 +658,13 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       await ctx.sleep(400);
       continue;
     }
+    // Keep the map growing along the way so later waypoints know the terrain height (while the walker walks).
+    if (segments % OBSERVE_EVERY === 0 && segments > 0 && !draining) await rt.observe({ radius: 6 }).catch(() => undefined);
+    // Hand over to the next leg before this one ends, unless it ends at the target.
+    const handoff = !draining && started.pos !== target ? started.reach + HANDOFF : undefined;
     let end: string;
     try {
-      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom });
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
     } catch (err) {
       // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
       // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,
@@ -617,6 +690,11 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       continue;
     }
     segments++;
+    if (end === "handoff") {
+      failures = 0;
+      rolling = started;
+      continue;
+    }
     if (end === "reached") {
       failures = 0;
     } else {
@@ -640,8 +718,6 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       }
       if (failures >= 4) throw new JobFailure(`navigation keeps failing near ${fmtPos(self)} (${end})`);
     }
-    // Keep the map growing along the way so later waypoints know the terrain height.
-    if (segments % 3 === 0) await rt.observe({ radius: 6 }).catch(() => undefined);
   }
   throw new JobFailure(`gave up after ${segments} segments`);
 }

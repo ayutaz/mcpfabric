@@ -3069,6 +3069,51 @@ test("fight fights on at low health with a wither skeleton at arm's length", asy
   }
 });
 
+test("a long travel sprints, and from a hilltop its waypoints take the height of the land ahead", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.followY = true;
+    world.player.y = 93;
+    world.surfaceY.set("0,0", 93);
+    for (let cx = 1; cx <= 12; cx++) world.surfaceY.set(`${cx},0`, 70);
+    const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 180, y: 70, z: 8 }, { reach: 4 }));
+    for (let i = 0; i < 100 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(String(rt.jobs.get(job.id)!.result ?? ""), /arrived near 180 70 8/);
+    assert.ok(world.paths.length > 0 && world.paths.every((p) => p.sprint === true), "a walk of 180 blocks sprints");
+    // the first leg from y 93 goes to the land ahead at y 70, not to a point in the air at y 93
+    assert.equal(world.paths[0]!.y, 70);
+    // a short walk does not, nor one told not to
+    world.paths.length = 0;
+    await rt.jobs.cancel().catch(() => undefined);
+    const short = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 200, y: 70, z: 8 }, { reach: 4 }));
+    for (let i = 0; i < 100 && rt.jobs.get(short.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(world.paths.every((p) => p.sprint === false));
+    world.paths.length = 0;
+    const told = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 20, y: 70, z: 8 }, { reach: 4, sprint: false }));
+    for (let i = 0; i < 100 && rt.jobs.get(told.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(world.paths.length > 0 && world.paths.every((p) => p.sprint === false));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("travel_to without y follows the mapped surface there and arrives on the level when no path leads closer", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.surfaceY.set("6,0", 80); // the target's chunk: higher than the start, learned on the way
+    world.noPath = (p) => Math.abs(p.x - 100) < 10; // the last blocks are open water
+    const out = await tool("travel_to", { x: 100, z: 8, waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*arrived \d+m from 100 80 8 on the level/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("travel_to a remembered portal goes on at low health (a retreat)", async () => {
   const h = setup();
   try {
