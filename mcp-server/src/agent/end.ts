@@ -7,7 +7,7 @@ import type { NearbyEntity, SelfState } from "./body.js";
 import { fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, digDownHere, eatBest, holdItem, isNotFound, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, digDownHere, eatBest, holdItem, isNotFound, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const EYE = "minecraft:ender_eye";
 const EYE_ENTITY = "minecraft:eye_of_ender";
@@ -277,7 +277,16 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
   const inv0 = await rt.body.inventory();
   const has = (id: string) => [...inv0.hotbar, ...inv0.main].some((s) => s.id === id);
   if (!has("minecraft:bow") || !has("minecraft:arrow")) throw new JobFailure("needs a bow and arrows");
-  if (!has("minecraft:cobblestone")) throw new JobFailure("needs cobblestone to pillar up (about 50 per cage)");
+  // Any of the walker's pillar blocks will do, cobblestone first: in F1 (12-28) the model, holding 66 cobblestone and
+  // 132 cobbled deepslate, gave up on the last cage "short of cobblestone" and walked into the void to fetch more.
+  const pillarBlock = async (): Promise<string | undefined> => {
+    const inv = await rt.body.inventory();
+    const stacks = [...inv.hotbar, ...inv.main].filter((s) => PILLAR_BLOCK.test(s.id));
+    const total = (id: string) => stacks.filter((s) => s.id === id).reduce((n, s) => n + s.count, 0);
+    if (total(COBBLE) >= 8) return COBBLE;
+    return stacks.map((s) => s.id).sort((a, b) => total(b) - total(a))[0];
+  };
+  if (!(await pillarBlock())) throw new JobFailure("needs cobblestone (or cobbled deepslate, netherrack, dirt...) to pillar up (about 50 per cage)");
   const steady = async () => vitals(rt, minHealth).catch(async (err) => {
     const food = await eatBest(rt, ctx);
     if (!food) throw err;
@@ -308,7 +317,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const down = await rt.body.blocks(Array.from({ length: 64 }, (_, k) => ({ x, y: top + 1 - k, z })));
     if (down.some((b) => !b.loaded)) return undefined;
     const g = down.findIndex((b) => !b.air && (b.height ?? 1) > 0);
-    if (g >= 0 && down[g]!.id === COBBLE) return undefined;
+    if (g >= 0 && PILLAR_BLOCK.test(down[g]!.id ?? "")) return undefined;
     return g < 2 ? undefined : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
@@ -342,7 +351,12 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       if (y >= top && besideColumn(s, col)) return true;
       if (!onColumn(s, col) && !(y > ground + 2 && besideColumn(s, col))) break; // thrown off (the dragon)
       ctx.progress(`${what}: pillaring at ${col.x} ${col.z}, y ${y} of ${top}`);
-      await holdItem(rt, "minecraft:cobblestone");
+      const block = await pillarBlock();
+      if (!block) {
+        ctx.log("out of pillar blocks");
+        break;
+      }
+      await holdItem(rt, block);
       try {
         await rt.body.pathTo({ x: col.x, y: Math.min(y + 3, top), z: col.z }, { reachRadius: 0.8, timeoutSeconds: 30, allowDig: false, allowPillar: true, allowSwim: false });
       } catch (err) {
@@ -446,8 +460,13 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         ctx.progress(`cage at ${fmtPos(c)}: bridging out, ${k} of ${steps}`);
         const [under] = await rt.body.blocks([cell]);
         if (under?.air !== false) {
-          await holdItem(rt, COBBLE);
-          const r = await rt.body.placeAt(cell, COBBLE).catch((err: Error) => ({ result: err.message, placed: false }));
+          const block = await pillarBlock();
+          if (!block) {
+            ctx.log(`out of blocks for the bridge at ${fmtPos(cell)}`);
+            return false;
+          }
+          await holdItem(rt, block);
+          const r = await rt.body.placeAt(cell, block).catch((err: Error) => ({ result: err.message, placed: false }));
           if (!/^success/i.test(r.result) && (await rt.body.blocks([cell]))[0]?.air !== false) {
             ctx.log(`could not lay the bridge at ${fmtPos(cell)} (${r.result})`);
             return false;

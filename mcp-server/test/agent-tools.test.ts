@@ -1979,6 +1979,39 @@ test("break_cages bridges out from the opened cage and shoots from the bridge, w
   }
 });
 
+test("break_cages pillars and bridges on cobbled deepslate when it carries next to no cobblestone", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.followY = true;
+    for (let x = 14; x <= 34; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+    for (let y = 64; y <= 79; y++) for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:obsidian");
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [79, 80, 81]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:iron_bars");
+    }
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9).give("minecraft:cobbled_deepslate", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+    world.caged.add("c1");
+    world.player.x = 30.5;
+    world.player.y = 64;
+    world.player.z = 0.5;
+    const open = setInterval(() => {
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(open);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge at 28 0/, log + "\n" + String(j.result));
+    for (let x = 24; x <= 28; x++) assert.equal(world.blocks.get(`${x},79,0`), "minecraft:cobbled_deepslate", `bridge at ${x}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hold on the dragon steps out of its breath on the ground and holds on from there", async () => {
   const h = setup();
   try {

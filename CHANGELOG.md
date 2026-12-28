@@ -378,6 +378,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `break_cages` pillars and bridges on any of the walker's pillar blocks (cobblestone first, else cobbled deepslate, netherrack, dirt...), not on cobblestone only.
 - `break_cages` lays a cobblestone bridge out along its line at the crystal's height once the cage is open and shoots from its end, then walks back and digs down the one column; the second column 8 blocks out is only the way when the bridge cannot be laid. A climb that ends at the crystal's height on a block beside the column counts as up (it used to be taken as a failed climb).
 - A hit on the ender dragon (`interact.attackEntity` with the dragon's uuid) lands on its head when the head is in reach, else on its nearest part in reach, and the result names the part. It used to strike the dragon's own entity, which the game takes as a hit on the body: a quarter of the damage plus one (2.75 from a diamond sword instead of 7).
 - `break_cages` steps back onto its column before digging down it (standing a block off, it dug nothing and the walk to the far column started high up), gives up one direction instead of failing the whole job when the foot of a column cannot be reached, and does not take a cobblestone column left by an earlier try for the ground. A full inventory also throws away leaf litter and the third and later stacks of end stone, basalt, blackstone and soul soil.

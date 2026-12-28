@@ -573,7 +573,7 @@ export interface DigUpOptions {
 const DIG_UP_PROBE = 12;
 const DIG_UP_HOP = 3;
 /** The walker's pillar blocks (LevelNavWorld.THROWAWAY), taken from the hotbar only. */
-const PILLAR_BLOCK = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/;
+export const PILLAR_BLOCK = /^minecraft:(cobblestone|cobbled_deepslate|dirt|netherrack|andesite|diorite|granite|tuff|blackstone)$/;
 /** Blocks that fall when the block under them goes. */
 const FALLING = /^minecraft:(gravel|sand|red_sand|suspicious_sand|suspicious_gravel|[a-z_]+_concrete_powder)$/;
 
