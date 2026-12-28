@@ -1103,15 +1103,18 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       if (inv.selectedSlot !== best.slot) await rt.body.selectHotbar(best.slot);
     } else await holdItem(rt, best.id);
   };
-  /** Break `cell` until it stays open (gravel comes down into it); "" when open, else why not. */
-  const clear = async (cell: Pos): Promise<string> => {
+  /**
+   * Break `cell` until it stays open (gravel comes down into it); "" when open, else why not. `drop`: the open space
+   * under it was judged already (the room the shaft is for, or a cave with a safe fall), so the mod may let it go.
+   */
+  const clear = async (cell: Pos, drop = false): Promise<string> => {
     for (let k = 0; k < 8; k++) {
       const [b] = await rt.body.blocks([cell]);
       if (!b?.loaded) return `${fmtPos(cell)} is not loaded`;
       if (b.air || (b.height ?? 1) === 0) return "";
       if (HAZARD.test(b.id ?? "") || /bedrock|barrier/.test(b.id ?? "")) return `${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
       await rt.body.lookAt(centerOf(cell));
-      await rt.body.breakBlock(cell);
+      await rt.body.breakBlock(cell, { allowDrop: drop });
       const ok = await waitFor(ctx, async () => {
         const [n] = await rt.body.blocks([cell]);
         return !!n && (n.air === true || n.id !== b.id);
@@ -1195,7 +1198,9 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
     if (opts.stopAt.test(u.id ?? "")) {
       ctx.log(`${shortId(u.id!)} under the feet at ${fmtPos(under)}: breaking through`);
       await holdBest(feet);
-      const why = await clear(under);
+      // S1 (12-29 practice): without allowDrop the mod refused this block ("would drop the player into the open
+      // space below it") and the job failed one block short of the room.
+      const why = await clear(under, true).catch((err: Error) => err.message);
       if (why) throw new JobFailure(summary(`found ${shortId(u.id!)} at ${fmtPos(under)} but ${why}`, feet));
       for (const c of alsoUnder(self, under)) await clear(c);
       if (!(await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 4000, 100))) {
@@ -1226,7 +1231,7 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       continue;
     }
     if (drop > 3 && !u.air) ctx.log(`a cave under ${fmtPos(under)}: dropping ${drop} into it`);
-    const no = await clear(under);
+    const no = await clear(under, drop > 1).catch((err: Error) => err.message);
     if (no) {
       if (++failed >= 3) throw new JobFailure(summary(`stopped: ${no}`, feet));
       continue;

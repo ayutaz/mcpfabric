@@ -270,8 +270,12 @@ export class Body {
     return this.bridge.call("events.getRecent", { limit: opts.limit ?? 50, ...(opts.types ? { types: opts.types } : {}), ...(opts.sinceId !== undefined ? { sinceId: opts.sinceId } : {}) });
   }
 
-  breakBlock(p: Pos): Promise<unknown> {
-    return this.bridge.call("interact.breakBlock", { ...p, mode: "survival" });
+  /**
+   * `allowDrop`: break the block under the feet even with open space under it (the mod refuses that by default); a
+   * fall that would kill is refused all the same.
+   */
+  breakBlock(p: Pos, opts: { allowDrop?: boolean } = {}): Promise<unknown> {
+    return this.bridge.call("interact.breakBlock", { ...p, mode: "survival", ...(opts.allowDrop ? { allowDrop: true } : {}) });
   }
 
   stopBreaking(): Promise<unknown> {

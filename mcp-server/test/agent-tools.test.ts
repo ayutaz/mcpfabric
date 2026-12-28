@@ -664,6 +664,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     // The player stands off the middle of its cell, over the next one too (S1 12-28: "did not go down").
     world.hitbox = true;
     world.navNudge = { dx: 0.35, dz: 0.35 };
+    // The mod refuses to break the block under the feet over open space without allowDrop (S1 12-29: the room's ceiling).
+    world.dropGuard = true;
     const out = await tool("find_stronghold", { waitSeconds: 50 });
     assert.match(out, /\[done\][\s\S]*the eyes point at the chunk corner 992 304/, out);
     assert.match(out, /a throw beside it flew [\s\S]*: the stronghold starts in the chunk at 992 304/);

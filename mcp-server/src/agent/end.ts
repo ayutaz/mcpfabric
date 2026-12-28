@@ -74,6 +74,7 @@ export async function throwEye(rt: AgentRuntime, ctx: JobContext): Promise<EyeTh
   await ctx.sleep(4200 * TICK_SCALE + 300);
   let recovered = false;
   let walked = false;
+  let seen: NearbyEntity | undefined;
   for (let i = 0; i < 6 && !recovered; i++) {
     const drop = (await rt.body.entities(24, ["item"])).find((e) => e.item?.id === EYE);
     if (!drop) {
@@ -89,6 +90,7 @@ export async function throwEye(rt: AgentRuntime, ctx: JobContext): Promise<EyeTh
       await ctx.sleep(400);
       continue;
     }
+    seen = drop;
     const had = await count(rt, EYE);
     // Walk all the way onto it: the eye comes down about 12 blocks off, three seconds' walk. S1 (12-28 practice) lost
     // all four eyes it threw with a 0.3 s wait after the walk started, and B1 the same way both of its own.
@@ -97,7 +99,10 @@ export async function throwEye(rt: AgentRuntime, ctx: JobContext): Promise<EyeTh
     recovered = await waitFor(ctx, async () => (await count(rt, EYE)) > had, 1500);
     if (!recovered) await rt.body.navStop().catch(() => undefined);
   }
-  ctx.log(recovered ? "picked the eye back up" : "the eye was not picked up (it broke, or came down out of reach)");
+  const me = await rt.body.self();
+  ctx.log(recovered ? "picked the eye back up"
+    : seen ? `the eye was not picked up: it lay at ${fmtPos(seen)}, and the walk to it ended at ${fmtPos(me)}`
+    : `the eye was not picked up: no eye on the ground within 24 blocks${last ? ` (last seen flying at ${fmtPos(last)})` : ""}; it broke, or came down out of sight`);
   return { x: self.x, y: self.y, z: self.z, bearing, recovered, sank };
 }
 

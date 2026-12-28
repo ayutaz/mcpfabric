@@ -60,6 +60,8 @@ export class FakeWorld implements Bridge {
   noPath: ((p: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }) => boolean) | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
   navDetour: { dx: number; dz: number } | undefined;
+  /** interact.breakBlock refuses the block under the feet with open space under it unless `allowDrop` (the mod's guard). */
+  dropGuard = false;
   /** nav.pathTo arrives only after this many nav.status polls (a walk takes time); 0: at once. */
   navPolls = 0;
   private arriving: { polls: number; arrive: () => void } | undefined;
@@ -563,6 +565,11 @@ export class FakeWorld implements Bridge {
       case "interact.breakBlock": {
         // The shield reflex holds the use key: nothing breaks while it is up.
         if (this.reflex === "survival_shield") return { started: false };
+        // Like the mod with reflexes on: the block under the feet with open space under it only with allowDrop.
+        if (this.dropGuard && !a.allowDrop && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z)
+          && Math.floor(a.y) === Math.floor(p.y) - 1 && !this.blockAt({ x: a.x, y: a.y - 1, z: a.z } as P)) {
+          throw new BridgeError({ code: "unsafe_dig_drop", message: `Breaking the block under the player at ${Math.floor(a.x)}, ${Math.floor(a.y)}, ${Math.floor(a.z)} would drop the player into the open space below it` });
+        }
         if (this.rayBreaks && Math.floor(a.y) === Math.floor(p.y) && Math.abs(Math.floor(a.x) - Math.floor(p.x)) + Math.abs(Math.floor(a.z) - Math.floor(p.z)) === 1) {
           const over = { x: a.x, y: a.y + 1, z: a.z };
           if (this.blockAt(over)) a = { ...a, ...over };
