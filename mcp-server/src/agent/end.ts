@@ -149,7 +149,7 @@ async function twoThrows(rt: AgentRuntime, ctx: JobContext, baseline: number, de
   const target = { x: Math.round(a.x + Math.cos(side) * baseline), y: Math.round(a.y), z: Math.round(a.z + Math.sin(side) * baseline) };
   ctx.progress(`first eye ${a.bearing.toFixed(1)}° (${compass(a.bearing)}); walking ${baseline} blocks sideways to ${fmtPos(target)}`);
   try {
-    await travel(rt, ctx, target, { reach: 6, sprint: true });
+    await travel(rt, ctx, target, { reach: 6, sprint: true, surface: true });
   } catch (err) {
     ctx.log(`walk sideways stopped: ${(err as Error).message}`);
   }
@@ -259,7 +259,7 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
     const t1 = Date.now();
     ctx.progress(`to the stronghold's chunk corner ${corner.x} ${corner.z}`);
     try {
-      await travel(rt, ctx, above(corner), { reach: 3, sprint: true, minHealth });
+      await travel(rt, ctx, above(corner), { reach: 3, sprint: true, minHealth, surface: true });
     } catch (err) {
       if (!(err instanceof JobFailure)) throw err;
       const s = await rt.body.self();
