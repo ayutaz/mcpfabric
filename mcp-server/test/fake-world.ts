@@ -52,6 +52,8 @@ export class FakeWorld implements Bridge {
   onBlocks: ((positions: P[], tool: boolean) => void) | undefined;
   /** Added to where a walk to stand on a cell ends (a step short or past it). */
   navNudge: { dx: number; dz: number } | undefined;
+  /** With gravity: the player stands on any block under its 0.6-wide box, not only the one under its centre. */
+  hitbox = false;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
   navDetour: { dx: number; dz: number } | undefined;
   /** The first placeAt calls at each cell find the sword in hand (the guard reflex took it up). */
@@ -523,10 +525,18 @@ export class FakeWorld implements Bridge {
               }
             }
           }
-          if (this.gravity && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.floor(p.y) - 1) {
+          if (this.gravity && !this.hitbox && Math.floor(a.x) === Math.floor(p.x) && Math.floor(a.z) === Math.floor(p.z) && Math.floor(a.y) === Math.floor(p.y) - 1) {
             let y = Math.floor(a.y);
             while (y > -64 && !this.blockAt({ x: a.x, y: y - 1, z: a.z } as P)) y--;
             p.y = y;
+          } else if (this.gravity && this.hitbox && Math.floor(a.y) === Math.floor(p.y) - 1) {
+            // With hitbox: the player (0.6 wide) stands on any block under its box, and falls once none is left.
+            const under = (y: number) => [[-0.3, -0.3], [-0.3, 0.3], [0.3, -0.3], [0.3, 0.3]].some(([ox, oz]) => this.blockAt({ x: Math.floor(p.x + ox!), y, z: Math.floor(p.z + oz!) } as P));
+            if (!under(Math.floor(a.y))) {
+              let y = Math.floor(a.y);
+              while (y > -64 && !under(y - 1)) y--;
+              p.y = y;
+            }
           }
         }
         return { started: true };

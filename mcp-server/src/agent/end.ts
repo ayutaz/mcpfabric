@@ -321,6 +321,10 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     return g < 2 ? undefined : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
+  // The walker stops within 0.6 of a block's centre, which can put the feet's block one off while the player still
+  // stands on it (F1 12-28: "not on the bridge at -13 79 -32 (at -13 80 -32)", on the last bridge block, and the job
+  // went down and over to a second column instead of shooting).
+  const standsOn = (s: Pos, col: Pos) => Math.hypot(s.x - col.x - 0.5, s.z - col.z - 0.5) <= 0.85;
   const besideColumn = (s: Pos, col: Pos) => Math.abs(Math.floor(s.x) - col.x) <= 1 && Math.abs(Math.floor(s.z) - col.z) <= 1;
   /** Walk to the foot of the column at `col` and pillar up until the feet are at `top`. */
   const pillarAt = async (col: Pos, ground: number, top: number, what: string): Promise<boolean> => {
@@ -335,10 +339,10 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       }
       at = await rt.body.self();
     }
-    if (!onColumn(at, col)) {
+    if (!standsOn(at, col)) {
       await rt.body.pathTo({ x: col.x, y: ground + 1, z: col.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
       await waitNavigation(rt, ctx, 20_000);
-      if (!onColumn(await rt.body.self(), col)) {
+      if (!standsOn(await rt.body.self(), col)) {
         ctx.log(`could not stand at the foot of the column ${col.x} ${col.z}`);
         return false;
       }
@@ -349,7 +353,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       const s = await steady();
       const y = Math.floor(s.y);
       if (y >= top && besideColumn(s, col)) return true;
-      if (!onColumn(s, col) && !(y > ground + 2 && besideColumn(s, col))) break; // thrown off (the dragon)
+      if (!standsOn(s, col) && !(y > ground + 2 && besideColumn(s, col))) break; // thrown off (the dragon)
       ctx.progress(`${what}: pillaring at ${col.x} ${col.z}, y ${y} of ${top}`);
       const block = await pillarBlock();
       if (!block) {
@@ -358,13 +362,14 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       }
       await holdItem(rt, block);
       try {
-        await rt.body.pathTo({ x: col.x, y: Math.min(y + 3, top), z: col.z }, { reachRadius: 0.8, timeoutSeconds: 30, allowDig: false, allowPillar: true, allowSwim: false });
+        await rt.body.pathTo({ x: col.x, y: Math.min(y + 3, top), z: col.z }, { reachRadius: 0.8, timeoutSeconds: 12, allowDig: false, allowPillar: true, allowSwim: false });
       } catch (err) {
         if (!isNotFound(err)) throw err;
         if (++fails >= 3) break;
         continue;
       }
-      await waitNavigation(rt, ctx, 35_000);
+      // A hop is three blocks, a few seconds: in F1 (12-28) one column stood at "y 77 of 80" for two minutes of hops.
+      await waitNavigation(rt, ctx, 15_000);
       if (Math.floor((await rt.body.self()).y) <= y && ++fails >= 3) break;
     }
     const end = await rt.body.self();
@@ -385,6 +390,28 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       await waitNavigation(rt, ctx, 12_000);
     }
     if (onColumn(await rt.body.self(), col)) await digDownHere(rt, ctx, top - ground + 1);
+    // Standing over the edge of the column (the feet's block is the one beside it, air or the first bridge block):
+    // break what is under the feet there and the column's block, and fall onto the next one down.
+    for (let n = 0; n < top - ground + 2; n++) {
+      ctx.checkpoint();
+      const s = await rt.body.self();
+      const y = Math.floor(s.y);
+      if (y <= ground + 1 || onColumn(s, col) || !standsOn(s, col)) break;
+      const own = { x: Math.floor(s.x), y: y - 1, z: Math.floor(s.z) };
+      const cells = [own, { x: col.x, y: y - 1, z: col.z }];
+      const bs = await rt.body.blocks(cells, { tool: true });
+      if (bs[0]!.air === false && !PILLAR_BLOCK.test(bs[0]!.id ?? "")) break;
+      for (const [k, cell] of cells.entries()) {
+        const b = bs[k]!;
+        if (b.air !== false || (b.hardness ?? 0) < 0) continue;
+        if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+        await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+        await rt.body.breakBlock(cell).catch(() => undefined);
+        if (!(await waitFor(ctx, async () => (await rt.body.blocks([cell]))[0]?.air === true, 3000 + (b.hardness ?? 2) * 3000))) await rt.body.stopBreaking().catch(() => undefined);
+      }
+      if (!(await waitFor(ctx, async () => Math.floor((await rt.body.self()).y) < y, 3000))) break;
+      if (onColumn(await rt.body.self(), col)) await digDownHere(rt, ctx, top - ground + 1);
+    }
     const y = Math.floor((await rt.body.self()).y);
     if (y > ground + 2) ctx.log(`still ${y - ground - 1} blocks above the ground after digging down the column ${col.x} ${col.z}`);
   };
@@ -438,7 +465,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         ctx.checkpoint();
         await holdItem(rt, "minecraft:bow");
         const s = await rt.body.self();
-        if (!onColumn(s, spot)) return false;
+        if (!standsOn(s, spot)) return false;
         ctx.progress(`shooting the caged crystal at ${fmtPos(c)} through the hole`);
         if (!(await shootAt(rt, ctx, s, { x: c.x, y: c.y + 0.8, z: c.z }))) return false;
         shots++;
@@ -475,7 +502,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         await rt.body.pathTo({ x: cell.x, y, z: cell.z }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
         await waitNavigation(rt, ctx, 10_000);
         const s = await rt.body.self();
-        if (!onColumn(s, cell) || Math.floor(s.y) !== y) {
+        if (!standsOn(s, cell) || Math.floor(s.y) !== y) {
           ctx.log(`not on the bridge at ${fmtPos(cell)} (at ${fmtPos(s)})`);
           return false;
         }
