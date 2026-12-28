@@ -378,6 +378,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `shoot_crystals` aims up to 85 degrees (was 60), so the crystal on the tallest pillar is in range from near its foot.
 - `break_cages` counts the player as on a column or bridge block when it stands within 0.85 of its centre (the walker stops up to 0.6 off, on the block beside it), digs down a column it stands over the edge of, and gives a pillar hop 15 seconds instead of 65.
 - `break_cages` pillars and bridges on any of the walker's pillar blocks (cobblestone first, else cobbled deepslate, netherrack, dirt...), not on cobblestone only.
 - `break_cages` lays a cobblestone bridge out along its line at the crystal's height once the cage is open and shoots from its end, then walks back and digs down the one column; the second column 8 blocks out is only the way when the bridge cannot be laid. A climb that ends at the crystal's height on a block beside the column counts as up (it used to be taken as a failed climb).

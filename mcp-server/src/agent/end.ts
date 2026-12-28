@@ -142,7 +142,9 @@ export async function locateStronghold(rt: AgentRuntime, ctx: JobContext, opts: 
  */
 export function bowElevation(dist: number, rise: number): number | undefined {
   let prev: { deg: number; err: number } | undefined;
-  for (let deg = -30; deg <= 60; deg += 0.25) {
+  // Up to 85 degrees: the tallest pillar's crystal from near its foot needs about 70 (F1 12-28: 13 104 -39 from 9 blocks
+  // out and 25 below was "out of bow range" twice, with 60 the steepest).
+  for (let deg = -30; deg <= 85; deg += 0.25) {
     const r = (deg * Math.PI) / 180;
     let [x, y, vx, vy] = [0, 0, 3 * Math.cos(r), 3 * Math.sin(r)];
     let err: number | undefined;

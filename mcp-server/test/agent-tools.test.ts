@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
-import { breakCagedCrystals } from "../src/agent/end.js";
+import { bowElevation, breakCagedCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
@@ -1942,6 +1942,12 @@ test("a hold that douses puts out the fire a fireball left in and round its spot
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
   }
+});
+
+test("the bow reaches a crystal high over a near pillar top with a steep shot", () => {
+  const deg = bowElevation(9, 24.5);
+  assert.ok(deg !== undefined && deg > 60 && deg < 85, String(deg));
+  assert.equal(bowElevation(200, 0), undefined, "still out of range far off");
 });
 
 test("break_cages bridges out from the opened cage and shoots from the bridge, with no second column", async () => {
