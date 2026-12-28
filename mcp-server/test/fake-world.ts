@@ -54,6 +54,8 @@ export class FakeWorld implements Bridge {
   navNudge: { dx: number; dz: number } | undefined;
   /** With gravity: the player stands on any block under its 0.6-wide box, not only the one under its centre. */
   hitbox = false;
+  /** When it returns true, nav.pathTo from the player's spot to that target finds no path. */
+  noPath: ((p: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }) => boolean) | undefined;
   /** pathTo walks the player this far off the target and keeps "moving" (a walker going around), once per set. */
   navDetour: { dx: number; dz: number } | undefined;
   /** The first placeAt calls at each cell find the sword in hand (the guard reflex took it up). */
@@ -280,6 +282,7 @@ export class FakeWorld implements Bridge {
         this.paths.push({ ...a });
         const target = { x: a.x, y: a.y, z: a.z };
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
+        if (this.noPath?.(p, target)) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.needsDig.has(key(target)) && !a.allowDig) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.strandedAbove !== undefined && p.y > this.strandedAbove) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });

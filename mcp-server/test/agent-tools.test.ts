@@ -1950,6 +1950,33 @@ test("the bow reaches a crystal high over a near pillar top with a steep shot", 
   assert.equal(bowElevation(200, 0), undefined, "still out of range far off");
 });
 
+test("travel from the End's arrival platform lays a bridge over the void to the island and walks on", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.followY = true;
+    for (let x = 98; x <= 102; x++) for (let z = -2; z <= 2; z++) world.set({ x, y: 48, z }, "minecraft:obsidian");
+    for (let x = 60; x <= 92; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 48, z }, "minecraft:end_stone");
+    world.give("minecraft:cobblestone", 64, 4);
+    world.player.x = 100.5;
+    world.player.y = 49;
+    world.player.z = 0.5;
+    // Void between: no path off the platform or the bridge, but a step onto the next block.
+    world.noPath = (p, t) => p.x > 93 && Math.hypot(t.x - p.x, t.z - p.z) > 2;
+    const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /bridged 5 blocks from the End platform: island ground at 92 48 0/, log);
+    for (let x = 93; x <= 97; x++) assert.equal(world.blocks.get(`${x},48,0`), "minecraft:cobblestone", `bridge at ${x}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages bridges out from the opened cage and shoots from the bridge, with no second column", async () => {
   const h = setup();
   try {

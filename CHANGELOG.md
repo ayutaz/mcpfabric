@@ -378,6 +378,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `travel_to` from the End's arrival platform, with no path off it, lays pillar blocks at the platform's level toward the island's middle and walks out on them until it reaches the island, instead of failing with "no route" (which left the model to walk off the edge by hand into the void).
 - `fight` with `hold` on the ender dragon does not walk out for a drop (an ender pearl) lying in its breath.
 - `shoot_crystals` aims up to 85 degrees (was 60), so the crystal on the tallest pillar is in range from near its foot.
 - `break_cages` counts the player as on a column or bridge block when it stands within 0.85 of its centre (the walker stops up to 0.6 off, on the block beside it), digs down a column it stands over the edge of, and gives a pillar hop 15 seconds instead of 65.

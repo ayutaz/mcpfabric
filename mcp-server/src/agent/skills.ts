@@ -399,6 +399,62 @@ export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number
   return y0 - Math.floor((await rt.body.self()).y);
 }
 
+/** The obsidian platform the End portal puts a player on (5x5 at y 48 round 100 0), off the main island. */
+const END_PLATFORM = { x: 100, y: 48, z: 0 };
+function onEndPlatform(s: SelfState): boolean {
+  return /the_end$/.test(s.dimension ?? "") && Math.abs(Math.floor(s.x) - END_PLATFORM.x) <= 3 && Math.abs(Math.floor(s.z) - END_PLATFORM.z) <= 3 && Math.abs(s.y - (END_PLATFORM.y + 1)) <= 1.5;
+}
+/** Blocks a bridge from the platform may take before it gives up. */
+const PLATFORM_BRIDGE_MAX = 40;
+
+/**
+ * From the End's arrival platform, lay pillar blocks at the platform's level toward the island's middle (0 0) and walk
+ * out on them, until the next block is island already or the way ahead is a wall of it. Walking off the platform
+ * by hand is a fall into the void.
+ */
+async function bridgeToIsland(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<string> {
+  const s0 = await rt.body.self();
+  const [dx, dz] = Math.abs(s0.x) >= Math.abs(s0.z) ? [s0.x > 0 ? -1 : 1, 0] : [0, s0.z > 0 ? -1 : 1];
+  const y = END_PLATFORM.y;
+  // The platform's edge on that side, in line with where the player stands.
+  let at = { x: dx ? END_PLATFORM.x + dx * 2 : Math.floor(s0.x), y, z: dz ? END_PLATFORM.z + dz * 2 : Math.floor(s0.z) };
+  await rt.body.pathTo({ x: at.x + 0.5, y: y + 1, z: at.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+  await waitNavigation(rt, ctx, 10_000);
+  let laid = 0;
+  for (let k = 0; k < PLATFORM_BRIDGE_MAX; k++) {
+    ctx.checkpoint();
+    await vitals(rt, minHealth);
+    const next = { x: at.x + dx, y, z: at.z + dz };
+    const [floor, feet, head] = await rt.body.blocks([next, { ...next, y: y + 1 }, { ...next, y: y + 2 }]);
+    if (!floor?.loaded) break;
+    if (feet?.air === false || head?.air === false) return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform to the island's side at ${fmtPos(next)}`;
+    if (floor.air === false) {
+      // One step on, onto the island, so the walk goes on from its ground.
+      await rt.body.pathTo({ x: next.x + 0.5, y: y + 1, z: next.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+      await waitNavigation(rt, ctx, 10_000);
+      return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform: island ground at ${fmtPos(next)}`;
+    }
+    const inv = await rt.body.inventory();
+    const stack = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
+    if (!stack) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
+    await holdItem(rt, stack.id);
+    ctx.progress(`bridging from the End platform: ${laid} blocks`);
+    const res = await rt.body.placeAt(next, stack.id).catch((err: Error) => ({ result: err.message, placed: false }));
+    if (!/^success/i.test(res.result) && (await rt.body.blocks([next]))[0]?.air !== false) {
+      throw new JobFailure(`could not lay the bridge from the End platform at ${fmtPos(next)} (${res.result}): ${laid} laid`);
+    }
+    laid++;
+    await rt.body.pathTo({ x: next.x + 0.5, y: y + 1, z: next.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+    await waitNavigation(rt, ctx, 10_000);
+    const me = await rt.body.self();
+    if (Math.hypot(me.x - next.x - 0.5, me.z - next.z - 0.5) > 0.85 || Math.floor(me.y) !== y + 1) {
+      throw new JobFailure(`not on the bridge from the End platform at ${fmtPos(next)} (at ${fmtPos(me)}): ${laid} laid`);
+    }
+    at = next;
+  }
+  return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform toward the island`;
+}
+
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
   const minHealth = opts.minHealth ?? 6;
@@ -416,6 +472,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let packFights = 0;
   let climbed = false;
   let dugDown = 0;
+  let bridged = false;
   // A long way to somewhere on the surface, started underground: climb out first. Three deaths on 12-12 (39 to 41)
   // came from walks of 140 to 820 blocks that set off from a mine and went on through caves at y 0 to 48, where
   // zombies and spiders caught the player one after another.
@@ -461,6 +518,14 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     if (!started) {
       failures++;
       ctx.log(`no path from ${fmtPos(self)} (${candidates.length} waypoints tried)`);
+      // On the End's arrival platform, with void between it and the island: lay a bridge over. A1 (12-26) fell into the
+      // void six times from it in 25 minutes trying by hand, and its first seven crystals then took two.
+      if (!bridged && onEndPlatform(self) && horizontalDistance(target, { x: 0, y: 0, z: 0 }) < horizontalDistance(self, { x: 0, y: 0, z: 0 })) {
+        bridged = true;
+        ctx.log(await bridgeToIsland(rt, ctx, minHealth));
+        failures = 0;
+        continue;
+      }
       // Far below and nearly underneath: dig a staircase down to its level, as branch_mine does, then walk on.
       // 12-12: the walker found no path down 39 blocks to a furnace 7 blocks to the side, by any waypoint.
       if (failures >= 3 && !descended && moves.allowDig && self.y - target.y > DESCENT && horizontalDistance(self, target) <= 24) {
