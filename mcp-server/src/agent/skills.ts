@@ -1621,8 +1621,12 @@ async function takeTableBack(rt: AgentRuntime, ctx: JobContext, at: Pos): Promis
   }
 }
 
-/** Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters). */
-const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|leaf_litter|[a-z_]+_sapling)$/;
+/**
+ * Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters), and
+ * the flowers and Nether odds and ends it picks up on the way: B1 (12-28) carried rose bushes, peonies, warped roots,
+ * a shroomlight and nether brick fences in a full inventory and could pick up no wool for a bed.
+ */
+const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|leaf_litter|[a-z_]+_sapling|rose_bush|peony|lilac|sunflower|poppy|dandelion|[a-z_]+_tulip|azure_bluet|oxeye_daisy|cornflower|allium|blue_orchid|lily_of_the_valley|(warped|crimson)_roots|nether_sprouts|twisting_vines|weeping_vines|shroomlight|nether_brick_fence|(warped|nether)_wart_block|egg|raw_copper)$/;
 /** Of these, keep this many stacks and throw the rest (end stone and the Nether's blocks: A1, 12-26, the inventory was full of them). */
 const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand|sandstone|deepslate|stone|end_stone|basalt|smooth_basalt|blackstone|soul_soil)$/;
 
@@ -2556,6 +2560,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 
   const { weapon, cooldown } = await equipWeapon(rt);
   ctx.log(`weapon: ${weapon}`);
+  // A hunt picks up what the animals leave: room first. A full inventory picks up mutton into its stack and no wool
+  // (B1 12-28 14:34: 74 hits, 10 sheep killed or gone, 0 wool; pick_up_items standing on the wool got none).
+  if (types && types.length > 0 && types.every((t) => ANIMAL.test(t))) await makeRoom(rt, ctx, 2).catch(() => undefined);
   // Between swings the shield goes up toward a mob that strikes at arm's length: in the fortress wither skeletons
   // took the player from 20 to 8 health in ten seconds on the way to the spawner, and two of them killed it at 7
   // (drills D1 and D4, 12-16), a stone sword needing four hits each.

@@ -156,6 +156,13 @@ export class FakeWorld implements Bridge {
     throw new Error("inventory full");
   }
 
+  /** Whether a picked-up stack of `id` has a place: one of the same, or a free slot (a full inventory leaves it lying). */
+  private canAdd(id: string): boolean {
+    for (const s of this.slots.values()) if (s.id === id) return true;
+    for (let i = 0; i < 36; i++) if (!this.slots.has(i)) return true;
+    return false;
+  }
+
   private addItem(id: string, n: number): void {
     for (const [slot, s] of this.slots) {
       if (s.id === id) {
@@ -309,7 +316,7 @@ export class FakeWorld implements Bridge {
         }
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {
-          if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8 && (!this.itemsFall || Math.abs(d.y - p.y) <= 1.5)) {
+          if (Math.hypot(d.x - p.x, d.z - p.z) <= 0.8 && (!this.itemsFall || Math.abs(d.y - p.y) <= 1.5) && this.canAdd(d.id)) {
             this.addItem(d.id, d.count);
             this.drops.splice(this.drops.indexOf(d), 1);
           }
@@ -439,7 +446,7 @@ export class FakeWorld implements Bridge {
           }
           // Like vanilla: an item within about a block is picked up.
           for (const dr of [...this.drops]) {
-            if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1 && (!this.itemsFall || Math.abs(dr.y - p.y) <= 1.5)) {
+            if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1 && (!this.itemsFall || Math.abs(dr.y - p.y) <= 1.5) && this.canAdd(dr.id)) {
               this.addItem(dr.id, dr.count);
               this.drops.splice(this.drops.indexOf(dr), 1);
             }

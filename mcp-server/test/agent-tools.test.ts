@@ -2006,6 +2006,28 @@ test("shoot_crystals walks in from the pillar of a crystal it cannot hit from he
   }
 });
 
+test("a sheep hunt with a full inventory throws flowers and odds and ends away first and picks the wool up", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.give("minecraft:diamond_sword", 1, 0);
+    // B1 (12-28): 36 slots taken, mutton among them, flowers and Nether odds and ends in the rest.
+    world.give("minecraft:mutton", 8, 1);
+    const odds = ["rose_bush", "peony", "warped_roots", "shroomlight", "nether_brick_fence", "warped_wart_block", "egg", "raw_copper"];
+    for (let slot = 2; slot < 36; slot++) world.give(slot - 2 < odds.length ? `minecraft:${odds[slot - 2]}` : "minecraft:arrow", slot - 2 < odds.length ? 2 : 64, slot);
+    world.mobs.push({ uuid: "s1", type: "minecraft:sheep", x: 3.5, y: 64, z: 2.5, health: 8, kind: "passive", drop: "minecraft:white_wool" });
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { types: ["sheep"], radius: 12, maxSeconds: 20 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.equal(world.count("minecraft:white_wool"), 1, log);
+    assert.match(log, /inventory full: threw away/, log);
+    assert.equal(world.count("minecraft:arrow"), 26 * 64, "arrows kept");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages bridges out from the opened cage and shoots from the bridge, with no second column", async () => {
   const h = setup();
   try {

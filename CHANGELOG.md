@@ -378,6 +378,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `fight` for animals makes room in a full inventory before the hunt, and the junk thrown to make room (there and in `pick_up_items`, crafting) takes in flowers, Nether roots, shroomlights, nether brick fences, wart blocks, eggs and raw copper: a full inventory picked up mutton into its stack and no wool, so no bed could be made.
 - `break_cages` takes the bridge's first block off before digging down the near column, so a player standing over its edge falls with the column instead of staying up on the bridge.
 - `shoot_crystals`, when every crystal left was missed or out of range from where it stands, walks 22 blocks in from the pillar of one with no iron cage and shoots again, instead of returning for the model to pick a new spot.
 - `travel_to` from the End's arrival platform, with no path off it, lays pillar blocks at the platform's level toward the island's middle and walks out on them until it reaches the island, instead of failing with "no route" (which left the model to walk off the edge by hand into the void).
