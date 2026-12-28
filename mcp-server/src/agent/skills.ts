@@ -2954,6 +2954,92 @@ function freeOverBed(p: BlockProbe | undefined): boolean {
   return !!p && p.loaded !== false && (p.air === true || (p.height ?? 1) < 1);
 }
 
+/** A bed in the cell within a second (a remote server answers the click before the block arrives). */
+async function bedAppears(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<boolean> {
+  return waitFor(ctx, async () => {
+    const [b] = await rt.body.blocks([cell]).catch(() => [] as BlockProbe[]);
+    return !!b?.id && BED.test(b.id);
+  }, 1000);
+}
+
+/**
+ * Plants a bare hand breaks at once. A bed cannot go into most of them, and one beside a bed takes the click meant for
+ * it: B1 (12-28 11:52) clicked its bed by the spawn portal among peonies and rose bushes, and every click answered "air
+ * Pass" until the model broke the flowers itself.
+ */
+const SOFT_PLANT = /^minecraft:(short_grass|tall_grass|fern|large_fern|dead_bush|bush|firefly_bush|short_dry_grass|tall_dry_grass|leaf_litter|wildflowers|pink_petals|dandelion|poppy|blue_orchid|allium|azure_bluet|(red|orange|white|pink)_tulip|oxeye_daisy|cornflower|lily_of_the_valley|torchflower|(open|closed)_eyeblossom|sunflower|lilac|rose_bush|peony|pitcher_plant|[a-z_]+_sapling|brown_mushroom|red_mushroom)$/;
+
+function softPlant(p: BlockProbe | undefined): boolean {
+  return !!p && p.air !== true && SOFT_PLANT.test(p.id ?? "");
+}
+
+/** Break the soft plants in these cells (nearest first, within reach); how many went. */
+async function clearPlants(rt: AgentRuntime, ctx: JobContext, cells: Pos[]): Promise<number> {
+  const probes = await rt.body.blocks(cells).catch(() => [] as BlockProbe[]);
+  const self = await rt.body.self();
+  const eye = eyeOf(self);
+  const plants = probes.filter((p) => softPlant(p) && distance(centerOf(p), eye) <= REACH)
+    .sort((a, b) => distance(centerOf(a), eye) - distance(centerOf(b), eye));
+  let n = 0;
+  for (const cell of plants) {
+    ctx.checkpoint();
+    const [now] = await rt.body.blocks([cell]);
+    if (!softPlant(now)) continue; // the other half of a tall plant went with the first
+    await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+    await rt.body.breakBlock(cell);
+    const gone = await waitFor(ctx, async () => !softPlant((await rt.body.blocks([cell]))[0]), 1500, 100);
+    if (gone) n++;
+    else await rt.body.stopBreaking().catch(() => undefined);
+  }
+  if (n > 0) ctx.log(`broke ${n} plant${n === 1 ? "" : "s"} where the bed goes`);
+  return n;
+}
+
+/** The cells a bed next to you may take (and the ones over them), for {@link clearPlants}. */
+function bedCellsAround(self: Pos): Pos[] {
+  const [fx, fy, fz] = [Math.floor(self.x), Math.floor(self.y), Math.floor(self.z)];
+  const out: Pos[] = [];
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (Math.abs(dx) + Math.abs(dz) > 2 || (dx === 0 && dz === 0)) continue;
+    out.push({ x: fx + dx, y: fy, z: fz + dz }, { x: fx + dx, y: fy + 1, z: fz + dz });
+  }
+  return out;
+}
+
+/** Blocks around for a spot to place a bed in, when there is none next to you. */
+const BED_SPOT_RADIUS = 8;
+
+/**
+ * A spot within {@link BED_SPOT_RADIUS} to place a bed: a cell to stand in and the two cells in a row in front of it,
+ * all three on solid ground, free (or holding plants to break) at feet and head height, away from water and lava. The
+ * nearest wins, plants and height changes counting against it. B1 (12-28 12:05) stood by water, every direction
+ * failed "water or lava", and the night went to a model episode that placed the bed and never took it back.
+ */
+async function findBedSpot(rt: AgentRuntime, self: Pos, avoid?: Pos): Promise<Pos | undefined> {
+  const [fx, fy, fz] = [Math.floor(self.x), Math.floor(self.y), Math.floor(self.z)];
+  const r = BED_SPOT_RADIUS;
+  const m = await probeAll(rt, box({ x: fx - r - 1, y: fy - 3, z: fz - r - 1 }, { x: fx + r + 1, y: fy + 3, z: fz + r + 1 }));
+  const at = (x: number, y: number, z: number) => m.get(`${x},${y},${z}`);
+  const wet = (p: BlockProbe | undefined) => !!p?.id && /water|lava/.test(p.id);
+  const free = (p: BlockProbe | undefined) => !!p && p.loaded !== false && (p.air === true || softPlant(p));
+  const ground = (p: BlockProbe | undefined) =>
+    !!p && p.loaded !== false && p.air !== true && (p.height ?? 1) >= 0.5 && !wet(p) && !softPlant(p) && !BED.test(p.id ?? "") && !/magma|campfire|cactus|powder_snow/.test(p.id ?? "");
+  let best: { stand: Pos; score: number } | undefined;
+  for (let y = fy - 2; y <= fy + 2; y++) for (let x = fx - r; x <= fx + r; x++) for (let z = fz - r; z <= fz + r; z++) {
+    for (const [, dx, dz] of DIRS) {
+      const row = [{ x: x - dx, y, z: z - dz }, { x, y, z }, { x: x + dx, y, z: z + dz }]; // stand, foot, head
+      if (!row.every((c) => ground(at(c.x, y - 1, c.z)) && free(at(c.x, y, c.z)) && free(at(c.x, y + 1, c.z)))) continue;
+      if (row.some((c) => [[0, 0], ...DIRS.map(([, sx, sz]) => [sx, sz])].some(([sx, sz]) => wet(at(c.x + sx!, y, c.z + sz!)) || wet(at(c.x + sx!, y + 1, c.z + sz!))))) continue;
+      const stand = row[0]!;
+      if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 3) continue;
+      const plants = row.slice(1).filter((c) => softPlant(at(c.x, y, c.z)) || softPlant(at(c.x, y + 1, c.z))).length;
+      const score = Math.hypot(stand.x + 0.5 - self.x, stand.z + 0.5 - self.z) + 2 * Math.abs(y - fy) + plants;
+      if (!best || score < best.score) best = { stand, score };
+    }
+  }
+  return best?.stand;
+}
+
 /** Place the selected bed with its foot on a cell next to you and its head one further; the game's reason when it fails. */
 async function placeBedNextTo(rt: AgentRuntime, ctx: JobContext, id: string, self: Pos): Promise<{ bed?: Pos & { id: string }; why: string }> {
   const [fx, fy, fz] = [Math.floor(self.x), Math.floor(self.y), Math.floor(self.z)];
@@ -2980,10 +3066,15 @@ async function placeBedNextTo(rt: AgentRuntime, ctx: JobContext, id: string, sel
       const r: PlaceAtResult = await rt.body
         .placeAt(foot, `${id}[part=foot,facing=${facing}]`)
         .catch((e: unknown) => ({ result: e instanceof Error ? e.message : String(e), placed: false }));
-      // On a remote server `placed` is null and only the click result is known.
-      if (r.placed === true || (r.placed !== false && CLICK_OK.test(r.result))) {
+      // On a remote server `placed` is null and only the click result is known: read the cell back, since a click
+      // the client predicted can still be refused by the server.
+      if (r.placed === true || (r.placed !== false && CLICK_OK.test(r.result) && (await bedAppears(rt, ctx, foot)))) {
         ctx.log(`placed ${shortId(id)} at ${fmtPos(foot)} facing ${facing}`);
         return { bed: { id, ...foot }, why: "" };
+      }
+      if (r.placed !== false && CLICK_OK.test(r.result)) {
+        why = "the server did not keep the bed";
+        continue;
       }
       // A wall answers OCCUPIED; the answer for a free cell says more about why the bed did not go in.
       if (!why || /^OCCUPIED/.test(why) || why === "no free block over the bed") why = r.result;
@@ -3141,7 +3232,69 @@ async function clearOverBed(rt: AgentRuntime, ctx: JobContext, bed: Pos & { id: 
   return true;
 }
 
+/** Fights a "monsters nearby" refusal gets before the job gives up (each up to {@link BED_FIGHT_S} seconds). */
+const BED_FIGHTS = 2;
+const BED_FIGHT_S = 30;
+
 export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepOptions = {}): Promise<string> {
+  // A bed this job placed goes back into the inventory when the job fails: B1 (12-28) left both of its kit beds
+  // standing by 12:08 after failed tries, and slept no more until a village bed was found four hours later.
+  const mine: { bed?: Pos & { id: string } } = {};
+  try {
+    return await sleepInBedOnce(rt, ctx, opts, mine);
+  } catch (err) {
+    if (mine.bed && err instanceof JobFailure) {
+      const back = await takeBedBack(rt, ctx, mine.bed).catch(() => false);
+      if (back) throw new JobFailure(`${err.message} (the bed is back in your inventory)`);
+    }
+    throw err;
+  }
+}
+
+/** Break a bed this job placed and pick it up; whether the inventory has one more bed afterwards. */
+async function takeBedBack(rt: AgentRuntime, ctx: JobContext, bed: Pos & { id: string }): Promise<boolean> {
+  const count = async () => Object.entries(await rt.body.itemCounts()).filter(([id]) => BED.test(id)).reduce((a, [, n]) => a + n, 0);
+  const before = await count();
+  await collect(rt, ctx, { blocks: [bed.id], count: 1, radius: 8, dig: false, maxSeconds: 30 }).catch(() => "");
+  const ok = (await count()) > before;
+  ctx.log(ok ? `took the ${shortId(bed.id)} at ${fmtPos(bed)} back` : `could not take the ${shortId(bed.id)} at ${fmtPos(bed)} back`);
+  return ok;
+}
+
+/** Put a bed from the inventory down near you: next to you, in a space dug beside you, or at a spot nearby. */
+async function placeBedNear(rt: AgentRuntime, ctx: JobContext, avoid?: Pos): Promise<{ bed?: Pos & { id: string }; why: string }> {
+  const select = async () => {
+    const inv = await rt.body.inventory();
+    const item = [...inv.hotbar, ...inv.main].find((i) => BED.test(i.id));
+    if (!item) throw new JobFailure("no bed within 24 blocks and none in the inventory: craft one (3 wool of one colour + 3 planks) or wall yourself in");
+    if (item.slot <= 8) await rt.body.selectHotbar(item.slot);
+    else await rt.body.swapSlots(item.slot, inv.selectedSlot);
+    return item.id;
+  };
+  let self = await rt.body.self();
+  // Plants next to you: most do not let a bed in, and one beside it takes the clicks meant for the bed.
+  await clearPlants(rt, ctx, bedCellsAround(self));
+  let id = await select();
+  let placed = avoid ? { why: "" } as { bed?: Pos & { id: string }; why: string } : await placeBedNextTo(rt, ctx, id, self);
+  // In a dug shelter or a tunnel there is no room: dig a bed-sized space beside you and try again,
+  // with the bed back in hand (digging selects the best tool).
+  if (!placed.bed && !avoid && (await makeRoomForBed(rt, ctx, self))) {
+    id = await select();
+    placed = await placeBedNextTo(rt, ctx, id, self);
+  }
+  if (placed.bed) return placed;
+  // Water, lava, a drop or a wall all round: walk to a free spot nearby.
+  const spot = await findBedSpot(rt, self, avoid);
+  if (!spot) return { why: placed.why || `no flat dry spot within ${BED_SPOT_RADIUS} blocks` };
+  ctx.log(`no room for the bed here (${placed.why || "moving it"}): going to ${fmtPos(spot)}`);
+  await travel(rt, ctx, centerOf(spot), { reach: 0.3, allowDig: false, allowPillar: false, allowSwim: false });
+  self = await rt.body.self();
+  await clearPlants(rt, ctx, bedCellsAround(self));
+  id = await select();
+  return placeBedNextTo(rt, ctx, id, self);
+}
+
+async function sleepInBedOnce(rt: AgentRuntime, ctx: JobContext, opts: SleepOptions, mine: { bed?: Pos & { id: string } }): Promise<string> {
   const deadline = Date.now() + (opts.maxSeconds ?? 90) * 1000;
   const self0 = await rt.body.self();
   // A bed explodes when used in the Nether or the End (power 5, sets fire): never place or click one there.
@@ -3164,29 +3317,23 @@ export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepO
   if (bed) {
     ctx.log(`using the ${shortId(bed.id)} at ${fmtPos(bed)}`);
   } else {
-    const inv = await rt.body.inventory();
-    const item = [...inv.hotbar, ...inv.main].find((i) => BED.test(i.id));
-    if (!item) throw new JobFailure("no bed within 24 blocks and none in the inventory: craft one (3 wool of one colour + 3 planks) or wall yourself in");
-    const bedSlot = item.slot <= 8 ? item.slot : inv.selectedSlot;
-    if (item.slot <= 8) await rt.body.selectHotbar(item.slot);
-    else await rt.body.swapSlots(item.slot, inv.selectedSlot);
-    let placed = await placeBedNextTo(rt, ctx, item.id, self0);
-    // In a dug shelter or a tunnel there is no room: dig a bed-sized space beside you and try again,
-    // with the bed back in hand (digging selects the best tool).
-    if (!placed.bed && (await makeRoomForBed(rt, ctx, self0))) {
-      await rt.body.selectHotbar(bedSlot);
-      placed = await placeBedNextTo(rt, ctx, item.id, self0);
-    }
-    bed = placed.bed;
-    if (!bed) throw new JobFailure(`could not place the bed next to you (${placed.why}): stand on flat open ground with two free blocks in a row and retry`);
+    const placed = await placeBedNear(rt, ctx);
+    if (!placed.bed) throw new JobFailure(`could not place the bed next to you (${placed.why}): stand on flat open ground with two free blocks in a row and retry`);
+    bed = mine.bed = placed.bed;
   }
-  const center = { x: bed.x + 0.5, y: bed.y, z: bed.z + 0.5 };
-  if (distance(center, await rt.body.self()) > 2.5) await travel(rt, ctx, bed, { reach: 1.5 });
+  let center = { x: bed.x + 0.5, y: bed.y, z: bed.z + 0.5 };
+  const closeIn = async () => {
+    if (distance(center, await rt.body.self()) > 2.5) await travel(rt, ctx, bed!, { reach: 1.5 });
+  };
+  await closeIn();
 
   let since = (await rt.body.events({ types: ["system_message"], limit: 1 }).catch(() => undefined))?.lastId;
   let said = "";
   let silent = 0;
   let cleared = false;
+  let plantsCleared = false;
+  let moved = false;
+  let fights = 0;
   for (;;) {
     ctx.checkpoint();
     await rt.body.lookAt({ x: center.x, y: bed.y + 0.4, z: center.z }).catch(() => undefined);
@@ -3215,9 +3362,46 @@ export async function sleepInBed(rt: AgentRuntime, ctx: JobContext, opts: SleepO
         continue;
       }
     }
+    // Monsters within 8 blocks keep you awake: fight them off and try again, rather than give the night up.
+    if (/monsters nearby/i.test(said) && fights < BED_FIGHTS && Date.now() < deadline) {
+      fights++;
+      ctx.log(`the game says "${said}": fighting them off (${fights}/${BED_FIGHTS})`);
+      try {
+        ctx.log(await fight(rt, ctx, { radius: 12, maxSeconds: BED_FIGHT_S, minHealth: 8, creepers: true }));
+      } catch (err) {
+        if (!(err instanceof JobFailure)) throw err;
+        ctx.log(`fight: ${err.message.slice(0, 120)}`);
+      }
+      await closeIn();
+      said = "";
+      continue;
+    }
     if (/monsters nearby|obstructed|too far/i.test(said)) throw new JobFailure(`the game says "${said}": deal with it (fight job, wall in, or move the bed) and retry`);
     silent = answered ? 0 : silent + 1;
+    // A click that hit something else (a flower beside the bed, tall grass): break the plants round the bed first.
+    if (!answered && !plantsCleared && (silent >= 2 || click?.target !== "block")) {
+      plantsCleared = true;
+      const around = box({ x: bed.x - 2, y: bed.y, z: bed.z - 2 }, { x: bed.x + 2, y: bed.y + 1, z: bed.z + 2 });
+      if ((await clearPlants(rt, ctx, around)) > 0) silent = 0;
+    }
     if (silent >= SILENT_BED_CLICKS) {
+      // A bed this job placed that the game will not take: pick it up and put it down at another spot, once.
+      if (mine.bed && !moved && Date.now() < deadline) {
+        moved = true;
+        const old = mine.bed;
+        if (await takeBedBack(rt, ctx, old)) {
+          mine.bed = undefined;
+          const again = await placeBedNear(rt, ctx, old);
+          if (again.bed) {
+            bed = mine.bed = again.bed;
+            center = { x: bed.x + 0.5, y: bed.y, z: bed.z + 0.5 };
+            await closeIn();
+            silent = 0;
+            said = "";
+            continue;
+          }
+        }
+      }
       throw new JobFailure(
         `the game does not answer clicks on the ${shortId(bed.id)} at ${fmtPos(bed)} (last click: ${click?.target ?? "?"} ${String(click?.result ?? "").replace(/\[.*$/, "")}): ` +
           `a bed needs free air above it and you standing next to it; break it, place it on open flat ground (or in a 2-high room) and retry`,

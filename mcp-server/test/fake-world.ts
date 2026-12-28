@@ -77,6 +77,10 @@ export class FakeWorld implements Bridge {
   remote = false;
   /** Beds take clicks but the server never answers (no message, no sleep). */
   bedSilent = false;
+  /** A plant beside a bed (or over it) takes the click meant for the bed, as flowers do in the game. */
+  plantsHideBeds = false;
+  /** A bed refuses "monsters nearby" while a hostile mob is within 8 blocks of it, as in the game. */
+  monstersWake = false;
   /** Like the mod's `visionLineOfSight`: the scan only reports exposed blocks (a stand-in for "visible"). */
   lineOfSight = false;
   /** Biome of a chunk by "cx,cz" in perception.scan (plains otherwise). */
@@ -274,7 +278,7 @@ export class FakeWorld implements Bridge {
           const id = state?.replace(/\[.*$/, "");
           const out: Record<string, unknown> = { ...pos, loaded: true, air: !id, id: id ?? "minecraft:air", state: state ?? "minecraft:air" };
           if (id) {
-            out.height = /torch|flower|short_grass|_sign|rail|_button|_pressure_plate/.test(id) ? 0 : /_carpet$/.test(id) ? 0.0625 : /_fence$|_wall$/.test(id) ? 1.5 : 1;
+            out.height = /torch|flower|short_grass|tall_grass|peony|rose_bush|poppy|dandelion|_sign|rail|_button|_pressure_plate/.test(id) ? 0 : /_carpet$/.test(id) ? 0.0625 : /_fence$|_wall$/.test(id) ? 1.5 : 1;
             out.climbable = /ladder|vine|scaffolding/.test(id);
           }
           if (a.tool && id) {
@@ -412,10 +416,20 @@ export class FakeWorld implements Bridge {
         const bed = [...this.blocks].map(([k, id]) => ({ id, pos: k.split(",").map(Number) as [number, number, number] }))
           .find((b) => /_bed\b/.test(b.id) && Math.hypot(b.pos[0] + 0.5 - p.x, b.pos[2] + 0.5 - p.z) < 3);
         if (!bed) return { target: "air", result: "PASS" };
+        if (this.plantsHideBeds) {
+          for (const [k, id] of this.blocks) {
+            const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+            if (/peony|rose_bush|poppy|tall_grass/.test(id) && Math.abs(x - bed.pos[0]) <= 1 && Math.abs(z - bed.pos[2]) <= 1 && y >= bed.pos[1] && y <= bed.pos[1] + 1) {
+              return { target: "air", result: "PASS" };
+            }
+          }
+        }
         const ok = this.remote ? "Success[swingSource=SERVER, itemContext=ItemContext[wasItemInteraction=true, heldItemTransformedTo=null]]" : "SUCCESS";
         if (this.bedSilent) return { target: "block", result: ok };
-        if (this.sleepRefusal) {
-          this.events.push({ id: this.events.length + 1, type: "system_message", data: { text: this.sleepRefusal, overlay: true } });
+        const awake = this.monstersWake && this.mobs.some((m) => (m.kind ?? "hostile") === "hostile" && Math.hypot(m.x - bed.pos[0], m.z - bed.pos[2]) <= 8)
+          ? "You may not rest now; there are monsters nearby" : this.sleepRefusal;
+        if (awake) {
+          this.events.push({ id: this.events.length + 1, type: "system_message", data: { text: awake, overlay: true } });
           return { target: "block", result: ok };
         }
         // The game wants no solid block over either half (Player.bedBlocked).

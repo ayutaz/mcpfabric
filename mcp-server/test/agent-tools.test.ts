@@ -4058,6 +4058,73 @@ test("a far walk from underground to a target deep down climbs out first too", a
   }
 });
 
+test("sleep_in_bed breaks the flowers that take the clicks meant for the bed", async () => {
+  // B1 12-28 11:52: its bed by the spawn portal stood among peonies and rose bushes; every click answered "air Pass"
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.plantsHideBeds = true;
+    world.set({ x: 2, y: 64, z: 0 }, "minecraft:white_bed[part=foot,facing=east]");
+    world.set({ x: 3, y: 64, z: 0 }, "minecraft:white_bed[part=head,facing=east]");
+    world.set({ x: 2, y: 64, z: 1 }, "minecraft:peony[half=lower]").set({ x: 2, y: 65, z: 1 }, "minecraft:peony[half=upper]");
+    world.set({ x: 3, y: 64, z: -1 }, "minecraft:rose_bush[half=lower]");
+    const out = await tool("sleep_in_bed", { waitSeconds: 40 });
+    assert.match(out, /\[done\][\s\S]*sleeping in the white_bed/);
+    assert.match(out, /broke [23] plants where the bed goes/);
+    assert.ok(!world.blocks.has("3,64,-1"), "the rose bush is gone");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("sleep_in_bed walks from the water's edge to a dry spot and places the bed there", async () => {
+  // B1 12-28 12:05: "no bed room to the north/south/west/east: water or lava", and the night went to the model
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    for (let x = -10; x <= 10; x++) for (let z = -10; z <= 10; z++) {
+      world.set({ x, y: 63, z }, "minecraft:grass_block");
+      if (Math.abs(x) <= 2 && Math.abs(z) <= 2 && (x !== 0 || z !== 0)) world.set({ x, y: 64, z }, "minecraft:water[level=0]");
+    }
+    world.give("minecraft:white_bed", 1, 3);
+    const out = await tool("sleep_in_bed", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*sleeping in the white_bed/);
+    assert.match(out, /no bed room to the north: water or lava[\s\S]*no room for the bed here[\s\S]*going to/);
+    assert.equal(world.count("minecraft:white_bed"), 0, "the bed was placed");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("sleep_in_bed fights off the monsters that keep the player awake, and takes its bed back when it gives up", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.monstersWake = true;
+    world.give("minecraft:diamond_sword", 1, 0);
+    world.give("minecraft:white_bed", 1, 3);
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 3.5, y: 64, z: 3.5, health: 20 });
+    const out = await tool("sleep_in_bed", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*sleeping in the white_bed/);
+    assert.match(out, /monsters nearby": fighting them off \(1\/2\)/);
+    assert.equal(world.mobs.length, 0, "the zombie is dead");
+    // Monsters it cannot get at (in a cave below): after two fights the job fails, and the bed it placed comes back.
+    const far = setup();
+    far.world.sleepRefusal = "You may not rest now; there are monsters nearby";
+    far.world.give("minecraft:white_bed", 1, 3);
+    const refused = await far.tool("sleep_in_bed", { waitSeconds: 50 });
+    assert.match(refused, /\[failed\][\s\S]*monsters nearby[\s\S]*the bed is back in your inventory/);
+    assert.equal(far.world.count("minecraft:white_bed"), 1, "the bed is back");
+    await far.rt.jobs.cancel().catch(() => undefined);
+    far.rt.close();
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("sleep_in_bed finds a bed beside the player that the scan left out", async () => {
   // R2 12-18 and 12-19: at its own respawn bed, "no bed within 24 blocks" seven times
   const h = setup();
