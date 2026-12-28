@@ -464,6 +464,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     throw new JobFailure(`target is in ${target.dim} but you are in ${first.dimension}; use a portal first`);
   }
   const moves = navMoves(opts);
+  if (moves.allowDig) await pickaxeToHotbar(rt, ctx);
   let failures = 0;
   let segments = 0;
   let descended = false;
@@ -676,6 +677,7 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
   // By hand a deepslate block takes 15 s and stone 7.5 s (a pickaxe: about 1 s): a staircase step digs up to three
   // blocks, so the 20 s step limit timed every bare-handed step out (12-13: R2 respawned with nothing at y -52 and
   // dug by hand in scripts for over 20 minutes instead).
+  await pickaxeToHotbar(rt, ctx);
   const handOnly = !(await rt.body.inventory()).hotbar.some((s) => /_pickaxe$/.test(s.id));
   const stepS = handOnly ? 60 : 20;
   /** Step into a neighbouring column whose next blocks up hold no fluid and no falling block. */
@@ -822,7 +824,10 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
       await rt.body.pathTo({ x: x + dx, y: y + 1, z: z + dz }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
       await waitNavigation(rt, ctx, 10_000);
       if (Math.floor((await rt.body.self()).y) > y) {
-        if (handSteps++ === 0) ctx.log(`no pickaxe: digging a staircase by hand from ${fmtPos({ x, y, z })}`);
+        if (handSteps++ === 0) {
+          ctx.log(handOnly ? `no pickaxe: digging a staircase by hand from ${fmtPos({ x, y, z })}`
+            : `the walker found no step up at ${fmtPos({ x, y, z })}: digging the staircase block by block`);
+        }
         stairDir = d;
         return true;
       }
@@ -872,6 +877,14 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
         continue;
       }
       if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
+      // With a pickaxe too: the walker turns from every column with gravel in its next blocks up, and in a pocket
+      // of gravel that is every side (B1 12-28 16:12, 460 88 1625 under a hill: gravel east, south and north, no floor
+      // west; travel_to's climb-out, its 30 waypoints and dig_up all ended there). Digging the step by hand takes
+      // the gravel out until it stops falling.
+      if (!handOnly && (await handStep(x, y, z))) {
+        failures = 0;
+        continue;
+      }
       if (++failures >= 3) {
         throw new JobFailure(`no way up from ${fmtPos(self)} (climbed ${climbed}): ${await climbBlockers(rt, above.slice(0, DIG_UP_HOP))}`);
       }
@@ -890,6 +903,14 @@ export async function digUp(rt: AgentRuntime, ctx: JobContext, opts: DigUpOption
         continue;
       }
       if (sidesteps < 3 && (await sidestep(x, y, z))) continue;
+      // With a pickaxe too: the walker turns from every column with gravel in its next blocks up, and in a pocket
+      // of gravel that is every side (B1 12-28 16:12, 460 88 1625 under a hill: gravel east, south and north, no floor
+      // west; travel_to's climb-out, its 30 waypoints and dig_up all ended there). Digging the step by hand takes
+      // the gravel out until it stops falling.
+      if (!handOnly && (await handStep(x, y, z))) {
+        failures = 0;
+        continue;
+      }
       if (++failures >= 3) {
         throw new JobFailure(`no way up from ${fmtPos(self)} (climbed ${climbed}): ${await climbBlockers(rt, above.slice(0, DIG_UP_HOP))}`);
       }
@@ -1406,6 +1427,32 @@ async function tableAvailable(rt: AgentRuntime): Promise<boolean> {
 }
 
 /** Put `item` into the selected hotbar slot, moving it from the main inventory if needed. */
+/** Pickaxes in the order pickaxeToHotbar takes them: the cheapest that mines stone first. */
+const PICK_ORDER = ["stone", "iron", "diamond", "netherite", "golden", "wooden"].map((t) => `minecraft:${t}_pickaxe`);
+
+/**
+ * The walker digs with the hotbar only (LevelNavWorld.breakTicks): with the pickaxe in the main inventory every stone
+ * block costs what it costs by hand, ten times more, and dig_up digs by hand. B1 (12-28 15:04-16:12) carried its
+ * stone pickaxe in slot 29: three travel_to ended "no route ... even digging" from under a hill in a second or two,
+ * and dig_up climbed 3 blocks in 99 s "by hand". Bring one into a free hotbar slot (else one that holds no tool,
+ * pillar block, torch or food), leaving the item in hand where it is.
+ */
+export async function pickaxeToHotbar(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+  const inv = await rt.body.inventory();
+  if (inv.hotbar.some((s) => /_pickaxe$/.test(s.id))) return;
+  const rank = (id: string) => (PICK_ORDER.indexOf(id) + PICK_ORDER.length + 1) % (PICK_ORDER.length + 1);
+  const pick = inv.main.filter((s) => /_pickaxe$/.test(s.id)).sort((a, b) => rank(a.id) - rank(b.id))[0];
+  if (!pick) return;
+  const used = new Set(inv.hotbar.map((s) => s.slot));
+  const slot = [...Array(9).keys()].find((i) => !used.has(i) && i !== inv.selectedSlot)
+    ?? [...Array(9).keys()].find((i) => !used.has(i))
+    ?? inv.hotbar.find((s) => s.slot !== inv.selectedSlot && !TOOL_ITEM.test(s.id) && !PILLAR_BLOCK.test(s.id)
+      && !/torch|_bed$|ender_|blaze_|bucket|cooked|bread|beef|porkchop|mutton|chicken|apple|carrot|potato|stew/.test(s.id))?.slot;
+  if (slot === undefined) return;
+  await rt.body.swapSlots(pick.slot, slot).catch(() => undefined);
+  ctx.log(`your ${shortId(pick.id)} was in the main inventory, where the walker does not dig with it: moved it to hotbar slot ${slot}`);
+}
+
 export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
   let inv = await rt.body.inventory();
   // The inventory a moment after a craft can miss the item just made (it sits on the cursor or the menu is still

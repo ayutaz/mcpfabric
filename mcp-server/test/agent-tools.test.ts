@@ -3620,6 +3620,70 @@ test("a job stops when the player goes through a portal", async () => {
   }
 });
 
+test("dig_up and travel_to bring a pickaxe kept in the main inventory into the hotbar first", async () => {
+  // B1 12-28 15:04-16:12: the stone pickaxe sat in slot 29; the walker digs with the hotbar only, so travel_to found
+  // "no route ... even digging" under a hill and dig_up dug by hand
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.player.y = 40;
+    world.give("minecraft:diamond_sword", 1, 0).give("minecraft:cobblestone", 32, 1);
+    world.give("minecraft:diamond_pickaxe", 1, 20).give("minecraft:stone_pickaxe", 1, 29);
+    for (let y = 42; y < 64; y++) world.set({ x: 0, y, z: 0 }, "minecraft:stone");
+    const out = await tool("dig_up", { maxBlocks: 6, waitSeconds: 30 });
+    assert.match(out, /your stone_pickaxe was in the main inventory, where the walker does not dig with it: moved it to hotbar slot 2/);
+    assert.doesNotMatch(out, /by hand/);
+    assert.equal(world.slots.get(2)?.id, "minecraft:stone_pickaxe", "the cheapest pickaxe that mines stone");
+    assert.equal(world.slots.get(0)?.id, "minecraft:diamond_sword", "the item in hand stays");
+    assert.equal(world.slots.get(20)?.id, "minecraft:diamond_pickaxe");
+    assert.equal(world.paths[0]!.timeoutSeconds, 60, "the hop of a pickaxe, not of bare hands");
+
+    world.slots.delete(2);
+    world.give("minecraft:stone_pickaxe", 1, 29);
+    const went = await tool("travel_to", { x: 6, y: world.player.y, z: 0.5, waitSeconds: 30 });
+    assert.match(went, /your stone_pickaxe was in the main inventory[\s\S]*moved it to hotbar slot 2/);
+    assert.equal(world.slots.get(2)?.id, "minecraft:stone_pickaxe");
+    world.slots.delete(2);
+    world.give("minecraft:stone_pickaxe", 1, 29);
+    const walked = await tool("travel_to", { x: 0.5, y: world.player.y, z: 0.5, allowDig: false, waitSeconds: 30 });
+    assert.doesNotMatch(walked, /main inventory/, "a walk that digs nothing leaves the inventory alone");
+    assert.equal(world.slots.get(29)?.id, "minecraft:stone_pickaxe");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("dig_up with a pickaxe in a pocket of gravel digs its step block by block where the walker turns away", async () => {
+  // B1 12-28 16:12 at 460 88 1625 under a hill: gravel in the columns east, south and north, no floor west, and every
+  // walker request refused; travel_to's climb-out and dig_up both ended "no way up"
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    world.player.y = 40;
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1);
+    for (let x = -12; x <= 12; x++) for (let z = -12; z <= 12; z++) for (let y = 39; y <= 56; y++) {
+      if (!(x === 0 && z === 0 && (y === 40 || y === 41))) world.set({ x, y, z }, "minecraft:stone");
+    }
+    for (const [gx, gz] of [[1, 0], [0, 1], [0, -1]]) for (let y = 41; y <= 42; y++) world.set({ x: gx!, y, z: gz! }, "minecraft:gravel");
+    world.set({ x: -1, y: 39, z: 0 }, "minecraft:air");
+    world.noPath = () => world.paths[world.paths.length - 1]!.allowDig === true;
+    const out = await tool("dig_up", { maxBlocks: 6, waitSeconds: 30 });
+    assert.match(out, /the walker found no step up at 0 40 0: digging the staircase block by block/);
+    assert.match(out, /\[done\][\s\S]*climbed 6 blocks/);
+    assert.doesNotMatch(out, /no pickaxe/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("dig_up by hand digs its staircase block by block", async () => {
   const h = setup();
   try {
