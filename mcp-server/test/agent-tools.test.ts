@@ -623,7 +623,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("dig_tunnel", { direction: "east", length: 30, waitSeconds: 30 }), /\[failed\][\s\S]*water ahead at 24 60 1: 3 blocks of tunnel east/);
     // to its length when nothing is found
     Object.assign(world.player, { x: 30.5, y: 60, z: -1.5 });
+    let probes = 0;
+    world.onBlocks = () => void probes++;
     assert.match(await tool("dig_tunnel", { direction: "east", length: 4, stopAt: ["stone_bricks"], waitSeconds: 30 }), /\[done\][\s\S]*end of the tunnel, no stone_bricks in its walls: 4 blocks of tunnel east at y 60 from 30 60 -2 to 34 60 -2/);
+    world.onBlocks = undefined;
+    // a block of tunnel is one probe of the cells and their walls and one look at each broken cell: each bridge call
+    // costs about a tick (2.0 s a block on 12-28 with two probes more a cell)
+    assert.equal(probes, 4 * 3, `${probes} block probes for 4 blocks`);
   },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);

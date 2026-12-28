@@ -920,8 +920,11 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
   const from = feet;
   let dug = 0;
   let pick = "";
+  /** Where a block's time goes (ms): looking at the cells, breaking them, walking in. */
+  const spent = { look: 0, break: 0, walk: 0 };
   const summary = (why: string) => {
-    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block` : "";
+    const per = (ms: number) => (ms / dug / 1000).toFixed(2);
+    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block (look ${per(spent.look)}, break ${per(spent.break)}, walk ${per(spent.walk)})` : "";
     return `${why}: ${dug} blocks of tunnel ${opts.direction} at y ${from.y} from ${fmtPos(from)} to ${fmtPos(feet)}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
   };
 
@@ -936,10 +939,14 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     } else await holdItem(rt, best.id);
   };
 
-  /** Break `cell` until it stays open (gravel and sand fall back in); "" when open, else why not. */
-  const breakCell = async (cell: Pos): Promise<string> => {
+  /**
+   * Break `cell`; "" when open, else why not. `known` is the step's own probe of it, and only where gravel or sand can
+   * come down into it (`refill`) is it looked at again until it stays open: each bridge call costs about a tick, and
+   * on 12-28 the first version (two probes, the inventory and the health every step) dug 2.0 s a block.
+   */
+  const breakCell = async (cell: Pos, known?: BlockProbe, refill = true): Promise<string> => {
     for (let tries = 0; tries < 12; tries++) {
-      const [b] = await rt.body.blocks([cell]);
+      const [b] = tries === 0 && known ? [known] : await rt.body.blocks([cell]);
       if (!b || !b.loaded) return `${fmtPos(cell)} is not loaded`;
       if (b.air || (b.height ?? 1) === 0) return "";
       const id = b.id ?? "?";
@@ -955,6 +962,7 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
         await rt.body.stopBreaking().catch(() => undefined);
         return `could not break the ${shortId(id)} at ${fmtPos(cell)}`;
       }
+      if (!refill && !FALLING.test(id)) return "";
     }
     return `${fmtPos(cell)} keeps filling up`;
   };
@@ -1003,29 +1011,42 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     return summary(`found ${shortId(found.id!)} at ${fmtPos(cell)}; now at ${fmtPos({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) })}`);
   };
 
-  await holdBest();
+  let rehold = false;
   while (dug < opts.length) {
     ctx.checkpoint();
     if (Date.now() > deadline) throw new JobFailure(summary("time limit reached"));
     await guard.check();
-    await vitals(rt, minHealth);
+    // The health every fourth step and the pickaxe every eighth (it may wear out: then the next best), or after a
+    // block was set under the feet.
+    if (dug % 4 === 0) await vitals(rt, minHealth);
+    if (rehold || dug % 8 === 0) await holdBest();
+    rehold = false;
     ctx.progress(`tunnel ${opts.direction} at y ${feet.y}: ${dug}/${opts.length}`);
     const ahead = add(feet, d);
     const cells = [up(ahead, 1), ahead];
     const open = new Set([...cells, feet, up(feet, 1)].map(key));
     const around = cells.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !open.has(key(p)));
+    let t = Date.now();
     const probes = await rt.body.blocks([...cells, ...around]);
+    spent.look += Date.now() - t;
     const hazard = probes.find((b) => HAZARD.test(b.id ?? ""));
     if (hazard) throw new JobFailure(summary(`${shortId(hazard.id!)} ahead at ${fmtPos(hazard)}`));
     const inCells = probes.slice(0, cells.length).find((b) => targets.has(b.id ?? ""));
-    await holdBest();
-    for (const c of cells) {
-      const why = await breakCell(c);
+    const over = probes.find((b) => b.x === ahead.x && b.y === ahead.y + 2 && b.z === ahead.z);
+    t = Date.now();
+    for (const [k, c] of cells.entries()) {
+      const why = await breakCell(c, probes[k], k === 0 && FALLING.test(over?.id ?? ""));
       if (why) throw new JobFailure(summary(`stopped: ${why}`));
     }
+    spent.break += Date.now() - t;
     const floor = probes.find((b) => b.x === ahead.x && b.y === ahead.y - 1 && b.z === ahead.z);
-    if (!solidFloor(floor) && !(await bridge(up(ahead, -1)))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with`));
+    if (!solidFloor(floor)) {
+      if (!(await bridge(up(ahead, -1)))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with`));
+      rehold = true;
+    }
+    t = Date.now();
     if (!(await stepInto(ahead))) throw new JobFailure(summary(`could not step to ${fmtPos(ahead)}`));
+    spent.walk += Date.now() - t;
     feet = ahead;
     dug++;
     if (inCells) return summary(`found ${shortId(inCells.id!)} at ${fmtPos(inCells)} and dug into it`);
