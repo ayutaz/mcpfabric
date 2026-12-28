@@ -32,7 +32,7 @@ import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
 import { breakCagedCrystals, locateStronghold, shootCrystals } from "./end.js";
-import { branchMine } from "./mine.js";
+import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -258,7 +258,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1112,6 +1112,29 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           ...(args.y !== undefined ? { y: args.y } : {}),
           ...(args.direction !== undefined ? { direction: args.direction } : {}),
           stopAtLava: args.stopAtLava,
+        }),
+      ),
+  },
+  {
+    name: "dig_tunnel",
+    title: "Dig one straight tunnel (job)",
+    description:
+      "Background job: digs one straight 1x2 tunnel from where you stand, `length` blocks `direction`, block by block with your best pickaxe (no path search a step: about three times as fast as branch_mine's tunnels). Ends at water or lava ahead, or as soon as one of `stopAt` shows in the walls, floor or ceiling it opens, and then goes into that block's place and says where (e.g. stopAt stone_bricks to find a stronghold's corridors underground). Fills holes under its feet with cobblestone or dirt.",
+    inputSchema: {
+      direction: z.enum(["north", "south", "east", "west"]),
+      length: z.number().int().min(1).max(128).optional().default(32),
+      stopAt: z.array(z.string()).optional().describe('Block ids that end the tunnel when they show in its walls, e.g. ["stone_bricks", "mossy_stone_bricks"].'),
+      maxSeconds: z.number().int().min(10).max(900).optional().default(120),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "dig_tunnel", `${args.length} ${args.direction}`, args.waitSeconds, (ctx) =>
+        digTunnel(rt, ctx, {
+          direction: args.direction,
+          length: args.length,
+          maxSeconds: args.maxSeconds,
+          ...(args.stopAt !== undefined ? { stopAt: args.stopAt } : {}),
         }),
       ),
   },

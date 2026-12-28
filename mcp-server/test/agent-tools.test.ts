@@ -598,6 +598,33 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.doesNotMatch(bank, /blocked on every side/);
     assert.ok(world.player.x < 115, `the staircase started away from the water (x ${world.player.x})`);
   },
+  dig_tunnel: async ({ world, tool }) => {
+    assert.match(await tool("dig_tunnel", { direction: "east", waitSeconds: 20 }), /\[failed\][\s\S]*no pickaxe left/);
+    world.followY = true;
+    for (let x = 0; x <= 40; x++) for (let z = -2; z <= 2; z++) for (let y = 58; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.blocks.delete("0,60,0");
+    world.blocks.delete("0,61,0");
+    Object.assign(world.player, { x: 0.5, y: 60, z: 0.5 });
+    // a hole in the floor, and the corridor of a stronghold one block over the tunnel's ceiling
+    world.blocks.delete("4,59,0");
+    world.set({ x: 9, y: 62, z: 0 }, "minecraft:stone_bricks");
+    // a stone pickaxe in hand and the diamond one in the main inventory: it digs with the diamond one
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:diamond_pickaxe", 1, 20).give("minecraft:cobblestone", 4, 2);
+    const out = await tool("dig_tunnel", { direction: "east", length: 30, stopAt: ["stone_bricks", "mossy_stone_bricks"], waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*found stone_bricks at 9 62 0; now at 9 62 0: 9 blocks of tunnel east at y 60 from 0 60 0 to 9 60 0 with the diamond_pickaxe/, out);
+    for (let x = 1; x <= 9; x++) for (const y of [60, 61]) assert.equal(world.blocks.get(`${x},${y},0`), undefined, `${x} ${y} 0 is dug`);
+    assert.equal(world.blocks.get("4,59,0"), "minecraft:cobblestone");
+    assert.equal(world.slots.get(world.player.selected)?.id, "minecraft:diamond_pickaxe");
+    // the walker digs nothing on the way: only the last block into the stronghold
+    assert.deepEqual(world.paths.filter((p) => p.allowDig).map((p) => `${p.x} ${p.y} ${p.z}`), ["9.5 62 0.5"]);
+    // water beside the way ahead ends it
+    Object.assign(world.player, { x: 20.5, y: 60, z: 0.5 });
+    world.set({ x: 24, y: 60, z: 1 }, "minecraft:water");
+    assert.match(await tool("dig_tunnel", { direction: "east", length: 30, waitSeconds: 30 }), /\[failed\][\s\S]*water ahead at 24 60 1: 3 blocks of tunnel east/);
+    // to its length when nothing is found
+    Object.assign(world.player, { x: 30.5, y: 60, z: -1.5 });
+    assert.match(await tool("dig_tunnel", { direction: "east", length: 4, stopAt: ["stone_bricks"], waitSeconds: 30 }), /\[done\][\s\S]*end of the tunnel, no stone_bricks in its walls: 4 blocks of tunnel east at y 60 from 30 60 -2 to 34 60 -2/);
+  },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);
     assert.match(await tool("locate_stronghold", { waitSeconds: 30 }), /\[failed\][\s\S]*did not fly/);

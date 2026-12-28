@@ -889,3 +889,148 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   }
   return summary("done");
 }
+
+export interface TunnelOptions {
+  direction: "north" | "south" | "east" | "west";
+  /** Blocks of tunnel before it ends. */
+  length: number;
+  /** Block ids that end the tunnel when one shows in its walls, floor or ceiling (the job then goes into it). */
+  stopAt?: string[];
+  maxSeconds?: number;
+  minHealth?: number;
+}
+
+/**
+ * One straight 1x2 tunnel at the level the player stands on, dug block by block with the best pickaxe carried.
+ * branch_mine has the walker dig each step (a path search every block: 3.2 to 3.7 s a block on 12-28 with a stone
+ * pickaxe, 110 s for a 24-block tunnel), which a straight line does not need: here a block is broken, the next cell
+ * walked into, and the walls of the cells it opened are looked at (the blocks a player walking it would see). Ends
+ * at `length`, at water or lava ahead, or when a `stopAt` block shows in the walls, floor or ceiling: then it goes
+ * into that block's cell (the walker digs and pillars the last block or two) and says where.
+ */
+export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelOptions): Promise<string> {
+  const t0 = Date.now();
+  const deadline = t0 + (opts.maxSeconds ?? 120) * 1000;
+  const minHealth = opts.minHealth ?? 8;
+  const targets = new Set((opts.stopAt ?? []).map(fullId));
+  const guard = new Guard(rt, ctx);
+  const d = DIRS[opts.direction]!;
+  const start = await rt.body.self();
+  let feet: Pos = { x: Math.floor(start.x), y: Math.floor(start.y + 0.01), z: Math.floor(start.z) };
+  const from = feet;
+  let dug = 0;
+  let pick = "";
+  const summary = (why: string) => {
+    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block` : "";
+    return `${why}: ${dug} blocks of tunnel ${opts.direction} at y ${from.y} from ${fmtPos(from)} to ${fmtPos(feet)}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
+  };
+
+  /** The best pickaxe in hand (it may have worn out since the last step: then the next best). */
+  const holdBest = async (): Promise<void> => {
+    const inv = await rt.body.inventory();
+    const best = [...inv.hotbar, ...inv.main].filter((s) => PICK_TIER[s.id] !== undefined).sort((a, b) => PICK_TIER[b.id]! - PICK_TIER[a.id]!)[0];
+    if (!best) throw new JobFailure(summary("no pickaxe left"));
+    pick = best.id;
+    if (best.slot < 9) {
+      if (inv.selectedSlot !== best.slot) await rt.body.selectHotbar(best.slot);
+    } else await holdItem(rt, best.id);
+  };
+
+  /** Break `cell` until it stays open (gravel and sand fall back in); "" when open, else why not. */
+  const breakCell = async (cell: Pos): Promise<string> => {
+    for (let tries = 0; tries < 12; tries++) {
+      const [b] = await rt.body.blocks([cell]);
+      if (!b || !b.loaded) return `${fmtPos(cell)} is not loaded`;
+      if (b.air || (b.height ?? 1) === 0) return "";
+      const id = b.id ?? "?";
+      if (HAZARD.test(id)) return `${shortId(id)} at ${fmtPos(cell)}`;
+      if (/bedrock|barrier|end_portal_frame/.test(id)) return `${shortId(id)} at ${fmtPos(cell)}`;
+      await rt.body.lookAt(centerOf(cell));
+      await rt.body.breakBlock(cell);
+      const ok = await waitFor(ctx, async () => {
+        const [n] = await rt.body.blocks([cell]);
+        return !!n && (n.air === true || n.id !== b.id);
+      }, /obsidian/.test(id) ? 15_000 : 6000, 50);
+      if (!ok) {
+        await rt.body.stopBreaking().catch(() => undefined);
+        return `could not break the ${shortId(id)} at ${fmtPos(cell)}`;
+      }
+    }
+    return `${fmtPos(cell)} keeps filling up`;
+  };
+
+  /** Walk into `cell` (open, with a floor) and stop the walker there. */
+  const stepInto = async (cell: Pos): Promise<boolean> => {
+    const here = (s: Pos) => Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+    try {
+      await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
+    } catch {
+      return here(await rt.body.self());
+    }
+    const ok = await waitFor(ctx, async () => here(await rt.body.self()), 4000, 50);
+    await rt.body.navStop().catch(() => undefined);
+    return ok;
+  };
+
+  /** Fill an open floor cell with a throwaway block from the inventory. */
+  const bridge = async (cell: Pos): Promise<boolean> => {
+    const inv = await rt.body.inventory();
+    const filler = [...inv.hotbar, ...inv.main].find((s) => FILLER.test(s.id));
+    if (!filler) return false;
+    try {
+      await holdItem(rt, filler.id);
+      const r = await rt.body.placeAt(cell, filler.id);
+      return r.placed !== false && !/^(NO_|OUT_|OCCUPIED|CANNOT)/i.test(r.result);
+    } catch {
+      return false;
+    }
+  };
+
+  /** Go into the cell of a stopAt block found next to the tunnel: the walker digs (and pillars) the last bit. */
+  const enter = async (found: BlockProbe): Promise<string> => {
+    const cell = { x: found.x, y: found.y, z: found.z };
+    try {
+      await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: true, allowSwim: false });
+      await waitFor(ctx, async () => {
+        const s = await rt.body.self();
+        return Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 1.2;
+      }, 20_000, 200);
+    } catch {
+      // stay in the tunnel: the block is next to it
+    }
+    await rt.body.navStop().catch(() => undefined);
+    const s = await rt.body.self();
+    return summary(`found ${shortId(found.id!)} at ${fmtPos(cell)}; now at ${fmtPos({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) })}`);
+  };
+
+  await holdBest();
+  while (dug < opts.length) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) throw new JobFailure(summary("time limit reached"));
+    await guard.check();
+    await vitals(rt, minHealth);
+    ctx.progress(`tunnel ${opts.direction} at y ${feet.y}: ${dug}/${opts.length}`);
+    const ahead = add(feet, d);
+    const cells = [up(ahead, 1), ahead];
+    const open = new Set([...cells, feet, up(feet, 1)].map(key));
+    const around = cells.flatMap((c) => NEIGHBOURS.map((n) => add(c, n))).filter((p) => !open.has(key(p)));
+    const probes = await rt.body.blocks([...cells, ...around]);
+    const hazard = probes.find((b) => HAZARD.test(b.id ?? ""));
+    if (hazard) throw new JobFailure(summary(`${shortId(hazard.id!)} ahead at ${fmtPos(hazard)}`));
+    const inCells = probes.slice(0, cells.length).find((b) => targets.has(b.id ?? ""));
+    await holdBest();
+    for (const c of cells) {
+      const why = await breakCell(c);
+      if (why) throw new JobFailure(summary(`stopped: ${why}`));
+    }
+    const floor = probes.find((b) => b.x === ahead.x && b.y === ahead.y - 1 && b.z === ahead.z);
+    if (!solidFloor(floor) && !(await bridge(up(ahead, -1)))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with`));
+    if (!(await stepInto(ahead))) throw new JobFailure(summary(`could not step to ${fmtPos(ahead)}`));
+    feet = ahead;
+    dug++;
+    if (inCells) return summary(`found ${shortId(inCells.id!)} at ${fmtPos(inCells)} and dug into it`);
+    const found = probes.slice(cells.length).filter((b) => targets.has(b.id ?? "")).sort((a, b) => Math.abs(a.y - feet.y) - Math.abs(b.y - feet.y))[0];
+    if (found) return enter(found);
+  }
+  return summary(targets.size ? `end of the tunnel, no ${[...targets].map(shortId).join("/")} in its walls` : "end of the tunnel");
+}
