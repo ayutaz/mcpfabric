@@ -925,6 +925,26 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
   },
 };
 
+test("shoot_crystals lobs an arrow onto a crystal its pillar's top edge hides from a flat arc", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    // B1 (12-28 19:50-20:05): 13 92 40 "missed 3 times" from 21 blocks out and 28 below, every job; not caged
+    world.player.dimension = "minecraft:the_end";
+    Object.assign(world.player, { x: 20.5, y: 64, z: 0.5 });
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 41.5, y: 92, z: 0.5, health: 1 });
+    world.steepOnly.add("c1");
+    const out = await tool("shoot_crystals", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*no crystal left in sight: 1 crystal destroyed with 2 arrows[\s\S]*crystal at 42 92 1 destroyed with a high arc/, out);
+    const [e] = [(() => { const l = world.looks[world.looks.length - 1]!; return (Math.atan2(l.y - 65.62, Math.hypot(l.x - 20.5, l.z - 0.5)) * 180) / Math.PI; })()];
+    assert.ok(e! > 75, `the second arrow went up steeply (${e!.toFixed(1)} degrees)`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });

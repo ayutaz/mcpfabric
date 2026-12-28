@@ -30,6 +30,8 @@ export class FakeWorld implements Bridge {
   eyeLife = new Map<string, number>();
   /** End crystals arrows cannot reach (a cage). */
   caged = new Set<string>();
+  /** Crystals behind their pillar's top edge: only an arrow coming down steeply (shot 70+ degrees up) hits them. */
+  steepOnly = new Set<string>();
   /** Every control.lookAt target. */
   looks: { x: number; y: number; z: number }[] = [];
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
@@ -493,7 +495,9 @@ export class FakeWorld implements Bridge {
           this.calls.push("shoot");
           const crystal = this.mobs.filter((m) => m.type === "minecraft:end_crystal")
             .sort((x, y) => Math.hypot(x.x - p.x, x.z - p.z) - Math.hypot(y.x - p.x, y.z - p.z))[0];
-          if (crystal && !this.caged.has(crystal.uuid)) this.mobs.splice(this.mobs.indexOf(crystal), 1);
+          const look = this.looks[this.looks.length - 1];
+          const up = look ? (Math.atan2(look.y - (p.y + 1.62), Math.hypot(look.x - p.x, look.z - p.z)) * 180) / Math.PI : 0;
+          if (crystal && !this.caged.has(crystal.uuid) && (!this.steepOnly.has(crystal.uuid) || up >= 70)) this.mobs.splice(this.mobs.indexOf(crystal), 1);
         }
         this.using = false;
         return "ok";

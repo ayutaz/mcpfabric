@@ -379,6 +379,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `shoot_crystals` shoots again on the steepest arc after a miss, so the arrow comes down onto a crystal that its pillar's top edge hides from a flat arc (it was left "missed 3 times: caged or hidden" though no cage was there).
 - `shoot_crystals` steps out of the dragon's breath before each draw and while each arrow flies, shoots from 20 blocks out instead of from the fountain where the dragon perches, and leaves caged crystals to `break_cages` from the start instead of shooting three arrows at each.
 - `travel_to` (when it may dig) and `dig_up` first move a pickaxe kept in the main inventory into a free hotbar slot: the walker digs with hotbar items only, so with the pickaxe in the main inventory every stone block cost bare-hand time, `travel_to` ended "no route ... even digging" from under a hill and `dig_up` dug its staircase by hand.
 - `dig_up` with a pickaxe digs a staircase step block by block (taking falling gravel out until it stops) when the walker turns from every side, as in a pocket of gravel, instead of ending "no way up".

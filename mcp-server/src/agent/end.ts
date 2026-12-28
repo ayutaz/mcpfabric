@@ -141,17 +141,30 @@ export async function locateStronghold(rt: AgentRuntime, ctx: JobContext, opts: 
  * move, then speed × 0.99, then 0.05 down.
  */
 export function bowElevation(dist: number, rise: number): number | undefined {
-  let prev: { deg: number; err: number } | undefined;
+  return bowShot(dist, rise)?.deg;
+}
+
+/**
+ * bowElevation with the flight time in ticks; with `lob` the steepest arc instead, which comes down onto the target
+ * from above. A crystal on a pillar a flat arc only reaches past the pillar's top edge, from below, is hit so: B1
+ * (12-28 19:50-20:05) missed 13 92 40 three times a job from 21 blocks out and 28 below, and died twice under its
+ * pillar while the model tried to pillar up to it.
+ */
+export function bowShot(dist: number, rise: number, lob = false): { deg: number; ticks: number } | undefined {
+  let prev: { deg: number; err: number; ticks: number } | undefined;
   // Up to 85 degrees: the tallest pillar's crystal from near its foot needs about 70 (F1 12-28: 13 104 -39 from 9 blocks
-  // out and 25 below was "out of bow range" twice, with 60 the steepest).
-  for (let deg = -30; deg <= 85; deg += 0.25) {
+  // out and 25 below was "out of bow range" twice, with 60 the steepest). A lob scans down from 89.
+  const [from, to, step] = lob ? [89, 30, -0.25] : [-30, 85, 0.25];
+  for (let deg = from; lob ? deg >= to : deg <= to; deg += step) {
     const r = (deg * Math.PI) / 180;
     let [x, y, vx, vy] = [0, 0, 3 * Math.cos(r), 3 * Math.sin(r)];
     let err: number | undefined;
+    let ticks = 0;
     for (let t = 0; t < 300; t++) {
       const nx = x + vx;
       if (nx >= dist) {
         err = y + (vy * (dist - x)) / vx - rise;
+        ticks = t + 1;
         break;
       }
       [x, y] = [nx, y + vy];
@@ -163,19 +176,23 @@ export function bowElevation(dist: number, rise: number): number | undefined {
       prev = undefined;
       continue;
     }
-    if (Math.abs(err) < 0.15) return deg;
-    if (prev && Math.sign(prev.err) !== Math.sign(err)) return prev.deg + ((deg - prev.deg) * -prev.err) / (err - prev.err);
-    prev = { deg, err };
+    if (Math.abs(err) < 0.15) return { deg, ticks };
+    if (prev && Math.sign(prev.err) !== Math.sign(err)) return { deg: prev.deg + ((deg - prev.deg) * -prev.err) / (err - prev.err), ticks };
+    prev = { deg, err, ticks };
   }
   return undefined;
 }
 
-/** Draw the bow fully and shoot at `target` (feet of the target + `aimUp`). False when out of range. */
-export async function shootAt(rt: AgentRuntime, ctx: JobContext, self: SelfState, target: Pos): Promise<boolean> {
+/**
+ * Draw the bow fully and shoot at `target` (feet of the target + `aimUp`), on the steepest arc with `lob`. The arrow's
+ * flight in ticks, or false when out of range.
+ */
+export async function shootAt(rt: AgentRuntime, ctx: JobContext, self: SelfState, target: Pos, lob = false): Promise<number | false> {
   const eye = { x: self.x, y: self.y + EYE_HEIGHT - 0.1, z: self.z };
   const dist = Math.hypot(target.x - eye.x, target.z - eye.z);
-  const deg = bowElevation(dist, target.y - eye.y);
-  if (deg === undefined) return false;
+  const shot = bowShot(dist, target.y - eye.y, lob);
+  if (shot === undefined) return false;
+  const deg = shot.deg;
   const r = (deg * Math.PI) / 180;
   const [ux, uz] = [(target.x - eye.x) / dist, (target.z - eye.z) / dist];
   await rt.body.lookAt({ x: eye.x + ux * Math.cos(r) * 10, y: self.y + EYE_HEIGHT + Math.sin(r) * 10, z: eye.z + uz * Math.cos(r) * 10 });
@@ -185,7 +202,7 @@ export async function shootAt(rt: AgentRuntime, ctx: JobContext, self: SelfState
   } finally {
     await rt.body.stopUsing().catch(() => undefined);
   }
-  return true;
+  return shot.ticks;
 }
 
 export interface CrystalOptions {
@@ -313,14 +330,17 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
     if ((await count(rt, "minecraft:arrow")) === 0) return summary("out of arrows");
     await holdItem(rt, "minecraft:bow");
     const c = open[0]!;
-    ctx.progress(`crystal at ${fmtPos(c)} · ${c.distance.toFixed(0)} m · ${destroyed} destroyed`);
-    if (!(await shootAt(rt, ctx, self, { x: c.x, y: c.y + 1, z: c.z }))) {
+    // After a miss the steep arc, which comes down onto the crystal over its pillar's top edge.
+    const lob = (misses.get(c.uuid) ?? 0) >= 1;
+    ctx.progress(`crystal at ${fmtPos(c)} · ${c.distance.toFixed(0)} m${lob ? " · high arc" : ""} · ${destroyed} destroyed`);
+    const ticks = await shootAt(rt, ctx, self, { x: c.x, y: c.y + 1, z: c.z }, lob);
+    if (ticks === false) {
       far.add(c.uuid);
       continue;
     }
     shots++;
-    // Flight time: about distance / 2.5 ticks; out of the breath meanwhile.
-    const landed = Date.now() + ((c.distance / 2.5) * 50 + 400) * TICK_SCALE + 300;
+    // The arrow's flight; out of the breath meanwhile.
+    const landed = Date.now() + (ticks * 50 + 400) * TICK_SCALE + 300;
     while (Date.now() < landed) {
       await ctx.sleep(Math.min(300, Math.max(0, landed - Date.now())));
       await outOfBreath();
@@ -328,7 +348,7 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
     if ((await left()).some((e) => e.uuid === c.uuid)) misses.set(c.uuid, (misses.get(c.uuid) ?? 0) + 1);
     else {
       destroyed++;
-      ctx.log(`crystal at ${fmtPos(c)} destroyed`);
+      ctx.log(`crystal at ${fmtPos(c)} destroyed${lob ? " with a high arc" : ""}`);
     }
   }
 }
