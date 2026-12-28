@@ -114,6 +114,8 @@ export class FakeWorld implements Bridge {
   shelterReflex: "on" | "off" = "off";
   reflex: string | null = null;
   shelterResult: string | null = null;
+  /** The hold does not end by itself (a spawner's silverfish keep coming); the walker is refused meanwhile. */
+  shelterStays = false;
   /** What info.capabilities reports as the mod's `reflexes` flag. */
   reflexes = false;
   private seq = 0;
@@ -132,7 +134,7 @@ export class FakeWorld implements Bridge {
 
   /** Sealed in, the hostiles around lose the player and wander off: the hold ends once none is within 6. */
   private shelterTick(): string | null {
-    if (this.reflex !== "shelter_hold") return this.reflex;
+    if (this.reflex !== "shelter_hold" || this.shelterStays) return this.reflex;
     const p = this.player;
     this.mobs = this.mobs.filter((m) => !(m.type !== "minecraft:end_crystal" && Math.hypot(m.x - p.x, m.z - p.z) <= 6));
     this.reflex = null;
@@ -288,6 +290,7 @@ export class FakeWorld implements Bridge {
         return { blocks };
       }
       case "nav.pathTo": {
+        if (this.shelterStays && this.reflex?.startsWith("shelter_")) throw new BridgeError({ code: "reflex_shelter", message: "The respawn shelter reflex is running (shelter_hold)" });
         this.paths.push({ ...a });
         const target = { x: a.x, y: a.y, z: a.z };
         if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });

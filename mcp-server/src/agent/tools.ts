@@ -36,7 +36,7 @@ import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { bedLeftBehind, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
+import { bedLeftBehind, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -110,7 +110,11 @@ async function startJob(
   wait: number | undefined,
   body: (ctx: JobContext) => Promise<string>,
 ): Promise<string> {
-  const run = digInWhenLow(rt, PORTAL_JOBS.has(kind) ? body : stayInDimension(rt, body));
+  const inner = PORTAL_JOBS.has(kind) ? body : stayInDimension(rt, body);
+  const run = digInWhenLow(rt, async (ctx) => {
+    await leavePestShelter(rt, ctx);
+    return inner(ctx);
+  });
   if (session.queueing) {
     const job = rt.jobs.queue(kind, summary, run, session.id);
     return job.state === "queued"

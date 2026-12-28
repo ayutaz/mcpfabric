@@ -96,6 +96,24 @@ export async function digInFromMobs(rt: AgentRuntime, ctx: JobContext): Promise<
   return `with ${what} the shelter reflex dug you in at ${fmtPos(sealed)} and sealed it (health ${before.health.toFixed(0)} → ${now.health.toFixed(0)}${gone ? "" : ", still holding there"}); eat to full, then dig_up and go on`;
 }
 
+/** Monsters a spawner keeps sending that hit for one: the shelter reflex's "monster close" never clears for them. */
+const PESTS = /^minecraft:(silverfish|endermite)$/;
+
+/**
+ * A job started while the client's shelter reflex holds the player in its hole with only silverfish (or endermites)
+ * about, at good health: end the reflex first. It holds until dawn "once no monster is close", and by an end portal
+ * room's silverfish spawner one always is: B1 (12-28 19:57 and 20:03-20:11+) respawned there from the End, was dug in
+ * and held past dawn with 7 silverfish within 16 blocks, and every travel_to was refused (reflex_shelter).
+ */
+export async function leavePestShelter(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+  const s = await rt.body.self().catch(() => undefined);
+  if (!s?.reflex?.startsWith("shelter_") || s.health < 16) return;
+  const near = await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[]);
+  if (near.length === 0 || !near.every((m) => PESTS.test(m.type))) return;
+  const r = await rt.body.shelterEnd().catch(() => ({ result: "error" }));
+  ctx.log(`the shelter reflex (${s.reflex}) kept holding with only ${shortId(near[0]!.type)} about (${near.length}), at health ${s.health.toFixed(0)}: ended it (${r.result})`);
+}
+
 /** Stop the job when health is low: the model should retreat or heal instead of pressing on. */
 export async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
   const s = await rt.body.self();

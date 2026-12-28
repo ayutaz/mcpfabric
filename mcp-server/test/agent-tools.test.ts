@@ -945,6 +945,34 @@ test("shoot_crystals lobs an arrow onto a crystal its pillar's top edge hides fr
   }
 });
 
+test("a job ends the shelter reflex that holds the player for a spawner's silverfish", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    // B1 (12-28 20:03-20:11+): respawned by the end portal room's spawner, dug in, held past dawn with 7 silverfish
+    world.reflex = "shelter_hold";
+    world.shelterStays = true;
+    world.mobs.push({ uuid: "s1", type: "minecraft:silverfish", x: 3.5, y: 64, z: 0.5, health: 8 });
+    world.mobs.push({ uuid: "s2", type: "minecraft:silverfish", x: -4.5, y: 64, z: 2.5, health: 8 });
+    // with a zombie about too the hole is kept
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", x: 8.5, y: 64, z: 0.5, health: 20 });
+    assert.doesNotMatch(await tool("travel_to", { x: 20, y: 64, z: 0, waitSeconds: 30 }), /ended it/);
+    assert.equal(world.reflex, "shelter_hold");
+    world.mobs = world.mobs.filter((m) => m.uuid !== "z1");
+    const out = await tool("travel_to", { x: 20, y: 64, z: 0, waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*the shelter reflex \(shelter_hold\) kept holding with only silverfish about \(2\), at health 20: ended it \(ended\)/, out);
+    assert.equal(world.reflex, null);
+    // low on health it stays in the hole
+    world.reflex = "shelter_hold";
+    world.player.health = 10;
+    assert.doesNotMatch(await tool("travel_to", { x: 0, y: 64, z: 0, waitSeconds: 30 }), /ended it/);
+    assert.equal(world.reflex, "shelter_hold");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("the agent tool table covers exactly AGENT_TOOLS", () => {
   assert.deepEqual(Object.keys(AGENT_TOOL_CASES).sort(), AGENT_TOOLS.map((t) => t.name).sort());
 });

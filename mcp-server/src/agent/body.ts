@@ -188,6 +188,11 @@ export class Body {
     return this.bridge.call("control.shelter", {});
   }
 
+  /** End the client's shelter reflex at once (the hole stays): result "ended" or "idle". */
+  shelterEnd(): Promise<{ result: string }> {
+    return this.bridge.call("control.shelterEnd", {});
+  }
+
   /** What is worn and held: mainHand, offHand, helmet, chest, legs, boots (each `{ empty: true }` or `{ id, count }`). */
   equipment(): Promise<unknown> {
     return this.bridge.call("player.getEquipment");
