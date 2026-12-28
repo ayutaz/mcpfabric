@@ -982,6 +982,40 @@ test("shoot_crystals lobs an arrow onto a crystal its pillar's top edge hides fr
   }
 });
 
+test("find_stronghold goes on from a given chunk corner and climbs onto the room's column at the ground's height", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    // A world of its own: find_stronghold keeps the corner it took by world.
+    world.worldId = "sp:corner-test";
+    world.give("minecraft:ender_eye", 2).give("minecraft:diamond_pickaxe", 1);
+    world.followY = true;
+    world.gravity = true;
+    world.stronghold = { x: 992, z: 304 };
+    world.player.x = 1000.5;
+    world.player.y = 64;
+    world.player.z = 311.5;
+    for (let x = 988; x <= 1002; x++) for (let z = 300; z <= 314; z++) {
+      world.set({ x, y: 63, z }, "minecraft:grass_block");
+      for (let y = 21; y < 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    }
+    for (let x = 994; x <= 998; x++) for (let z = 306; z <= 310; z++) {
+      world.set({ x, y: 20, z }, "minecraft:stone_bricks").set({ x, y: 10, z }, "minecraft:mossy_stone_bricks");
+      // A rise over the room: its ground is a block higher than where the player stands (P1 12-29: four, after the
+      // walk to the confirming eye), and the walker finds no way to a goal inside it.
+      world.set({ x, y: 64, z }, "minecraft:dirt");
+      world.unreachable.add(`${x},64,${z}`);
+    }
+    const out = await tool("find_stronghold", { x: 992, z: 304, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*going on to the chunk corner 992 304 \(given\), no first throws/, out);
+    assert.match(out, /onto the room's column at 996 65 308/);
+    assert.match(out, /in the stronghold's first room at 996 11 308 \(its chunk corner 992 304\): broke through the stone_bricks at 996 20 308/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a job ends the shelter reflex that holds the player for a spawner's silverfish", async () => {
   const h = setup();
   try {

@@ -286,10 +286,24 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
   // The shaft over the first room's inside (3 by 3, 3 to 5 in from the corner), from its x and z nearest the corner.
   const t2 = Date.now();
   const area = { x0: corner.x + 3, z0: corner.z + 3, x1: corner.x + 5, z1: corner.z + 5 };
-  const s0 = await rt.body.self();
-  if (!(Math.floor(s0.x) >= area.x0 && Math.floor(s0.x) <= area.x1 && Math.floor(s0.z) >= area.z0 && Math.floor(s0.z) <= area.z1)) {
-    await rt.body.pathTo({ x: area.x0 + 1.5, y: s0.y, z: area.z0 + 1.5 }, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: true, allowSwim: false }).catch(() => undefined);
-    await waitNavigation(rt, ctx, 20_000).catch(() => undefined);
+  const onArea = (p: Pos) => Math.floor(p.x) >= area.x0 && Math.floor(p.x) <= area.x1 && Math.floor(p.z) >= area.z0 && Math.floor(p.z) <= area.z1;
+  // Onto the room's middle column, at the ground's height there: a goal at the player's own height (P1 12-29: 4 below
+  // the ground there, after walking to the confirming eye) is no place to stand, and the walker went nowhere.
+  const cols = [{ x: area.x0 + 1, z: area.z0 + 1 }, { x: area.x0, z: area.z0 }, { x: area.x1, z: area.z1 }];
+  for (const col of cols) {
+    const s = await rt.body.self();
+    if (onArea(s)) break;
+    const ys = Array.from({ length: 33 }, (_, k) => Math.floor(s.y) + 16 - k);
+    const probes = await rt.body.blocks(ys.map((y) => ({ x: col.x, y, z: col.z })));
+    const solid = (k: number) => !!probes[k] && probes[k]!.loaded && !probes[k]!.air && (probes[k]!.height ?? 1) > 0;
+    const k = ys.findIndex((_, i) => i >= 2 && solid(i) && !solid(i - 1) && !solid(i - 2));
+    const stand = { x: col.x + 0.5, y: k >= 0 ? ys[k]! + 1 : Math.floor(s.y), z: col.z + 0.5 };
+    try {
+      await rt.body.pathTo(stand, { reachRadius: 0.5, timeoutSeconds: 20, allowDig: true, allowPillar: true, allowSwim: false });
+      ctx.log(`onto the room's column at ${col.x} ${stand.y} ${col.z}: ${await waitNavigation(rt, ctx, 20_000)}`);
+    } catch (err) {
+      ctx.log(`onto the room's column at ${col.x} ${stand.y} ${col.z}: ${(err as Error).message.slice(0, 120)}`);
+    }
   }
   const { digShaft } = await import("./mine.js");
   let shaft: string;
