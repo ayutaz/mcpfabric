@@ -1135,7 +1135,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "shoot_crystals",
     title: "Shoot the end crystals with the bow (job)",
     description:
-      "Background job, in the End with a bow and arrows: shoots every end crystal in sight, nearest first, aiming for the arrow's drop and drawing the bow to full power, and checks each is gone. A crystal missed 3 times (inside an iron cage, or its pillar in the way) is left and reported with its position. Stand where you can see the pillar tops, 20-60 blocks from them. Crystals heal the dragon: destroy them before fighting it.",
+      "Background job, in the End with a bow and arrows: shoots every end crystal in sight, nearest first, aiming for the arrow's drop and drawing the bow to full power, and checks each is gone. A crystal missed 3 times (inside an iron cage, or its pillar in the way) is left and reported with its position; for one with no cage it first walks 22 blocks in from that pillar and shoots again. Stand where you can see the pillar tops, 20-60 blocks from them. Crystals heal the dragon: destroy them before fighting it.",
     inputSchema: {
       radius: z.number().int().min(16).max(160).optional().default(128),
       maxSeconds: z.number().int().min(10).max(600).optional().default(300),

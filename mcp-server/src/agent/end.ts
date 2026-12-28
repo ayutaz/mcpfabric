@@ -209,7 +209,15 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
   let shots = 0;
   const misses = new Map<string, number>();
   const far = new Set<string>();
+  const moved = new Set<string>();
   const left = async () => (await rt.body.entities(radius, ["object"])).filter((e) => e.type === CRYSTAL);
+  /** Iron bars round the crystal (a cage): no spot on the ground gets an arrow in. */
+  const caged = async (c: Pos): Promise<boolean> => {
+    const b = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
+    const ring: Pos[] = [];
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) === 2 || Math.abs(dz) === 2) ring.push({ x: b.x + dx, y: b.y, z: b.z + dz }, { x: b.x + dx, y: b.y + 1, z: b.z + dz });
+    return (await rt.body.blocks(ring)).some((x) => x.id === "minecraft:iron_bars");
+  };
   for (;;) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth).catch(async (err) => {
@@ -225,7 +233,30 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
       return `${why}: ${destroyed} crystal${destroyed === 1 ? "" : "s"} destroyed with ${shots} arrow${shots === 1 ? "" : "s"}${rest}`;
     };
     if (crystals.length === 0) return summary("no crystal left in sight");
+    // Hidden or out of range from here, not caged: walk to the island's side of its pillar, SHOOT_SPOT blocks in from
+    // it, and shoot again. In A1 (12-26) the model walked to a new spot by hand after each "nothing more to shoot",
+    // a minute or more of turns each time.
     if (open.length === 0) {
+      for (const c of crystals) {
+        if (moved.has(c.uuid) || Date.now() > deadline) continue;
+        moved.add(c.uuid);
+        if (await caged(c)) continue;
+        const r = Math.hypot(c.x, c.z);
+        const k = r > SHOOT_SPOT ? (r - SHOOT_SPOT) / r : 0;
+        const spot = { x: Math.round(c.x * k), y: 64, z: Math.round(c.z * k) };
+        ctx.log(`walking to ${spot.x} ${spot.z} for the crystal at ${fmtPos(c)}`);
+        try {
+          await travel(rt, ctx, spot, { reach: 4, minHealth });
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+          ctx.log(`could not get there: ${err.message.slice(0, 120)}`);
+          continue;
+        }
+        misses.delete(c.uuid);
+        far.delete(c.uuid);
+        break;
+      }
+      if (crystals.some((c) => (misses.get(c.uuid) ?? 0) < 3 && !far.has(c.uuid))) continue;
       return summary("nothing more to shoot from here") +
         ". For a caged or hidden one, walk to where its pillar top is in view, or pillar up next to its pillar and hit it from 4+ blocks (it explodes)";
     }
@@ -252,6 +283,8 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
 const BARS = "minecraft:iron_bars";
 const COBBLE = "minecraft:cobblestone";
 const DIRS4 = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+/** Horizontal blocks in from a pillar (toward the island's middle) that shoot_crystals walks to for a crystal it could not hit. */
+const SHOOT_SPOT = 22;
 /** Horizontal blocks from the crystal to the column it is shot from: its blast there is a few points in diamond armor. */
 const SHOOT_FROM = 8;
 

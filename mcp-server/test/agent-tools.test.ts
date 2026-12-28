@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
-import { bowElevation, breakCagedCrystals } from "../src/agent/end.js";
+import { bowElevation, breakCagedCrystals, shootCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
@@ -615,6 +615,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
     world.mobs.push({ uuid: "c2", type: "minecraft:end_crystal", kind: "object", x: 40.5, y: 90, z: 0.5, health: 1 });
     world.caged.add("c2");
+    // Its cage: shoot_crystals walks nowhere for it.
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) === 2 || Math.abs(dz) === 2) world.set({ x: 40 + dx, y: 90, z: dz }, "minecraft:iron_bars");
     const out = await tool("shoot_crystals", { waitSeconds: 50 });
     assert.match(out, /\[done\][\s\S]*nothing more to shoot from here: 1 crystal destroyed with 4 arrows; 1 left: 41 90 1 \(missed 3 times/);
     assert.equal(world.count("minecraft:arrow"), 6);
@@ -1971,6 +1973,33 @@ test("travel from the End's arrival platform lays a bridge over the void to the 
     assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
     assert.match(log, /bridged 5 blocks from the End platform: island ground at 92 48 0/, log);
     for (let x = 93; x <= 97; x++) assert.equal(world.blocks.get(`${x},48,0`), "minecraft:cobblestone", `bridge at ${x}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("shoot_crystals walks in from the pillar of a crystal it cannot hit from here, and shoots it from there", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 20, 9);
+    world.player.x = -30.5;
+    world.player.z = 0.5;
+    // Behind its pillar from here (no cage): an arrow gets to it only from within 30 blocks.
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 42.5, y: 90, z: 0.5, health: 1 });
+    world.caged.add("c1");
+    const seen = setInterval(() => {
+      if (Math.hypot(world.player.x - 42.5, world.player.z - 0.5) < 30) world.caged.delete("c1");
+    }, 5);
+    const job = rt.jobs.start("shoot_crystals", "test", (ctx) => shootCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(seen);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /walking to 21 0 for the crystal at 43 90 1/, log);
+    assert.match(String(j.result), /no crystal left in sight: 1 crystal destroyed/, `${String(j.result)}\n${log}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
