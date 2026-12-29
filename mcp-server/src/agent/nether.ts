@@ -5,21 +5,47 @@
  * Until 12-29 the goals of the easy plans (A0-A2) named the fortress's blaze spawner and the warped forest of their
  * seed by coordinates; the plan a3-dragon takes those away. The job looks with the perception the other jobs use:
  * the spawners' bearings in the rendered chunks (the debug screen's pie, which human speedrunners read for the
- * fortress), the blocks the line-of-sight scan shows (nether bricks, warped nylium) and the chunks' biome and floor of
- * the map's scan. Where it sees nothing it walks a square spiral out from where it started (the portal), arms of
+ * fortress), the blocks the line-of-sight scan shows (nether bricks, warped nylium), and the biome of the chunk the
+ * player stands in (the debug screen shows it). Never the biome of chunks farther off (team-lead 12-29: the map knows
+ * those without a look, and a3 is to be "no hints"; the map's floor heights only pick the first arm's way). Where it
+ * sees nothing it walks a square spiral out from where it started (the portal), arms of
  * ARM blocks more each turn, looking again every STEP blocks: the bearings and the biomes reach about 128 blocks
  * (render distance 8), so the arms leave no gap. It keeps to the height it started at (within LEVEL_MIN-LEVEL_MAX,
  * over the lava sea at y 31), walks with travel and digs a straight tunnel (dig_tunnel's own digging, which stops
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
-import { climbToBlazes } from "./blaze.js";
 import type { NearbyEntity, ScanResult } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
 import { digTunnel } from "./mine.js";
 import type { AgentRuntime } from "./runtime.js";
 import { digUp, Guard, travel, vitals } from "./skills.js";
+
+/**
+ * Under the blazes (their spawner's room above, behind its floor): climb to a block under their height, so that the
+ * pocket blaze_stand builds is level with them. a3 practice F1/F2 12-29: pockets at y 55 under
+ * blazes at y 57 to 61 killed a few that came down, picked up no rod in 10 minutes, and three deaths followed.
+ * Returns the blocks climbed (0 when it did not).
+ */
+async function climbToBlazes(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<number> {
+  const me = await rt.body.self();
+  const ys = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[]))
+    .filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, me) <= 16)
+    .map((m) => m.y)
+    .sort((a, b) => a - b);
+  if (!ys.length) return 0;
+  const rise = Math.min(8, Math.round(ys[Math.floor(ys.length / 2)]! - me.y - 1));
+  if (rise < 2) return 0;
+  ctx.log(`the blazes fly ${rise + 1} blocks above me: climbing ${rise} first, so that the pocket is level with them`);
+  try {
+    await digUp(rt, ctx, { maxBlocks: rise, minHealth });
+  } catch (err) {
+    if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
+    ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
+  }
+  return Math.max(0, Math.floor((await rt.body.self()).y) - Math.floor(me.y));
+}
 
 export type NetherTarget = "fortress" | "warped_forest";
 
@@ -280,12 +306,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const found = (scan.found ?? []).filter((f) => f.exposed !== false && !skip(f)).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
     if (found[0]) out.push({ kind: "block", id: found[0].id, at: { x: found[0].x, y: found[0].y, z: found[0].z } });
     if (!fortress) {
-      const forest = scan.chunks
-        .filter((c) => WARPED_BIOME.test(c.biome ?? "") && c.y !== undefined)
-        .map((c) => ({ x: c.cx * 16 + 8, y: c.y!, z: c.cz * 16 + 8 }))
-        .filter((c) => !skip(c))
-        .sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
-      if (forest[0]) out.push({ kind: "biome", at: forest[0] });
+      // Only the chunk the player stands in, as the debug screen shows it.
+      const [cx, cz] = [Math.floor(me.x / 16), Math.floor(me.z / 16)];
+      const own = scan.chunks.find((c) => c.cx === cx && c.cz === cz);
+      if (own && WARPED_BIOME.test(own.biome ?? "") && !skip(me)) out.push({ kind: "biome", at: feetOf(me) });
     }
     const mobs = await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[]);
     for (const m of mobs) {
@@ -579,7 +603,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const biome = seen.find((s) => s.kind === "biome") as Extract<Sighting, { kind: "biome" }> | undefined;
       const goal = block?.at ?? biome?.at;
       if (goal) {
-        ctx.log(block ? `${shortId(block.id)} in sight at ${fmtPos(block.at)}: the warped forest` : `the map shows warped forest at ${fmtPos(goal)}`);
+        ctx.log(block ? `${shortId(block.id)} in sight at ${fmtPos(block.at)}: the warped forest` : `standing in a warped forest (the biome here) at ${fmtPos(goal)}`);
         const pre = await rt.body.self();
         const on = await ontoForest(goal);
         walked += Math.round(horizontalDistance(pre, await rt.body.self()));
