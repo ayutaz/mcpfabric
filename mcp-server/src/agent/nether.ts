@@ -321,6 +321,33 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
+  /**
+   * Under the blazes (their spawner's room above, behind its floor): climb to a block under their height first, so
+   * that blaze_stand's pocket is level with them. F1/F2 12-29: pockets at y 55 under blazes at y 60 killed a few that
+   * came down and picked up no rod in 10 minutes. "" when it did not climb.
+   */
+  const upToBlazes = async (): Promise<string> => {
+    const me = await rt.body.self();
+    const ys = (await rt.body.entities(BLAZES_NEAR, ["hostile"]).catch(() => [] as NearbyEntity[]))
+      .filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, me) <= 16)
+      .map((m) => m.y)
+      .sort((a, b) => a - b);
+    if (!ys.length) return "";
+    const rise = Math.min(8, Math.round(ys[Math.floor(ys.length / 2)]! - me.y - 1));
+    if (rise < 2) return "";
+    ctx.log(`the blazes fly ${rise + 1} blocks above me: climbing ${rise} first, so that the pocket is level with them`);
+    try {
+      await digUp(rt, ctx, { maxBlocks: rise, minHealth });
+    } catch (err) {
+      if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
+      ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
+      return "";
+    }
+    const now = await rt.body.self();
+    const up = Math.floor(now.y) - Math.floor(me.y);
+    return up > 0 ? ` Climbed ${up} blocks to the blazes' height (now at ${fmtPos(feetOf(now))}).` : "";
+  };
+
   const endermenNote = () => {
     if (!endermenSeen.size) return "";
     const at = [...endermenSeen.values()].slice(0, 3).map(fmtPos).join(", ");
@@ -398,7 +425,8 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     // here (F1 12-29: a find_fortress run from the stand by the cage walked into 12 blazes and was stopped).
     const crowd = await blazeCrowd();
     if (crowd) {
-      return `blazes about you (round ${fmtPos(crowd)}) and ${first.yaws.length} spawners' bearings (${list}) from ${fmtPos(start)}: you are by a spawner. Run blaze_stand now (it finds the spawner, or walls you in open toward the blazes). ${tally()}.`;
+      const up = await upToBlazes();
+      return `blazes about you (round ${fmtPos(crowd)}) and ${first.yaws.length} spawners' bearings (${list}) from ${fmtPos(start)}: you are by a spawner.${up} Run blaze_stand now (it finds the spawner, or walls you in open toward the blazes). ${tally()}.`;
     }
     ctx.log(`${first.yaws.length} spawners' bearings from ${fmtPos(start)}: ${list}; looking from two spots to the side to tell the nearest`);
     const views: BearingView[] = [{ at: start, yaws: first.yaws }];
@@ -443,7 +471,9 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const now = feetOf(await rt.body.self());
     walked += Math.round(horizontalDistance(me, now));
     if ((sp = await spawnerInSight())) return `a spawner in sight at ${fmtPos(sp)} (now at ${fmtPos(now)}): the fortress. Run blaze_stand now: it builds a pocket beside it and fights the blazes from there. ${tally()}.`;
-    return `the nearest spawner is at about ${best.x} ${best.z} by its bearings from ${views.length} spots (${first.yaws.length} in the rendered chunks); now at ${fmtPos(now)}, ${Math.round(horizontalDistance(now, guess))} blocks from it. Run blaze_stand now: it follows the bearing toward that spawner first. ${tally()}.`;
+    const up = await upToBlazes();
+    if (up && (sp = await spawnerInSight())) return `a spawner in sight at ${fmtPos(sp)}.${up} Run blaze_stand now: it builds a pocket beside it and fights the blazes from there. ${tally()}.`;
+    return `the nearest spawner is at about ${best.x} ${best.z} by its bearings from ${views.length} spots (${first.yaws.length} in the rendered chunks); now at ${fmtPos(now)}, ${Math.round(horizontalDistance(now, guess))} blocks from it.${up} Run blaze_stand now: it follows the bearing toward that spawner first. ${tally()}.`;
   };
 
   // Where the spiral starts: the state of an earlier run in this world, else here.

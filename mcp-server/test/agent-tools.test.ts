@@ -749,6 +749,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /2 spawners' bearings from 0 64 0/, out);
     assert.match(out, /the nearest spawner is at about ([5-9]\d) ([3-7]\d)/, out);
     assert.match(out, /\[done\][\s\S]*a spawner in sight at 70 66 50/, out);
+    // Under a crowd of blazes (their spawner's room above the floor): it climbs to their height and hands over.
+    Object.assign(world.player, { x: 0.5, y: 64, z: 0.5 });
+    for (const [i, x] of [2, 4, 6].entries()) world.mobs.push({ uuid: `fb${i}`, type: "minecraft:blaze", x: x + 0.5, y: 70, z: 3.5, health: 20 });
+    out = await tool("find_fortress", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*blazes about you \(round 4 70 3\)[\s\S]*you are by a spawner/, out);
+    assert.match(out, /the blazes fly 6 blocks above me: climbing 5 first/, out);
   },
   find_warped_forest: async ({ world, tool }) => {
     world.player.dimension = "minecraft:the_nether";
