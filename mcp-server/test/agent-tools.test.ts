@@ -3046,6 +3046,32 @@ test("a hold glances into an enderman's eyes once, then looks down at the floor 
   }
 });
 
+test("with no shield a hold glances over a drawn bow and lets it go without a shot", async () => {
+  // a shield worn out or put away: drawing the bow holds the use key too, and the gaze reflex leaves the view alone
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -6; x <= 14; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    world.give("minecraft:diamond_sword", 1, 0).give("minecraft:bow", 1, 4).give("minecraft:arrow", 64, 5);
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["enderman"], radius: 32, maxSeconds: 3 }));
+    for (let i = 0; i < 300 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    const at = world.looks.findIndex((l) => Math.abs(l.x - 10.5) < 0.01 && Math.abs(l.y - 66.55) < 0.01);
+    assert.ok(at >= 0, JSON.stringify(world.looks));
+    assert.equal(world.lookUsing[at], true, "the bow drawn for the glance");
+    assert.ok(!world.calls.includes("shoot"), `no arrow loosed: ${world.calls.join(" ")}`);
+    assert.equal(world.slots.get(world.player.selected)?.id, "minecraft:diamond_sword", "the sword back in hand");
+    assert.match(log, /over a drawn bow, then down/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("ender_pocket refuses with no enderman about", async () => {
   const h = setup();
   try {

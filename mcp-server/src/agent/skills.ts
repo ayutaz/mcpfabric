@@ -2516,6 +2516,14 @@ const ENDER_GLANCE_MS = 1500;
 /** When an enderman glanced at and not come is looked in the eyes again (ms). */
 const ENDER_REGLANCE_MS = 12_000;
 
+const BOW = "minecraft:bow";
+
+/** A bow and an arrow carried: drawing it holds the use key, as a raised shield does. */
+async function canDrawBow(rt: AgentRuntime): Promise<boolean> {
+  const n = await rt.body.itemCounts().catch(() => ({}) as Record<string, number>);
+  return (n[BOW] ?? 0) > 0 && ((n["minecraft:arrow"] ?? 0) > 0 || (n["minecraft:spectral_arrow"] ?? 0) > 0);
+}
+
 /** The floor two blocks out from the player toward a mob: where a hold looks while an enderman it angered comes. */
 function floorToward(me: Pos, m: Pos): Pos {
   const dx = m.x - me.x;
@@ -2831,15 +2839,19 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       // with nothing in reach, so never into the eyes of one within 4 blocks). The client's gaze reflex tilts the view
       // under the eyes of every calm enderman each tick, except while an item is in use: without the shield raised the
       // glance never reached the eyes (PL2 12-29 14:05: 4 minutes of glances at one 13 blocks off, and it never came).
-      const calm = shield ? mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > ENDER_REGLANCE_MS) : undefined;
+      // With no shield a drawn bow does the same; switching back to the sword lets it go without a shot.
+      const glanceBy = shield ? "the raised shield" : (await canDrawBow(rt)) ? "a drawn bow" : undefined;
+      const calm = glanceBy ? mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > ENDER_REGLANCE_MS) : undefined;
       if (calm) {
         provoked.set(calm.uuid, Date.now());
+        if (!shield) await holdItem(rt, BOW).catch(() => undefined);
         await rt.body.startUsing().catch(() => undefined);
         blocking = true;
         await rt.body.lookAt({ x: calm.x, y: calm.y + ENDER_EYE, z: calm.z }).catch(() => undefined);
-        ctx.log(`looked an enderman in the eyes at ${fmtPos(calm)} over the raised shield, then down`);
+        ctx.log(`looked an enderman in the eyes at ${fmtPos(calm)} over ${glanceBy}, then down`);
         await ctx.sleep(ENDER_GLANCE_MS);
         await rt.body.lookAt(floorToward(await rt.body.self(), calm)).catch(() => undefined);
+        if (!shield) ({ weapon, cooldown } = await equipWeapon(rt));
         await lower();
         continue;
       }
