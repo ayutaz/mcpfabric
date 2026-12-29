@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ARM, awaySide, openSide, spiralCorner, triangulate, yawCompass } from "../src/agent/nether.js";
+import { JobCancelled } from "../src/agent/jobs.js";
+import { ARM, awaySide, openSide, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -65,4 +66,25 @@ test("bearings from three spots place the nearest of several spawners", () => {
   assert.ok(Math.hypot(best[0]!.x - 13, best[0]!.z - 40) <= 14, `nearest placed near 13 40: ${JSON.stringify(best[0])}`);
   // Two spots only: still a crossing, with two votes.
   assert.ok(triangulate(views.slice(0, 2)).some((c) => Math.hypot(c.x - 13, c.z - 40) <= 14));
+});
+
+test("a time-boxed part of a job is cancelled at its limit, not the job", async () => {
+  const outer = new AbortController();
+  const ctx = {
+    signal: outer.signal,
+    log: () => undefined,
+    progress: () => undefined,
+    checkpoint: () => undefined,
+    sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+  };
+  const box = timeBoxed(ctx, 30);
+  await assert.rejects(box.sub.sleep(5000), JobCancelled);
+  assert.ok(box.timedOut());
+  assert.throws(() => box.sub.checkpoint(), JobCancelled);
+  assert.equal(outer.signal.aborted, false);
+  box.done();
+  const quick = timeBoxed(ctx, 5000);
+  await quick.sub.sleep(5);
+  assert.equal(quick.timedOut(), false);
+  quick.done();
 });

@@ -15,7 +15,7 @@
  */
 import type { NearbyEntity, ScanResult } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
-import { JobFailure, type JobContext } from "./jobs.js";
+import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
 import { digTunnel } from "./mine.js";
 import type { AgentRuntime } from "./runtime.js";
 import { digUp, Guard, travel, vitals } from "./skills.js";
@@ -190,6 +190,42 @@ export interface NetherSearchOptions {
   stopForEndermen?: number;
 }
 
+/** Longest walk of one step (STEP blocks) before it is given up as stuck. */
+export const STEP_MS = 75_000;
+
+/**
+ * `ctx` for a part of the job that ends at `ms`: cancelling it (or the job) throws JobCancelled inside. P3 12-29: a
+ * step toward a spiral corner over a lava lake had travel at "11m to" for 335 s, and the model took over by hand.
+ */
+export function timeBoxed(ctx: JobContext, ms: number): { sub: JobContext; timedOut: () => boolean; done: () => void } {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  const signal = AbortSignal.any([ctx.signal, ac.signal]);
+  const sub: JobContext = {
+    signal,
+    log: (m) => ctx.log(m),
+    progress: (m) => ctx.progress(m),
+    checkpoint: () => {
+      ctx.checkpoint();
+      if (signal.aborted) throw new JobCancelled();
+    },
+    sleep: (t) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(new JobCancelled());
+        const on = () => {
+          clearTimeout(h);
+          reject(new JobCancelled());
+        };
+        const h = setTimeout(() => {
+          signal.removeEventListener("abort", on);
+          resolve();
+        }, t);
+        signal.addEventListener("abort", on, { once: true });
+      }),
+  };
+  return { sub, timedOut: () => ac.signal.aborted && !ctx.signal.aborted, done: () => clearTimeout(timer) };
+}
+
 const feetOf = (s: Pos) => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
 
 export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: NetherSearchOptions): Promise<string> {
@@ -277,13 +313,22 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
   const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
+    const box = timeBoxed(ctx, STEP_MS);
     try {
-      await travel(rt, ctx, to, { reach: 4, minHealth, surface: true, ...(awayFrom ? { awayFrom } : {}) });
+      await travel(rt, box.sub, to, { reach: 4, minHealth, surface: true, ...(awayFrom ? { awayFrom } : {}) });
       walked += Math.round(horizontalDistance(before, await rt.body.self()));
       return true;
     } catch (err) {
-      if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
-      ctx.log(`no walk to ${fmtPos(to)}: ${err.message.slice(0, 100)}`);
+      if (err instanceof JobCancelled && box.timedOut()) {
+        await rt.body.navStop().catch(() => undefined);
+        const now = await rt.body.self();
+        ctx.log(`no walk to ${fmtPos(to)}: still ${Math.round(horizontalDistance(now, to))} blocks off after ${STEP_MS / 1000} s`);
+      } else {
+        if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+        ctx.log(`no walk to ${fmtPos(to)}: ${err.message.slice(0, 100)}`);
+      }
+    } finally {
+      box.done();
     }
     const here = await rt.body.self();
     walked += Math.round(horizontalDistance(before, here));
@@ -359,9 +404,16 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     let goal = first;
     for (let tries = 0; tries < 3; tries++) {
       ctx.progress(`to the warped forest at ${fmtPos(goal)}`);
+      const box = timeBoxed(ctx, 2 * STEP_MS);
       try {
-        await travel(rt, ctx, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
+        await travel(rt, box.sub, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
+        box.done();
       } catch (err) {
+        box.done();
+        if (err instanceof JobCancelled && box.timedOut()) {
+          await rt.body.navStop().catch(() => undefined);
+          err = new JobFailure(`the walk took over ${(2 * STEP_MS) / 1000} s`);
+        }
         if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
         ctx.log(`no walk to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}; on in steps, digging where it must`);
         // As on the search: steps of STEP blocks, a straight tunnel where travel finds no way (P2 12-29: "no path"
