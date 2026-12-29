@@ -181,11 +181,14 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   kills or throws the player off), then digs down again (stepping back onto the column first). A column whose foot
   it cannot reach, or one left standing by an earlier try, makes it try another side. Needs a bow, arrows, a pickaxe
   and about 50 cobblestone.
-- **bed_bomb**: in the End with beds and no end crystal in sight, waits 10 blocks out from the exit fountain
-  behind a two-high wall of pillar blocks toward it; each time the dragon perches, places a bed with its head half
-  by the dragon's head and its foot toward the player, and clicks it (a bed explodes outside the Overworld; the
-  blast takes its damage off the dragon whole on its head). Steps out of the breath, puts out fire, eats when hurt;
-  ends when the dragon dies, the beds run out, or `maxSeconds`.
+- **bed_bomb**: in the End with beds and no end crystal in sight, waits 16.5 blocks out from the exit fountain,
+  beyond the sitting dragon's flame (a breath cloud of radius 5 two and a half blocks past its head). Each time the
+  dragon perches, or in the 3 seconds between two flames, dashes in to a spot 10.5 out behind a two-high wall of
+  pillar blocks, places a bed with its head half by the dragon's head (raised on a block or two when the ground is
+  lower) and its foot toward the player, clicks it and dashes back out (a bed explodes outside the Overworld; the
+  blast takes its damage off the dragon whole on its head). A head turned away is reached round the circle, at full
+  health only. Runs straight out of breath clouds, puts out fire, mends the wall, eats or steps back to heal; ends
+  when the dragon dies (the exit portal lights), the beds run out, or `maxSeconds`.
 - **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
   within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
   scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava

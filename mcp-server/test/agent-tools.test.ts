@@ -792,6 +792,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
         [dragon.x, dragon.y, dragon.z] = [0.5, 68, 0.5];
         parts(true);
       }
+      // Health comes back out on the retreat (24 out), not by the fountain.
+      if (method === "player.getState" && Math.hypot(world.player.x - 0.5, world.player.z - 0.5) > 20) world.player.health = Math.min(20, world.player.health + 1);
       return call(method, params);
     };
     world.onExplode = (at) => {
@@ -799,8 +801,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
       if (!head) return;
       const i = Math.max(0, 1 - Math.hypot(at.x - head.x, at.y - head.y, at.z - head.z) / 10);
       const dmg = ((i * i + i) / 2) * 70 + 1;
-      dragon.health = Math.max(1, dragon.health - dmg);
-      world.player.health -= 2;
+      // A sitting dragon a bed kills is gone at once (no death flight at health 1), and the exit portal lights.
+      if (dragon.health - dmg <= 0) {
+        world.mobs = world.mobs.filter((m) => m.uuid !== "dragon" && !m.uuid.startsWith("part-"));
+        for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) world.set({ x, y: 64, z }, "minecraft:end_portal");
+        world.player.health -= 2;
+        return;
+      }
+      dragon.health -= dmg;
+      // The first blast hurts (no wall in the way yet would be 6 in diamond): too hurt for the next bed, food bar full.
+      world.player.health -= world.explosions.length === 1 ? 10 : 2;
       sitting += dmg;
       if (sitting > 50) {
         sitting = 0;
@@ -809,18 +819,26 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
         perchAt = polls + 4;
       }
     };
+    // A blast's fire on the waiting spot (it never goes out in the End with doFireTick off): put out before going there.
+    world.set({ x: 11, y: 64, z: 0 }, "minecraft:fire");
     const out = await tool("bed_bomb", { waitSeconds: 50 });
-    assert.match(out, /\[done\][\s\S]*the dragon is dying[\s\S]*: 3 beds set off in 3 perches; dragon health 120 → 1 of 200 \(beds took 50, 50, 18\)/, out);
+    assert.notEqual(world.blocks.get("11,64,0"), "minecraft:fire", "the fire on the waiting spot is out");
+    assert.match(out, /\[done\][\s\S]*the dragon is dead \(the exit portal is lit\): 2 beds set off in 2 perches; dragon health 120 → 0 of 200 \(beds took \d+, \d+\); your health at the lowest 10, stepped back to heal 1 time/, out);
     assert.match(out, /walled the waiting spot's side toward the fountain: 6 cobblestone/);
-    assert.match(out, /bed 1 at 8 65 0 \(2\.5 from the head\): dragon 120 → 70, your health 20 → 18/);
+    assert.match(out, /bed 1 at [78] 66 0 on [12] blocks? \([12]\.\d from the head at [^)]*\): dragon 120 → \d+, your health 20 → 10/);
+    // Too hurt for the second bed with a full food bar (nothing to eat then): back 24 out until the health is back.
+    assert.match(out, /health 10 with a full food bar: back to 25 64 1 until it is 16[\s\S]*bed 2 at 7 67 0 on [12] blocks? \(0\.5 from the head at [^)]*\): dragon \d+ → 0/);
     assert.match(out, /the head was found among the dragon's parts/);
-    // The bed's head half by the dragon's head (on the wall's side, a block up: nearer the head than on the ground), its
-    // foot toward the player; the wall between the player and the blast.
-    assert.deepEqual(world.explosions[0], { x: 8.5, y: 65.5, z: 0.5 });
-    assert.ok(world.calls.includes("placeAt:9,65,0"), "the foot half toward the player");
+    // The bed's head half by the dragon's head, raised on two blocks under its foot half (nearer the head than on the
+    // ground), its foot toward the player; the wall between the player and the blast.
+    const e0 = world.explosions[0]!;
+    assert.ok(Math.hypot(e0.x - 7, e0.y - 67, e0.z - 0.5) < 2.5 && e0.y === 66.5, `the first blast by the head: ${JSON.stringify(e0)}`);
+    assert.match(String(world.blocks.get(`${e0.x + 0.5},65,0`)), /cobblestone/, "a block under the bed's foot half");
+    assert.ok(world.calls.includes(`placeAt:${e0.x + 0.5},66,0`), "the foot half toward the player");
     for (const z of [-1, 0, 1]) for (const y of [64, 65]) assert.match(String(world.blocks.get(`10,${y},${z}`)), /cobblestone/, `the wall at 10 ${y} ${z}`);
-    assert.equal(world.count("minecraft:white_bed"), 0);
-    assert.ok(Math.hypot(world.player.x - 11.5, world.player.z - 0.5) < 1.5, `waited at 11.5 0.5: ${world.player.x} ${world.player.z}`);
+    assert.equal(world.count("minecraft:white_bed"), 1, "the third bed is left");
+    // Back out past the flame's reach (16.5 out) after the bed, the bed spot at 10.5 out behind the wall.
+    assert.ok(Math.hypot(world.player.x - 17, world.player.z - 0.5) < 1.5, `back out at 17 0.5: ${world.player.x} ${world.player.z}`);
     // The head among the parts: not the tail's end, the same distance out the other way.
     const d = { x: 0.5, y: 68, z: 0.5 };
     assert.deepEqual(dragonHead(d, [{ x: -7, y: 69.5, z: 0.5 }, { x: -5, y: 69.5, z: 0.5 }, { x: 0.5, y: 70, z: 5 }, { x: 6, y: 67, z: 0.5 }, { x: 7, y: 67, z: 0.5 }]), { x: 7, y: 67, z: 0.5 });

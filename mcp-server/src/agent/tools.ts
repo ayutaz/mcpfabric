@@ -1232,11 +1232,11 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "bed_bomb",
     title: "Kill the perched ender dragon with exploding beds (job)",
     description:
-      "Background job, in the End with beds, once no end crystal is left (they heal the dragon; it refuses while one is in sight): the speedrunners' kill. A bed used in the End explodes, and the blast takes its damage off the dragon whole when it is by the dragon's head (arrows do nothing to a perched dragon). It waits 10 blocks out from the exit fountain behind a two-high wall of cobblestone toward it (a shield from the blast), steps out of the dragon's breath, and each time the dragon perches on the fountain puts a bed on the ground under its head and clicks it: about 45 damage a bed, 5 beds for a full dragon; a perched dragon that has taken 50 flies off and comes back. It eats when hurt, puts out fire at your feet, and ends when the dragon dies, the beds run out (finish with fight hold), or maxSeconds. The result says the dragon's health before and after each bed.",
+      "Background job, in the End with beds, once no end crystal is left (they heal the dragon; it refuses while one is in sight): the speedrunners' kill. A bed used in the End explodes, and the blast takes its damage off the dragon whole when it is by the dragon's head (arrows do nothing to a perched dragon). It waits 16.5 blocks out from the exit fountain (beyond the reach of the sitting dragon's flame), and each time the dragon perches on the fountain dashes in to a spot 10.5 out behind a two-high wall of cobblestone (a shield from the blast), puts a bed under the dragon's head, clicks it and dashes back out: about 60 damage a bed, 3 or 4 beds for a full dragon; a perched dragon that has taken 50 flies off and comes back in a minute or two. It runs out of breath clouds, eats or steps back when hurt, puts out fire, and ends when the dragon dies, the beds run out (finish with fight hold), or maxSeconds. The result says the dragon's health before and after each bed.",
     inputSchema: {
       maxSeconds: z.number().int().min(30).max(1800).optional().default(900),
       minHealth: z.number().min(1).max(19).optional().default(6),
-      bombHealth: z.number().min(1).max(20).optional().default(12),
+      bombHealth: z.number().min(1).max(20).optional().default(14),
       shield: z.boolean().optional().default(true),
       waitSeconds,
     },
