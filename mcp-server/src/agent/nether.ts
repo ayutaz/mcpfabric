@@ -13,6 +13,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
+import { climbToBlazes } from "./blaze.js";
 import type { NearbyEntity, ScanResult } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -366,31 +367,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
-  /**
-   * Under the blazes (their spawner's room above, behind its floor): climb to a block under their height first, so
-   * that blaze_stand's pocket is level with them. F1/F2 12-29: pockets at y 55 under blazes at y 60 killed a few that
-   * came down and picked up no rod in 10 minutes. "" when it did not climb.
-   */
+  /** Under the blazes: climb to their height first (climbToBlazes), so that blaze_stand's pocket is level with them. */
   const upToBlazes = async (): Promise<string> => {
-    const me = await rt.body.self();
-    const ys = (await rt.body.entities(BLAZES_NEAR, ["hostile"]).catch(() => [] as NearbyEntity[]))
-      .filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, me) <= 16)
-      .map((m) => m.y)
-      .sort((a, b) => a - b);
-    if (!ys.length) return "";
-    const rise = Math.min(8, Math.round(ys[Math.floor(ys.length / 2)]! - me.y - 1));
-    if (rise < 2) return "";
-    ctx.log(`the blazes fly ${rise + 1} blocks above me: climbing ${rise} first, so that the pocket is level with them`);
-    try {
-      await digUp(rt, ctx, { maxBlocks: rise, minHealth });
-    } catch (err) {
-      if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
-      ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
-      return "";
-    }
-    const now = await rt.body.self();
-    const up = Math.floor(now.y) - Math.floor(me.y);
-    return up > 0 ? ` Climbed ${up} blocks to the blazes' height (now at ${fmtPos(feetOf(now))}).` : "";
+    const up = await climbToBlazes(rt, ctx, minHealth);
+    return up > 0 ? ` Climbed ${up} blocks to the blazes' height (now at ${fmtPos(feetOf(await rt.body.self()))}).` : "";
   };
 
   const endermenNote = () => {

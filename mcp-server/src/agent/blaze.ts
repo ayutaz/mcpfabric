@@ -12,7 +12,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, makeRoom, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { PackStop, centerOf, craft, digUp, eatBest, fight, holdItem, isNotFound, makeRoom, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -205,6 +205,31 @@ function standCells(cage: Pos): Pos[] {
 }
 
 const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
+
+/**
+ * Under the blazes (their spawner's room above, behind its floor): climb to a block under their height, so that the
+ * pocket is level with them and the spawner may come into sight. a3 practice F1/F2 12-29: pockets at y 55 under
+ * blazes at y 57 to 61 killed a few that came down, picked up no rod in 10 minutes, and three deaths followed.
+ * Returns the blocks climbed (0 when it did not).
+ */
+export async function climbToBlazes(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<number> {
+  const me = await rt.body.self();
+  const ys = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[]))
+    .filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, me) <= 16)
+    .map((m) => m.y)
+    .sort((a, b) => a - b);
+  if (!ys.length) return 0;
+  const rise = Math.min(8, Math.round(ys[Math.floor(ys.length / 2)]! - me.y - 1));
+  if (rise < 2) return 0;
+  ctx.log(`the blazes fly ${rise + 1} blocks above me: climbing ${rise} first, so that the pocket is level with them`);
+  try {
+    await digUp(rt, ctx, { maxBlocks: rise, minHealth });
+  } catch (err) {
+    if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
+    ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
+  }
+  return Math.max(0, Math.floor((await rt.body.self()).y) - Math.floor(me.y));
+}
 
 async function seenSpawner(rt: AgentRuntime, near: Pos): Promise<Pos | undefined> {
   const scan = await rt.body.scan({ radius: 2, find: ["minecraft:spawner"], findLimit: 8 });
@@ -1128,6 +1153,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     if (!cage) cage = await seekSpawner(rt, ctx, minHealth, stopped);
     if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);
     else if ((cage = await knownClose())) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
+    if (!cage && (await climbToBlazes(rt, ctx, minHealth)) > 0) {
+      const at = await rt.body.self();
+      const seen = await seenSpawner(rt, at);
+      if (seen && horizontalDistance(seen, at) <= 24) {
+        cage = seen;
+        ctx.log(`spawner in sight at ${fmtPos(cage)} from ${fmtPos({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) })}, after the climb`);
+      }
+    }
   }
   if (cage) {
     try {
