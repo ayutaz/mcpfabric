@@ -82,6 +82,21 @@ export function defaultLevel(ids: string[]): number {
 
 const solidFloor = (b: BlockProbe | undefined) => !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !HAZARD.test(b.id ?? "");
 
+/** A click the game did not act on: nothing was placed (a dedicated server gives no read-back, only this). */
+const NOT_PLACED = /^(NO_|OUT_|OCCUPIED|CANNOT|FAIL|PASS)/i;
+
+/**
+ * A block just placed at `cell` is there and stays: on a dedicated server placeAt answers `placed: null` and a click
+ * the server refused shows only as the block missing (the client's predicted block is taken back a tick or two
+ * later). D1 12-29: dig_tunnel walked onto such a floor 30 blocks over the lava sea.
+ */
+async function setAndStays(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<boolean> {
+  const solid = async () => solidFloor((await rt.body.blocks([cell]))[0]);
+  if (!(await waitFor(ctx, solid, 800, 50))) return false;
+  await ctx.sleep(150);
+  return solid();
+}
+
 /** Pickaxe uses a block of the way back up: dig_up's staircase breaks up to three blocks a step. */
 const CLIMB_USES = 3;
 
@@ -573,10 +588,11 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
     try {
       await holdItem(rt, filler.id);
       const r = await rt.body.placeAt(cell, filler.id);
-      return r.placed !== false && !/^(NO_|OUT_|OCCUPIED|CANNOT)/i.test(r.result);
+      if (r.placed === false || NOT_PLACED.test(r.result)) return false;
     } catch {
       return false;
     }
+    return setAndStays(rt, ctx, cell);
   };
 
   let walkerMisses = 0;
@@ -896,8 +912,6 @@ const TUNNEL_FILL_DROP = 3;
 const TUNNEL_DROP_LOOK = 40;
 /** Hurt this many times without a step forward: dig_tunnel stops (something keeps hitting the player in the tunnel). */
 const TUNNEL_HURT_LIMIT = 6;
-/** A click the game did not act on: nothing was placed (a dedicated server gives no read-back, only this). */
-const NOT_PLACED = /^(NO_|OUT_|OCCUPIED|CANNOT|FAIL|PASS)/i;
 
 export interface TunnelOptions {
   direction: "north" | "south" | "east" | "west";
@@ -1010,12 +1024,7 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     } catch {
       return false;
     }
-    // Read it back: on a dedicated server `placed` is null and a click the server refused shows only as the block
-    // missing (the client's predicted block is taken back a tick or two later), so it has to be there and stay.
-    const solid = async () => solidFloor((await rt.body.blocks([cell]))[0]);
-    if (!(await waitFor(ctx, solid, 1000, 50))) return false;
-    await ctx.sleep(150);
-    return solid();
+    return setAndStays(rt, ctx, cell);
   };
 
   /** What a drop under `cell` (its floor missing) ends on: the fall in blocks, or null past TUNNEL_DROP_LOOK; and the block. */

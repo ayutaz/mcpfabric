@@ -1312,6 +1312,33 @@ test("travel_to climbs with dig_up's staircase when pillaring keeps failing", as
   }
 });
 
+test("branch_mine does not walk onto a floor block the dedicated server never set", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    world.lineOfSight = true;
+    world.remote = true;
+    // a short corridor of rock east: the hole, then the iron ore the job is after
+    for (let x = 0; x <= 8; x++) for (let z = -1; z <= 1; z++) for (let y = 50; y <= 60; y++) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 6, y: 57, z: 1 }, "minecraft:iron_ore");
+    for (const y of [56, 57]) world.blocks.delete(`0,${y},0`);
+    Object.assign(world.player, { x: 0.5, y: 56, z: 0.5 });
+    // a hole one block deep in the way east; the click to fill it comes back "Success[...]", placed null, no block
+    world.blocks.delete("3,55,0");
+    world.refusedRemote.add("3,55,0");
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 8, 1);
+    const out = await tool("branch_mine", { ores: ["iron_ore"], count: 1, y: 56, direction: "east", maxSeconds: 30, waitSeconds: 40 });
+    assert.match(out, /a drop under 3 56 0 and nothing to fill it with/, out);
+    // (the walker's own planner, not the fake one, keeps paths for the ore off the hole: only the tunnel's step counts)
+    const into = world.paths.filter((p) => Math.floor(p.x as number) === 3 && p.y === 56 && Math.floor(p.z as number) === 0);
+    assert.deepEqual(into, [], `walked into the hole: ${JSON.stringify(into)}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("branch_mine does not go deep with one pickaxe and no wood for another", async () => {
   const h = setup();
   try {
