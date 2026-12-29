@@ -264,7 +264,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "find_stronghold", "explore_stronghold", "shoot_crystals", "break_cages", "bed_bomb", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "find_stronghold", "explore_stronghold", "find_fortress", "find_warped_forest", "shoot_crystals", "break_cages", "bed_bomb", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */

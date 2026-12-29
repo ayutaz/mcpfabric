@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ARM, openSide, spiralCorner, yawCompass } from "../src/agent/nether.js";
+import { ARM, awaySide, openSide, spiralCorner, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -40,4 +40,10 @@ test("a spawner's yaw reads as a compass direction (yaw 0 is south, 90 west)", (
   assert.equal(yawCompass(-90), "E");
   assert.equal(yawCompass(180), "N");
   assert.equal(yawCompass(-135), "NE");
+});
+
+test("by a spawner the first arm goes away from its blazes", () => {
+  assert.equal(awaySide({ x: 10, y: 60, z: 40 }, { x: 15, y: 58, z: 42 }), 2, "blazes east: west");
+  assert.equal(awaySide({ x: 10, y: 60, z: 40 }, { x: 11, y: 58, z: 50 }), 3, "blazes south: north");
+  assert.equal(awaySide({ x: 0, y: 60, z: 0 }, { x: 0, y: 60, z: -9 }), 1);
 });

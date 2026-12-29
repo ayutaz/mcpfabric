@@ -748,8 +748,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     for (let x = 226; x <= 236; x++) for (let z = 2; z <= 12; z++) world.set({ x, y: 63, z }, "minecraft:warped_nylium");
     // Three endermen on the way, 20 blocks off the first arm's second look.
     for (const [i, x] of [60, 62, 64].entries()) world.mobs.push({ uuid: `e${i}`, type: "minecraft:enderman", x: x + 0.5, y: 64, z: 10.5, health: 40 });
+    // Started by a spawner (a0-pearls begins where blaze_stand ended): blazes west of the start.
+    for (const [i, z] of [-4, 0, 4].entries()) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: -12.5, y: 66, z: z + 0.5, health: 20 });
     let out = await tool("find_warped_forest", { waitSeconds: 50 });
     if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /blazes about \(round -1[23] 66 0\): the first arm goes east, away from them/, out);
+    assert.match(out, /32 blocks away from them first/, out);
     assert.match(out, /\[done\][\s\S]*3 endermen within 24 blocks at [\s\S]*no warped forest in sight yet/, out);
     // Run again: not stopped by the same endermen, on to the forest.
     out = await tool("find_warped_forest", { waitSeconds: 50 });

@@ -35,6 +35,14 @@ const BRICKS = ["minecraft:nether_bricks", "minecraft:nether_brick_fence", "mine
 const WARPED = ["minecraft:warped_nylium", "minecraft:warped_wart_block", "minecraft:warped_stem", "minecraft:warped_fungus", "minecraft:warped_roots"];
 const WARPED_BIOME = /warped_forest$/;
 const KEY = (t: NetherTarget) => `nether_search.${t}`;
+/**
+ * Blazes this close (at least BLAZES_AWAY of them) mean the search starts by a fortress's spawner (a0-pearls begins
+ * where a0-rods' blaze_stand ended): the walk out goes away from them first, and travel is told so (its blaze stops
+ * would hold the player among them). P1 (12-29) was stopped three times in its first five minutes ("9 blazes within
+ * 16 blocks") and the model walked off by hand and burned.
+ */
+const BLAZES_NEAR = 24;
+const BLAZES_AWAY = 2;
 /** Endermen this close (and this near the player's height) stop a warped-forest search: fight them there. */
 const ENDERMEN_NEAR = 24;
 const ENDERMEN_DY = 8;
@@ -89,6 +97,13 @@ export function openSide(chunks: ScanResult["chunks"], at: Pos): number {
   let best = 0;
   for (let i = 1; i < 4; i++) if (score[i]! > score[best]!) best = i;
   return best;
+}
+
+/** The compass direction (index into DIRS) most away from `from` as seen from `at`. */
+export function awaySide(at: Pos, from: Pos): number {
+  const dx = at.x - from.x;
+  const dz = at.z - from.z;
+  return Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? 0 : 2) : dz >= 0 ? 1 : 3;
 }
 
 /** The game's yaw (0 south, 90 west) as a compass name. */
@@ -188,11 +203,20 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     return out;
   };
 
+  /** The middle of the blazes close by when there are BLAZES_AWAY or more (by a spawner), else undefined. */
+  const blazeCrowd = async (): Promise<Pos | undefined> => {
+    const me = await rt.body.self();
+    const blazes = (await rt.body.entities(BLAZES_NEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, me) <= BLAZES_NEAR);
+    if (blazes.length < BLAZES_AWAY) return undefined;
+    const n = blazes.length;
+    return { x: Math.floor(blazes.reduce((t, b) => t + b.x, 0) / n), y: Math.floor(blazes.reduce((t, b) => t + b.y, 0) / n), z: Math.floor(blazes.reduce((t, b) => t + b.z, 0) / n) };
+  };
+
   /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
-  const stepToward = async (to: Pos): Promise<boolean> => {
+  const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
     try {
-      await travel(rt, ctx, to, { reach: 4, minHealth, surface: true });
+      await travel(rt, ctx, to, { reach: 4, minHealth, surface: true, ...(awayFrom ? { awayFrom } : {}) });
       walked += Math.round(horizontalDistance(before, await rt.body.self()));
       return true;
     } catch (err) {
@@ -282,7 +306,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   if (!state || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
     const { scan } = await rt.observe({ radius: 8 });
     const level = Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, here0.y));
-    state = { origin: { ...here0, y: level }, first: openSide(scan.chunks, here0), leg: 0 };
+    const crowd = await blazeCrowd();
+    // By a spawner: the first arm away from its blazes, not into them.
+    const first = crowd ? awaySide(here0, crowd) : openSide(scan.chunks, here0);
+    if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
+    state = { origin: { ...here0, y: level }, first, leg: 0 };
     ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${ARM} blocks more each turn, a look every ${STEP}`);
     save();
   } else {
@@ -363,11 +391,20 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
     await keepLevel();
     const from = await rt.body.self();
-    const d = horizontalDistance(from, corner);
-    const k = Math.min(1, STEP / d);
-    const to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
+    const crowd = await blazeCrowd();
+    let to: Pos;
+    if (crowd && horizontalDistance(crowd, from) < BLAZES_NEAR) {
+      // Out of the blazes' reach first, straight away from them (travel does not stop for them on the way out).
+      const d0 = Math.max(1, horizontalDistance(from, crowd));
+      to = { x: Math.floor(from.x + ((from.x - crowd.x) / d0) * STEP), y: level, z: Math.floor(from.z + ((from.z - crowd.z) / d0) * STEP) };
+      ctx.log(`blazes about (round ${fmtPos(crowd)}): ${STEP} blocks away from them first, to ${fmtPos(to)}`);
+    } else {
+      const d = horizontalDistance(from, corner);
+      const k = Math.min(1, STEP / d);
+      to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
+    }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
-    const moved = await stepToward(to);
+    const moved = await stepToward(to, crowd);
     if (!moved) {
       // Blocked both ways (lava, a drop it cannot fill): give up this arm and go on to the next corner.
       ctx.log(`blocked on the way to ${fmtPos(to)}: on to the next arm`);
