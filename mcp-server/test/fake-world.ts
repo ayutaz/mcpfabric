@@ -409,7 +409,7 @@ export class FakeWorld implements Bridge {
         const kinds: string[] = a.kinds ?? [];
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
-          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.kind === "object" ? undefined : m.health, vx: m.vx, vz: m.vz })),
+          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.kind === "object" ? undefined : m.health, vx: m.vx, vz: m.vz, ...(m.radius !== undefined ? { radius: m.radius } : {}) })),
         ]
           .map((e) => ({ ...e, distance: Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) }))
           .filter((e) => e.distance <= (a.radius ?? 16) && (kinds.length === 0 || kinds.includes(e.kind)))

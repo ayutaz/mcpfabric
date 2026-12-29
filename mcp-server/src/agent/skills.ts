@@ -463,7 +463,9 @@ export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number
 /** The obsidian platform the End portal puts a player on (5x5 at y 48 round 100 0), off the main island. */
 export const END_PLATFORM = { x: 100, y: 48, z: 0 };
 export function onEndPlatform(s: SelfState): boolean {
-  return /the_end$/.test(s.dimension ?? "") && Math.abs(Math.floor(s.x) - END_PLATFORM.x) <= 3 && Math.abs(Math.floor(s.z) - END_PLATFORM.z) <= 3 && Math.abs(s.y - (END_PLATFORM.y + 1)) <= 1.5;
+  // Up to two blocks over its floor: the breath guard stands the player on blocks there (see dodgeBreath).
+  const up = s.y - (END_PLATFORM.y + 1);
+  return /the_end$/.test(s.dimension ?? "") && Math.abs(Math.floor(s.x) - END_PLATFORM.x) <= 3 && Math.abs(Math.floor(s.z) - END_PLATFORM.z) <= 3 && up >= -1.5 && up <= 2.5;
 }
 /** Blocks a bridge from the platform may take before it gives up. */
 const PLATFORM_BRIDGE_MAX = 40;
@@ -499,6 +501,113 @@ function pillarStack(inv: { hotbar: { id: string; count: number }[]; main: { id:
   return [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
 }
 
+/** How far (blocks) the platform's guard looks for the dragon's breath, and the margin round a cloud's radius. */
+const PLATFORM_BREATH_SEEN = 16;
+const PLATFORM_BREATH_EDGE = 0.6;
+/** Feet at most this many blocks over the platform's floor level when going up out of the breath. */
+const PLATFORM_RISE_MAX = 2;
+/** The longest wait for a breath cloud to go from the platform's level before the bridge goes on (a fireball's lasts 30 s). */
+const BREATH_WAIT_MS = 35_000;
+
+/** The clouds of the dragon's breath (area effect clouds) within PLATFORM_BREATH_SEEN of the player. */
+export async function breathClouds(rt: AgentRuntime): Promise<NearbyEntity[]> {
+  return (await rt.body.entities(PLATFORM_BREATH_SEEN, ["object"]).catch(() => [] as NearbyEntity[])).filter((e) => /area_effect_cloud$/.test(e.type));
+}
+
+/**
+ * The cloud that a player with its feet at `p` stands in, if any. A cloud hurts whatever touches its box: `radius`
+ * round its middle and only 0.5 high from its y. So a player (1.8 high) whose feet are a block over the cloud's y is
+ * out of it, where no wall or roof keeps it off: the dragon's fireball puts its cloud at the feet of whoever is within
+ * 4 blocks of where it bursts (DragonFireball.onHit), and the cloud grows from 3 to 7 over its 30 s.
+ */
+export function breathAt(clouds: NearbyEntity[], p: Pos, margin = PLATFORM_BREATH_EDGE): NearbyEntity | undefined {
+  return clouds.find((c) => horizontalDistance(c, p) <= (c.radius ?? 3) + margin && c.y < p.y + 1.8 && c.y + 0.5 > p.y + 0.01);
+}
+
+/** Jump and put a pillar block under the feet: true when the player stands a block higher. */
+async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const me = await rt.body.self();
+  const fy = Math.floor(me.y + 0.01);
+  const cell = { x: Math.floor(me.x), y: fy, z: Math.floor(me.z) };
+  for (let t = 0; t < 3; t++) {
+    ctx.checkpoint();
+    const stack = pillarStack(await rt.body.inventory());
+    if (!stack) return false;
+    await holdItem(rt, stack.id);
+    await rt.body.lookAt({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }).catch(() => undefined);
+    try {
+      await rt.body.setMovement({ jump: true });
+      await ctx.sleep(280);
+    } finally {
+      await rt.body.setMovement({ jump: false }).catch(() => undefined);
+    }
+    await rt.body.placeAt(cell, stack.id).catch(() => undefined);
+    if (await waitFor(ctx, async () => (await rt.body.self()).y >= fy + 0.99, 900, 100)) return true;
+  }
+  return false;
+}
+
+/**
+ * Out of the dragon's breath where the player stands on the End platform or its bridge, if it is in a cloud: back
+ * down off a block put there before when the level under it is clear, else a block up (jump and put one under the
+ * feet), at most PLATFORM_RISE_MAX over the platform's floor. A cloud there takes 4 a second through any armour: D1
+ * (12-29 19:01) died in 5 s inside the half-built wall, and again 4 s after it came back through the portal (the
+ * cloud stands still while nobody is in the End). Logs what it did; true when it moved.
+ */
+async function dodgeBreath(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const clouds = await breathClouds(rt);
+  if (!clouds.length) return false;
+  const me = await rt.body.self();
+  const c = breathAt(clouds, me);
+  if (!c) return false;
+  const fy = Math.floor(me.y + 0.01);
+  const base = END_PLATFORM.y + 1;
+  const what = `in the dragon's breath (a cloud of radius ${(c.radius ?? 3).toFixed(1)} at ${fmtPos(c)}), health ${me.health.toFixed(1)}`;
+  if (fy > base && !breathAt(clouds, { ...me, y: fy - 1 })) {
+    const [under] = await rt.body.blocks([{ x: Math.floor(me.x), y: fy - 1, z: Math.floor(me.z) }]);
+    if (under && PILLAR_BLOCK.test(under.id ?? "") && (await digDownHere(rt, ctx, 1)) > 0) {
+      ctx.log(`${what}: down off the block, out of it`);
+      return true;
+    }
+  }
+  if (fy - base < PLATFORM_RISE_MAX && !breathAt(clouds, { ...me, y: fy + 1 })) {
+    const [head] = await rt.body.blocks([{ x: Math.floor(me.x), y: fy + 2, z: Math.floor(me.z) }]);
+    if (head?.air !== false && (await riseOneBlock(rt, ctx))) {
+      ctx.log(`${what}: a block up, out of it (a cloud is half a block high)`);
+      return true;
+    }
+  }
+  ctx.log(`${what}: could not get out of it (no block up or down that is clear, or no blocks to stand on)`);
+  return false;
+}
+
+/**
+ * Wait, out of the breath, until no cloud lies on the platform's level round `at` (the way out or the bridge), at most
+ * BREATH_WAIT_MS; a new cloud on the player sends it up or down again.
+ */
+async function waitBreathOff(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<void> {
+  const level = { x: at.x, y: END_PLATFORM.y + 1, z: at.z };
+  const first = breathAt(await breathClouds(rt), level, PLATFORM_BREATH_EDGE + 1);
+  if (!first) return;
+  ctx.log(`the dragon's breath lies on the platform's level at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}): waiting out of it for it to go`);
+  ctx.progress("on the End platform, out of the dragon's breath: waiting for it to go");
+  const gone = await waitFor(ctx, async () => {
+    await dodgeBreath(rt, ctx);
+    return !breathAt(await breathClouds(rt), level, PLATFORM_BREATH_EDGE + 1);
+  }, BREATH_WAIT_MS, 250);
+  if (!gone) ctx.log(`the dragon's breath stayed on the platform's level for ${BREATH_WAIT_MS / 1000} s: going on anyway`);
+}
+
+/** The End platform's guard against the dragon's breath, as a job of its own (see watchEndArrival). */
+export async function escapeEndBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const moved = await dodgeBreath(rt, ctx);
+  const me = await rt.body.self();
+  const clear = !breathAt(await breathClouds(rt), me);
+  if (moved && clear) return `got out of the dragon's breath on the End platform: now at ${fmtPos(me)}, health ${me.health.toFixed(1)}. Its cloud lasts up to 30 s; travel_to the island waits for it to go from the platform's level`;
+  if (clear) return `out of the dragon's breath on the End platform at ${fmtPos(me)}`;
+  return `still in the dragon's breath on the End platform at ${fmtPos(me)}, health ${me.health.toFixed(1)} (see the log): get out of it at once — a block up (jump and place one under you) or off the platform's level`;
+}
+
 /**
  * Wall the End's arrival platform in: a block on each of its 16 edge cells, two high when there are blocks to spare,
  * with the player in the 3x3 inside. The dragon's wings fling a player they touch 4 blocks a tick sideways and only
@@ -511,8 +620,13 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
   const s0 = await rt.body.self();
   if (!onEndPlatform(s0)) return `not on the End's arrival platform (at ${fmtPos(s0)}): no wall built`;
   await rt.body.setMovement({ forward: false, back: false, left: false, right: false, jump: false, sprint: false, sneak: true });
+  // Out of the dragon's breath first, in the 3x3 inside: a cloud can lie on the platform as the player comes through
+  // the portal (D1 12-29 19:04 died 4 s after), and the wall cannot keep a fireball's off (see breathAt).
   const me = await rt.body.self();
-  if (Math.abs(me.x - PLATFORM_MIDDLE.x) > 1.2 || Math.abs(me.z - PLATFORM_MIDDLE.z) > 1.2) await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
+  const inside = Math.abs(Math.floor(me.x) - END_PLATFORM.x) <= 1 && Math.abs(Math.floor(me.z) - END_PLATFORM.z) <= 1;
+  const breathNow = breathAt(await breathClouds(rt), me) !== undefined;
+  if ((!inside || !breathNow) && (Math.abs(me.x - PLATFORM_MIDDLE.x) > 1.2 || Math.abs(me.z - PLATFORM_MIDDLE.z) > 1.2)) await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
+  await dodgeBreath(rt, ctx);
   let placed = 0;
   let high = 0;
   for (const y of [END_PLATFORM.y + 1, END_PLATFORM.y + 2]) {
@@ -533,6 +647,8 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
     }
     for (const cell of open) {
       ctx.checkpoint();
+      // A fireball's cloud can come down on the player while the wall goes up (D1 12-29 19:01, at the 17th block).
+      await dodgeBreath(rt, ctx);
       ctx.progress(`walling the End platform in against the dragon's wings: ${placed} blocks`);
       const stack = pillarStack(await rt.body.inventory());
       if (!stack) break;
@@ -546,8 +662,11 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
   }
   // Inside the wall there is no edge to creep to: walk at full speed again (a partial wall keeps sneaking).
   if (high > 0) await rt.body.setMovement({ sneak: false }).catch(() => undefined);
-  if (high === 0) return `walled the End platform in only partly (${placed} blocks placed): the dragon's wings can still fling you off`;
-  return `walled the End platform in, ${high} high (${placed} blocks placed): stand inside while the dragon is about; travel_to the island breaks out on its side and lays the bridge`;
+  await dodgeBreath(rt, ctx);
+  const end = await rt.body.self();
+  const raised = Math.floor(end.y + 0.01) > END_PLATFORM.y + 1 ? ` You stand on a block in the middle, over the dragon's breath (half a block high) that lies on the platform; its cloud lasts up to 30 s.` : "";
+  if (high === 0) return `walled the End platform in only partly (${placed} blocks placed): the dragon's wings can still fling you off.${raised}`;
+  return `walled the End platform in, ${high} high (${placed} blocks placed): stand inside while the dragon is about; travel_to the island breaks out on its side and lays the bridge.${raised}`;
 }
 
 /** Where the dragon is, when it is in sight (192 blocks). */
@@ -580,6 +699,16 @@ async function waitDragonOff(rt: AgentRuntime, ctx: JobContext): Promise<void> {
   }
   try {
     const gone = await waitFor(ctx, async () => {
+      // In the dragon's breath: shield down (the use key would place the block put in hand), out of it, shield up.
+      const me1 = await rt.body.self();
+      if (breathAt(await breathClouds(rt), me1)) {
+        if (raised) await rt.body.stopUsing().catch(() => undefined);
+        await dodgeBreath(rt, ctx);
+        if (raised) {
+          await equipWeapon(rt).catch(() => undefined);
+          await rt.body.startUsing().catch(() => undefined);
+        }
+      }
       const drag = await dragonAt(rt);
       if (!drag) return true;
       if (raised) await rt.body.lookAt({ x: drag.x, y: drag.y, z: drag.z }).catch(() => undefined);
@@ -638,8 +767,11 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
   const exit = [{ ...edge, y: y + 1 }, { ...edge, y: y + 2 }];
   let laid = 0;
   let retreats = 0;
+  let breaths = 0;
   const breakOut = async () => {
     await waitDragonOff(rt, ctx);
+    // Not down into the dragon's breath on the platform's level, on the way to the edge.
+    await waitBreathOff(rt, ctx, { x: (PLATFORM_MIDDLE.x + edge.x + 0.5) / 2, y: y + 1, z: (PLATFORM_MIDDLE.z + edge.z + 0.5) / 2 });
     if (!(await breakWall(rt, ctx, exit))) throw new JobFailure(`could not break out of the wall on the End platform at ${fmtPos(exit[0]!)}: ${laid} laid`);
     await walkOnPlatform(rt, ctx, { x: edge.x + 0.5, y: y + 1, z: edge.z + 0.5 });
   };
@@ -649,6 +781,19 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
   let hp = (await rt.body.self()).health;
   for (let k = 0; k < PLATFORM_BRIDGE_MAX; k++) {
     ctx.checkpoint();
+    // In the dragon's breath on the bridge: a block up out of it, wait for it to go, back down and on. Walking back
+    // inside the wall would keep the player in it (a fireball's cloud lands on the player and grows to 7).
+    const me0 = await rt.body.self();
+    if (breaths < 4 && breathAt(await breathClouds(rt), me0)) {
+      breaths++;
+      const cell = { x: Math.floor(me0.x), y: Math.floor(me0.y + 0.01), z: Math.floor(me0.z) };
+      if (await dodgeBreath(rt, ctx)) {
+        await waitBreathOff(rt, ctx, { x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 });
+        if (Math.floor((await rt.body.self()).y + 0.01) > cell.y) await digDownHere(rt, ctx, Math.floor((await rt.body.self()).y + 0.01) - cell.y);
+        hp = (await rt.body.self()).health;
+        continue;
+      }
+    }
     const now = await vitals(rt, minHealth);
     if (now.health < hp - 0.5 && onEndPlatformOrBridge(now, dx, dz) && retreats < BRIDGE_RETREATS) {
       // Hit on the bridge (the dragon, its breath, an enderman): back inside the wall, close it, wait, go again.
