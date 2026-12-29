@@ -36,13 +36,13 @@ public final class LavaEscape {
 		return best;
 	}
 
-	/** The nearest water cell within {@code radius}, one block up or down from the feet (to put out a fire), or null. */
+	/** The nearest water cell within {@code radius}, two blocks down to one up from the feet (to put out a fire), or null. */
 	public static NavPos water(NavWorld w, NavPos feet, int radius) {
 		NavPos best = null;
 		double bestD = Double.MAX_VALUE;
 		for (int dx = -radius; dx <= radius; dx++) {
 			for (int dz = -radius; dz <= radius; dz++) {
-				for (int dy = -1; dy <= 1; dy++) {
+				for (int dy = -2; dy <= 1; dy++) {
 					NavPos c = feet.offset(dx, dy, dz);
 					double d = dx * dx + dz * dz + dy * dy;
 					if (d >= bestD || w.cell(c).kind() != NavCell.Kind.WATER || !clearLine(w, feet, c)) continue;

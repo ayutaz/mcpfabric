@@ -43,13 +43,17 @@ final class LavaReflex {
 	private static final int REFILL_MAX_TICKS = 30;
 	/** Ticks between searches for the bank (the body moves, lava flows). */
 	private static final int SEARCH_TICKS = 10;
+	/** Out of the lava, ticks it may still walk on toward the bank's centre (off the lava's edge). */
+	private static final int OFF_EDGE_TICKS = 20;
 	private static final double REACH = 4.5;
 
 	private Mode mode = Mode.IDLE;
 	private int ticks;
 	private NavPos target;
 	private BlockPos placedWater;
-	private boolean bucketTried;
+	/** The bucket was tried in the lava / to put the fire out (once each). */
+	private boolean pouredInLava, pouredOnFire;
+	private int outTicks;
 	private int heldSlot = -1;
 	private boolean fwd, jump;
 	private long escapes;
@@ -115,28 +119,53 @@ final class LavaReflex {
 	// --- in the lava ------------------------------------------------------------------------------
 
 	private void tickEscape(Minecraft mc, LocalPlayer p) {
-		if (!p.isInLava()) {
-			afterLava(mc, p);
+		boolean inLava = p.isInLava();
+		if (!inLava) {
+			// Out of the lava: on along to the bank's centre for a moment (it climbed out at the edge, half over
+			// the lava), then on to the fire.
+			if (target == null || ++outTicks > OFF_EDGE_TICKS || flatDistSq(p, target) < 0.12) {
+				afterLava(mc, p);
+				return;
+			}
+			goToward(p, target);
+			jump = p.horizontalCollision;
 			return;
 		}
+		outTicks = 0;
 		if (ticks > ESCAPE_MAX_TICKS) {
 			end(mc, p, target == null ? "no_bank" : "timeout");
 			return;
 		}
 		jump = true; // keeps the head up and climbs a bank
-		if (!bucketTried && waterWorks(mc)) {
-			bucketTried = true;
-			if (pourWater(mc, p)) return; // the water takes the lava's place: the next tick is out of it
+		// Lava only round the feet (a layer of it, the edge of a pool): water poured there takes its place and
+		// puts the fire out at once. With lava over the head as well it would not get the player out.
+		if (!pouredInLava && waterWorks(mc) && onlyAtFeet(mc, p)) {
+			pouredInLava = true;
+			if (pourWater(mc, p)) return;
 		}
 		if (target == null || ticks % SEARCH_TICKS == 0) {
 			NavPos t = LavaEscape.shore(new LevelNavWorld(mc.level, p), feet(p), RADIUS);
 			if (t != null) target = t;
 		}
-		if (target == null) return;
-		double dx = target.x() + 0.5 - p.getX();
-		double dz = target.z() + 0.5 - p.getZ();
-		if (dx * dx + dz * dz < 0.04) return;
-		BotController.face(p, dx, dz);
+		if (target == null || flatDistSq(p, target) < 0.04) return;
+		goToward(p, target);
+	}
+
+	/** One layer of lava, in the feet's cell, on a solid block, with the head out of it: water poured there replaces it. */
+	private static boolean onlyAtFeet(Minecraft mc, LocalPlayer p) {
+		BlockPos f = BlockPos.containing(p.getX(), p.getY() + 0.01, p.getZ());
+		return mc.level.getFluidState(f).is(FluidTags.LAVA) && !mc.level.getFluidState(f.above()).is(FluidTags.LAVA)
+				&& !mc.level.getFluidState(f.below()).is(FluidTags.LAVA) && !mc.level.getBlockState(f.below()).getCollisionShape(mc.level, f.below()).isEmpty();
+	}
+
+	private static double flatDistSq(LocalPlayer p, NavPos c) {
+		double dx = c.x() + 0.5 - p.getX();
+		double dz = c.z() + 0.5 - p.getZ();
+		return dx * dx + dz * dz;
+	}
+
+	private void goToward(LocalPlayer p, NavPos c) {
+		BotController.face(p, c.x() + 0.5 - p.getX(), c.z() + 0.5 - p.getZ());
 		p.setXRot(0.0F);
 		fwd = true;
 	}
@@ -182,8 +211,11 @@ final class LavaReflex {
 			return;
 		}
 		if (p.isInWater()) return; // the fire goes out next tick
-		if (!bucketTried && p.onGround()) {
-			bucketTried = true;
+		// Standing on the bank: water poured at the feet puts the fire out (it would burn for up to 15 s more),
+		// and is taken back once it is out.
+		if (!pouredOnFire && placedWater == null && hasWaterBucket(p)) {
+			if (!p.onGround()) return; // still climbing out: pour once it stands
+			pouredOnFire = true;
 			if (pourWater(mc, p)) return;
 		}
 		NavPos w = LavaEscape.water(new LevelNavWorld(mc.level, p), feet(p), WATER_RADIUS);
@@ -191,11 +223,7 @@ final class LavaReflex {
 			end(mc, p, "no_water");
 			return;
 		}
-		double dx = w.x() + 0.5 - p.getX();
-		double dz = w.z() + 0.5 - p.getZ();
-		BotController.face(p, dx, dz);
-		p.setXRot(0.0F);
-		fwd = true;
+		goToward(p, w);
 		jump = p.horizontalCollision;
 	}
 
@@ -238,10 +266,11 @@ final class LavaReflex {
 		if (p.isOnFire()) return; // stand in the water until the fire is out
 		FluidState f = mc.level.getFluidState(at);
 		Vec3 centre = Vec3.atCenterOf(at);
-		if (!f.is(FluidTags.WATER) || !f.isSource() || touchesLava(mc, at) || p.getEyePosition().distanceTo(centre) > REACH) {
+		if (!f.is(FluidTags.WATER) || !f.isSource() || p.getEyePosition().distanceTo(centre) > REACH) {
 			end(mc, p, "left_water");
 			return;
 		}
+		if (touchesLava(mc, at)) return; // the water turns the lava beside it to stone in a tick or two
 		int slot = hotbarSlot(p, Items.BUCKET);
 		if (slot < 0) {
 			end(mc, p, "left_water");
@@ -253,14 +282,17 @@ final class LavaReflex {
 		end(mc, p, taken ? "refilled" : "left_water");
 	}
 
+	/** Lava beside the water (it flows into the cell once the water is taken). */
 	private static boolean touchesLava(Minecraft mc, BlockPos at) {
 		for (Direction d : Direction.values()) {
-			if (mc.level.getFluidState(at.relative(d)).is(FluidTags.LAVA)) return true;
+			if (d != Direction.DOWN && mc.level.getFluidState(at.relative(d)).is(FluidTags.LAVA)) return true;
 		}
-		for (int dx = -1; dx <= 1; dx += 2) {
-			for (int dz = -1; dz <= 1; dz += 2) {
-				if (mc.level.getFluidState(at.offset(dx, 0, dz)).is(FluidTags.LAVA)) return true;
-			}
+		return false;
+	}
+
+	private static boolean hasWaterBucket(LocalPlayer p) {
+		for (int slot = 0; slot < 36; slot++) {
+			if (p.getInventory().getItem(slot).is(Items.WATER_BUCKET)) return true;
 		}
 		return false;
 	}
@@ -290,7 +322,9 @@ final class LavaReflex {
 		ticks = 0;
 		target = null;
 		placedWater = null;
-		bucketTried = false;
+		pouredInLava = false;
+		pouredOnFire = false;
+		outTicks = 0;
 		heldSlot = -1;
 		escapes++;
 		emit(p, "start", null);
