@@ -7,7 +7,7 @@
  * the spawners' bearings in the rendered chunks (the debug screen's pie, which human speedrunners read for the
  * fortress), the blocks the line-of-sight scan shows (nether bricks, warped nylium), and the biome of the chunk the
  * player stands in (the debug screen shows it). Never the biome of chunks farther off (team-lead 12-29: the map knows
- * those without a look, and a3 is to be "no hints"; the map's floor heights only pick the first arm's way). Where it
+ * those without a look, and a3 is to be "no hints"; nor the map's floor heights). Where it
  * sees nothing it walks a square spiral out from where it started (the portal), arms of
  * ARM blocks more each turn, looking again every STEP blocks: the bearings and the biomes reach about 128 blocks
  * (render distance 8), so the arms leave no gap. It keeps to the height it started at (within LEVEL_MIN-LEVEL_MAX,
@@ -16,7 +16,7 @@
  * goes on with the arm it was on.
  */
 import { pillarBlocksAtHand } from "./blaze.js";
-import type { NearbyEntity, ScanResult } from "./body.js";
+import type { NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
 import { digTunnel } from "./mine.js";
@@ -52,6 +52,11 @@ export type NetherTarget = "fortress" | "warped_forest";
 
 /** Blocks more on each pair of arms of the spiral (the bearings and the biomes reach about 128). */
 export const ARM = 160;
+/**
+ * The forest search's arms: closer, as it goes by what is in sight only (P7 to P9 12-29 with ARM: forests 250 to 300
+ * blocks off between the arms went unseen; team-lead chose 96).
+ */
+export const FOREST_ARM = 96;
 /** Blocks walked between two looks. */
 export const STEP = 32;
 /** The height kept: over the lava sea (y 31), where travel_to finds routes, and under the bedrock roof. */
@@ -110,27 +115,6 @@ export function spiralCorner(origin: Pos, first: number, leg: number, arm = ARM)
     z += d.z * len;
   }
   return { x, y: origin.y, z };
-}
-
-/**
- * The first arm: toward the side with the most chunks whose floor lies near the player's height (open ground at this
- * level walks fast; netherrack is dug a block at a time). East when no side has more.
- */
-export function openSide(chunks: ScanResult["chunks"], at: Pos): number {
-  const score = [0, 0, 0, 0];
-  const pcx = Math.floor(at.x / 16);
-  const pcz = Math.floor(at.z / 16);
-  for (const c of chunks) {
-    if (c.y === undefined || Math.abs(c.y - at.y) > 12) continue;
-    const dx = c.cx - pcx;
-    const dz = c.cz - pcz;
-    if (dx === 0 && dz === 0) continue;
-    if (Math.abs(dx) >= Math.abs(dz)) score[dx > 0 ? 0 : 2]! += 1;
-    if (Math.abs(dz) >= Math.abs(dx)) score[dz > 0 ? 1 : 3]! += 1;
-  }
-  let best = 0;
-  for (let i = 1; i < 4; i++) if (score[i]! > score[best]!) best = i;
-  return best;
 }
 
 /** The compass direction (index into DIRS) most away from `from` as seen from `at`. */
@@ -267,6 +251,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   const minHealth = opts.minHealth ?? 10;
   const target = opts.target;
   const fortress = target === "fortress";
+  const arm = fortress ? ARM : FOREST_ARM;
   const stopForEndermen = fortress ? 0 : (opts.stopForEndermen ?? 3);
   const guard = new Guard(rt, ctx);
   const world = await rt.world();
@@ -560,14 +545,14 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   // toward that arm's far corner.
   const offTrack = !!state && horizontalDistance(state.last ?? state.origin, here0) > 2 * STEP;
   if (!state || offTrack || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
-    const { scan } = await rt.observe({ radius: 8 });
     const level = Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, here0.y));
     const crowd = await blazeCrowd();
     // By a spawner: the first arm away from its blazes, not into them.
-    const first = crowd ? awaySide(here0, crowd) : openSide(scan.chunks, here0);
+    // Not by the map's floor heights (team-lead 12-29: terrain known through walls): east, or away from blazes.
+    const first = crowd ? awaySide(here0, crowd) : 0;
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
     state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable };
-    ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${ARM} blocks more each turn, a look every ${STEP}`);
+    ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${arm} blocks more each turn, a look every ${STEP}`);
     save();
   } else {
     ctx.log(`going on with the search from ${fmtPos(state.origin)}, arm ${state.leg + 1} (${DIRS[(state.first + state.leg) % 4]!.name})`);
@@ -643,11 +628,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       save();
       throw new JobFailure(`time limit reached, no ${fortress ? "fortress" : "warped forest"} seen yet: ${tally()}; on arm ${state.leg + 1} of the spiral from ${fmtPos(state.origin)}. Run ${fortress ? "find_fortress" : "find_warped_forest"} again: it goes on from there.${endermenNote()}`);
     }
-    let corner = spiralCorner(state.origin, state.first, state.leg);
+    let corner = spiralCorner(state.origin, state.first, state.leg, arm);
     if (horizontalDistance(me, corner) <= 8) {
       state.leg++;
       save();
-      corner = spiralCorner(state.origin, state.first, state.leg);
+      corner = spiralCorner(state.origin, state.first, state.leg, arm);
       ctx.log(`arm ${state.leg + 1}: ${DIRS[(state.first + state.leg) % 4]!.name} to ${corner.x} ${corner.z}`);
     }
     if (horizontalDistance(state.origin, corner) > maxDistance * Math.SQRT2 && horizontalDistance(state.origin, me) < maxDistance / 2) {

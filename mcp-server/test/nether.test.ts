@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, awaySide, openSide, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, awaySide, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -19,20 +19,6 @@ test("the search spiral turns clockwise with arms one ARM longer every two turns
   const n = [0, 1, 2].map((i) => spiralCorner(o, 3, i));
   assert.deepEqual(n.map((c) => [c.x - o.x, c.z - o.z]), [[0, -ARM], [ARM, -ARM], [ARM, ARM]]);
   assert.ok(corners.every((c) => c.y === 64));
-});
-
-test("the first arm goes where the floor lies at the player's height", () => {
-  const at = { x: 8, y: 64, z: 8 };
-  const chunks = [
-    // west: open at this height
-    { cx: -1, cz: 0, y: 64 }, { cx: -2, cz: 0, y: 66 }, { cx: -3, cz: 1, y: 60 },
-    // east: the floor far below (a drop) or none found
-    { cx: 1, cz: 0, y: 35 }, { cx: 2, cz: 0 }, { cx: 3, cz: 0, y: 90 },
-    // north: one
-    { cx: 0, cz: -2, y: 64 },
-  ];
-  assert.equal(openSide(chunks, at), 2);
-  assert.equal(openSide([], at), 0, "east when nothing tells");
 });
 
 test("a spawner's yaw reads as a compass direction (yaw 0 is south, 90 west)", () => {

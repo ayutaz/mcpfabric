@@ -163,8 +163,9 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
 - **find_fortress** / **find_warped_forest**: in the Nether, with nothing told about where the fortress or the warped
   forest is. Each look reads the spawners' bearings in the rendered chunks (the fortress), blazes, the blocks the
   line-of-sight scan shows (nether bricks; warped nylium, stems, wart blocks) and the biome of the chunk the player
-  stands in (the debug screen's; never the biome of chunks farther off). Seeing none, it walks a square spiral out from where it started (arms 160 blocks longer each turn, a look
-  every 32), at the height it started (45-85, over the lava sea), with travel and, where that finds no way, a straight
+  stands in (the debug screen's; never the biome of chunks farther off). Seeing none, it walks a square spiral out from where it started, first east (or away from blazes;
+  never by the map's floor heights), arms 160 blocks longer each turn for the fortress and 96 for the forest, a look
+  every 32, at the height it started (45-85, over the lava sea), with travel and, where that finds no way, a straight
   tunnel that stops before lava, water and drops. find_fortress ends at a spawner's bearing or a blaze (blaze_stand
   takes it from there) or at the fortress's bricks; find_warped_forest ends on open warped nylium, or where endermen
   are close by on the way. The spiral is kept in `agent.db`: a second run goes on with the arm it was on.
