@@ -504,11 +504,13 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
     ctx.log(`the nearest spawner is at about ${best.x} ${best.z} (${best.distance} blocks off; bearings from ${views.length} spots agree): walking toward it`);
     ctx.progress(`toward the spawner at about ${best.x} ${best.z}`);
-    if (horizontalDistance(me, guess) > 16) {
+    // Right up under it, as a2's hint took C1 (its pocket 1 block off the spawner killed 4 blazes in 154 s): F2 to F4
+    // stopped 10 to 14 blocks off and their pockets, 4 to 9 blocks off it, got few blazes and no rod in 10 minutes.
+    if (horizontalDistance(me, guess) > 4) {
       try {
-        await travel(rt, ctx, guess, { reach: 14, minHealth, surface: true });
+        await travel(rt, ctx, guess, { reach: 3, minHealth, surface: true });
       } catch (err) {
-        if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !BLAZE_CROWD_STOP.test(err.message))) throw err;
         ctx.log(`could not walk all the way: ${err.message.slice(0, 100)}`);
       }
     }
