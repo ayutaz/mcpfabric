@@ -179,7 +179,8 @@ function breathWorld() {
   const p = world.player;
   world.gravity = true;
   let airborne: number | undefined;
-  const state = { dead: false, lowest: 20, fadeAfter: 8, order: [] as string[] };
+  // hurtOnPoll: each nav.status poll of a walk in a cloud costs 4 too (a walk of a block takes about a second).
+  const state = { dead: false, lowest: 20, fadeAfter: 8, order: [] as string[], hurtOnPoll: false };
   let overLooks = 0;
   const inCloud = () => world.mobs.some((m) => /area_effect_cloud$/.test(m.type) && Math.hypot(m.x - p.x, m.z - p.z) <= (m.radius ?? 3) + 0.3 && m.y < p.y + 1.8 && m.y + 0.5 > p.y);
   const hurt = () => {
@@ -205,6 +206,7 @@ function breathWorld() {
       p.y = Math.floor(p.y + 0.01) + 1;
       return { started: true, pathLength: 1 };
     }
+    if (method === "nav.status" && state.hurtOnPoll) hurt();
     if (method === "interact.placeAt") {
       hurt();
       const at = params as { x?: number; y?: number; z?: number };
@@ -391,6 +393,70 @@ test("hurt while walling with no cloud in sight, the player goes a block up firs
     assert.deepEqual(state.order.filter((o) => o.startsWith("pillar")), ["pillar 100,50,0"], "one block up, after the third block");
     assert.equal(state.order.indexOf("pillar 100,50,0"), 3, state.order.slice(0, 5).join(" "));
     for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("a cloud coming down on the player as it walks onto the bridge stops the walk, and it goes a block up there", async () => {
+  // Practice (12-29): a cloud at the feet on the bridge, two hits pushed the player along it and off its end before
+  // the next look for the breath, which came only after the walk onto the next block.
+  const { world, rt, state } = breathWorld();
+  world.player.dimension = "minecraft:the_end";
+  Object.assign(world.player, { x: 100.5, y: 49, z: 0.5 });
+  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 0);
+  world.noPath = (p, t) => p.x > 93 && Math.hypot(t.x - p.x, t.z - p.z) > 2;
+  state.hurtOnPoll = true;
+  let dropped = false;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    // Walks take three polls; the cloud comes down as the player sets off onto the bridge's second block.
+    if (method === "nav.pathTo" && Number(params.x) === 96.5 && Number(params.y) === 49 && !dropped) {
+      dropped = true;
+      world.navPolls = 3;
+      world.mobs.push(cloudAt(97.5, 49, 0.5));
+    }
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 40_000);
+    const log = j.log.join("\n");
+    assert.ok(dropped, log);
+    assert.ok(!state.dead, `died in the breath\n${log}`);
+    assert.match(log, /in the dragon's breath \(a cloud of radius 3\.0 at 98 49 1\), health 1[26]\.0: a block up, out of it/, log);
+    assert.ok(state.lowest >= 16, `at most one hit (lowest ${state.lowest})\n${log}`);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("the bridge goes on when the eat reflex takes food in hand between holding a block and placing it", async () => {
+  // Practice (12-29): hurt on the bridge, the client's eat reflex took food in hand, and travel stopped on "The main
+  // hand holds no block" with three blocks laid.
+  const { world, rt } = endWorld();
+  world.player.dimension = "minecraft:the_end";
+  Object.assign(world.player, { x: 100.5, y: 49, z: 0.5 });
+  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 0);
+  world.noPath = (p, t) => p.x > 93 && Math.hypot(t.x - p.x, t.z - p.z) > 2;
+  let refused = 0;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "interact.placeAt" && params.x === 95 && params.y === 48 && refused === 0) {
+      refused++;
+      throw new Error("The main hand holds no block; select the item for minecraft:cobblestone first.");
+    }
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id);
+    const log = j.log.join("\n");
+    assert.equal(refused, 1, log);
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /bridged 5 blocks from the End platform: island ground at 92 48 0/, log);
   } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();

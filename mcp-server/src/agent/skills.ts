@@ -492,6 +492,25 @@ function platformRing(y: number): Pos[] {
 /** The platform's middle, where the player stands inside the wall. */
 const PLATFORM_MIDDLE = { x: END_PLATFORM.x + 0.5, y: END_PLATFORM.y + 1, z: END_PLATFORM.z + 0.5 };
 
+/** walkOnPlatform that stops at once when the dragon's breath is at the feet: true then. */
+async function walkWatchingBreath(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<boolean> {
+  if (breathAt(await breathClouds(rt), await rt.body.self())) return true;
+  await rt.body.pathTo(to, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < 10_000) {
+      ctx.checkpoint();
+      const [st, me, clouds] = await Promise.all([rt.body.navStatus(), rt.body.self(), breathClouds(rt)]);
+      if (breathAt(clouds, me)) return true;
+      if (!st.active) return false;
+      await ctx.sleep(100);
+    }
+    return false;
+  } finally {
+    await rt.body.navStop().catch(() => undefined);
+  }
+}
+
 async function walkOnPlatform(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<void> {
   await rt.body.pathTo(to, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
   await waitNavigation(rt, ctx, 10_000);
@@ -521,6 +540,22 @@ async function pillarInHand(rt: AgentRuntime): Promise<string | undefined> {
   const now = await rt.body.inventory();
   const inHand = now.hotbar.find((b) => b.slot === now.selectedSlot);
   return inHand && PILLAR_BLOCK.test(inHand.id) ? inHand.id : undefined;
+}
+
+/**
+ * Put a pillar block at `cell`, taken in hand first, and again after the client's eat reflex has eaten: hurt to 14 it
+ * takes food in hand between the two calls, and the bridge stopped on "The main hand holds no block" (practice 12-29).
+ */
+async function placePillar(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<{ result: string; reachable?: string[]; block?: string }> {
+  let r: { result: string; reachable?: string[]; block?: string } = { result: "no pillar blocks" };
+  for (let k = 0; k < 3; k++) {
+    const block = await pillarInHand(rt);
+    if (!block) return { result: "no pillar blocks" };
+    r = { ...(await rt.body.placeAt(cell, block).catch((err: Error) => ({ result: err.message }))), block };
+    if (!/main hand holds no block/i.test(r.result)) return r;
+    await waitFor(ctx, async () => !(await rt.body.self()).reflex?.startsWith("survival_eat"), 3000, 100);
+  }
+  return r;
 }
 
 /** How far (blocks) the platform's guard looks for the dragon's breath, and the margin round a cloud's radius. */
@@ -590,6 +625,7 @@ async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
           why = st.state;
           break;
         }
+        why = `still going, ${st.state}${st.move ? ` ${st.move}` : ""}${st.remainingNodes !== undefined ? ` ${st.remainingNodes} nodes` : ""}`;
         await ctx.sleep(50);
       }
     } catch (err) {
@@ -847,11 +883,10 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
         }
         hp = (await rt.body.self()).health;
         ctx.progress(`walling the End platform in against the dragon's wings: ${placed} blocks`);
-        const block = await pillarInHand(rt);
-        if (!block) break;
-        const r: { result: string; reachable?: string[] } = await rt.body.placeAt(cell, block).catch((err: Error) => ({ result: err.message }));
+        const r = await placePillar(rt, ctx, cell);
+        if (!r.block) break;
         if ((await rt.body.blocks([cell]))[0]?.air === false) placed++;
-        else missed.push(`${fmtPos(cell)} ${r.result.slice(0, 30)}${r.reachable?.length ? ` (${shortId(block)} in hand, could place ${r.reachable.slice(0, 2).join(", ")})` : ""}`);
+        else missed.push(`${fmtPos(cell)} ${r.result.slice(0, 30)}${r.reachable?.length ? ` (${shortId(r.block)} in hand, could place ${r.reachable.slice(0, 2).join(", ")})` : ""}`);
       }
       const after = await rt.body.blocks(ring);
       if (after.every((b) => b.air === false)) high++;
@@ -1041,17 +1076,17 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
       return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform: island ground at ${fmtPos(next)}`;
     }
     if (floor.air !== false) {
-      const block = await pillarInHand(rt);
-      if (!block) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
       ctx.progress(`bridging from the End platform: ${laid} blocks`);
-      const res = await rt.body.placeAt(next, block).catch((err: Error) => ({ result: err.message, placed: false }));
+      const res = await placePillar(rt, ctx, next);
+      if (!res.block) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
       if (!/^success/i.test(res.result) && (await rt.body.blocks([next]))[0]?.air !== false) {
         throw new JobFailure(`could not lay the bridge from the End platform at ${fmtPos(next)} (${res.result}): ${laid} laid`);
       }
       laid++;
     }
-    // Onto the block just laid, or one an earlier bridge left.
-    await walkOnPlatform(rt, ctx, { x: next.x + 0.5, y: y + 1, z: next.z + 0.5 });
+    // Onto the block just laid, or one an earlier bridge left, looking for the breath on the way: a hit's knock-back
+    // pushes along the bridge, and in practice (12-29) two hits before the next look took the player off its end.
+    if (await walkWatchingBreath(rt, ctx, { x: next.x + 0.5, y: y + 1, z: next.z + 0.5 })) continue;
     const me = await rt.body.self();
     if (Math.hypot(me.x - next.x - 0.5, me.z - next.z - 0.5) > 0.85 || Math.floor(me.y) !== y + 1) {
       throw new JobFailure(`not on the bridge from the End platform at ${fmtPos(next)} (at ${fmtPos(me)}): ${laid} laid`);
