@@ -388,6 +388,12 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     if (first.yaws.length === 1) {
       return `a spawner in the rendered chunks ${first.vertical === "level" ? "" : `${first.vertical} you `}at yaw ${first.yaw} (${yawCompass(first.yaw)}) from ${fmtPos(start)}: the fortress is near. Run blaze_stand now: it walks toward the spawner by its bearing and fights the blazes from a pocket beside it. ${tally()}.`;
     }
+    // Among the blazes already (by a spawner the walls hide from sight): no walking about to look, blaze_stand from
+    // here (F1 12-29: a find_fortress run from the stand by the cage walked into 12 blazes and was stopped).
+    const crowd = await blazeCrowd();
+    if (crowd) {
+      return `blazes about you (round ${fmtPos(crowd)}) and ${first.yaws.length} spawners' bearings (${list}) from ${fmtPos(start)}: you are by a spawner. Run blaze_stand now (it finds the spawner, or walls you in open toward the blazes). ${tally()}.`;
+    }
     ctx.log(`${first.yaws.length} spawners' bearings from ${fmtPos(start)}: ${list}; looking from two spots to the side to tell the nearest`);
     const views: BearingView[] = [{ at: start, yaws: first.yaws }];
     for (const axis of [{ x: 1, z: 0 }, { x: 0, z: 1 }]) {
