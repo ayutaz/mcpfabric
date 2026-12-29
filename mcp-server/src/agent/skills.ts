@@ -461,52 +461,203 @@ export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number
 }
 
 /** The obsidian platform the End portal puts a player on (5x5 at y 48 round 100 0), off the main island. */
-const END_PLATFORM = { x: 100, y: 48, z: 0 };
-function onEndPlatform(s: SelfState): boolean {
+export const END_PLATFORM = { x: 100, y: 48, z: 0 };
+export function onEndPlatform(s: SelfState): boolean {
   return /the_end$/.test(s.dimension ?? "") && Math.abs(Math.floor(s.x) - END_PLATFORM.x) <= 3 && Math.abs(Math.floor(s.z) - END_PLATFORM.z) <= 3 && Math.abs(s.y - (END_PLATFORM.y + 1)) <= 1.5;
 }
 /** Blocks a bridge from the platform may take before it gives up. */
 const PLATFORM_BRIDGE_MAX = 40;
+/** Blocks kept back for the bridge when the platform's wall is built two high (the island is 7 off on our seed). */
+const PLATFORM_BRIDGE_RESERVE = 16;
+/** The dragon closer than this (blocks, level) keeps the player inside the platform's wall. */
+const DRAGON_NEAR = 40;
+/** The longest wait inside the wall for the dragon to fly off, before the bridge goes on anyway. */
+const DRAGON_WAIT_MS = 45_000;
+/** Times a hit on the bridge sends the player back inside the wall. */
+const BRIDGE_RETREATS = 2;
+
+/** The cells on the platform's edge at height y (16), where its wall stands; the 3x3 inside is left free. */
+function platformRing(y: number): Pos[] {
+  const cells: Pos[] = [];
+  for (let x = END_PLATFORM.x - 2; x <= END_PLATFORM.x + 2; x++) {
+    for (let z = END_PLATFORM.z - 2; z <= END_PLATFORM.z + 2; z++) {
+      if (Math.abs(x - END_PLATFORM.x) === 2 || Math.abs(z - END_PLATFORM.z) === 2) cells.push({ x, y, z });
+    }
+  }
+  return cells;
+}
+
+/** The platform's middle, where the player stands inside the wall. */
+const PLATFORM_MIDDLE = { x: END_PLATFORM.x + 0.5, y: END_PLATFORM.y + 1, z: END_PLATFORM.z + 0.5 };
+
+async function walkOnPlatform(rt: AgentRuntime, ctx: JobContext, to: Pos): Promise<void> {
+  await rt.body.pathTo(to, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+  await waitNavigation(rt, ctx, 10_000);
+}
+
+function pillarStack(inv: { hotbar: { id: string; count: number }[]; main: { id: string; count: number }[] }): { id: string; count: number } | undefined {
+  return [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
+}
+
+/**
+ * Wall the End's arrival platform in: a block on each of its 16 edge cells, two high when there are blocks to spare,
+ * with the player in the 3x3 inside. The dragon's wings fling a player they touch 4 blocks a tick sideways and only
+ * 0.2 up: a wall of one block stops that (a step up is 0.6), where sneaking does not (the fling is upward, and the edge
+ * holds back only a sneaking player moving down or level). C1 (12-29) went over the edge twice in two minutes that way,
+ * once waiting on the open platform with no tool running, and A1 (12-26) seven times. The portal clears the platform
+ * (and the wall) each time a player arrives, so this runs after every arrival. Sneaks while it builds.
+ */
+export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const s0 = await rt.body.self();
+  if (!onEndPlatform(s0)) return `not on the End's arrival platform (at ${fmtPos(s0)}): no wall built`;
+  await rt.body.setMovement({ forward: false, back: false, left: false, right: false, jump: false, sprint: false, sneak: true });
+  const me = await rt.body.self();
+  if (Math.abs(me.x - PLATFORM_MIDDLE.x) > 1.2 || Math.abs(me.z - PLATFORM_MIDDLE.z) > 1.2) await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
+  let placed = 0;
+  let high = 0;
+  for (const y of [END_PLATFORM.y + 1, END_PLATFORM.y + 2]) {
+    ctx.checkpoint();
+    const ring = platformRing(y);
+    const probes = await rt.body.blocks(ring);
+    const open = ring.filter((_, i) => probes[i]?.loaded && probes[i]?.air !== false);
+    const inv = await rt.body.inventory();
+    const have = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).reduce((n, b) => n + b.count, 0);
+    // The second row only with blocks to spare for the bridge.
+    if (y > END_PLATFORM.y + 1 && have - open.length < PLATFORM_BRIDGE_RESERVE) break;
+    if (open.length > 0 && have === 0) {
+      if (y === END_PLATFORM.y + 1) return `no blocks to wall the End platform in (cobblestone, dirt...): ${placed} placed`;
+      break;
+    }
+    for (const cell of open) {
+      ctx.checkpoint();
+      ctx.progress(`walling the End platform in against the dragon's wings: ${placed} blocks`);
+      const stack = pillarStack(await rt.body.inventory());
+      if (!stack) break;
+      await holdItem(rt, stack.id);
+      await rt.body.placeAt(cell, stack.id).catch(() => undefined);
+      if ((await rt.body.blocks([cell]))[0]?.air === false) placed++;
+    }
+    const after = await rt.body.blocks(ring);
+    if (after.every((b) => b.air === false)) high++;
+    else break;
+  }
+  // Inside the wall there is no edge to creep to: walk at full speed again (a partial wall keeps sneaking).
+  if (high > 0) await rt.body.setMovement({ sneak: false }).catch(() => undefined);
+  if (high === 0) return `walled the End platform in only partly (${placed} blocks placed): the dragon's wings can still fling you off`;
+  return `walled the End platform in, ${high} high (${placed} blocks placed): stand inside while the dragon is about; travel_to the island breaks out on its side and lays the bridge`;
+}
+
+/** The dragon's level distance from `p`, when it is in sight (192 blocks), else undefined. */
+async function dragonDistance(rt: AgentRuntime, p: Pos): Promise<number | undefined> {
+  const drag = (await rt.body.entities(192, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+  return drag ? horizontalDistance(drag, p) : undefined;
+}
+
+/** Inside the wall: wait while the dragon is within DRAGON_NEAR, at most DRAGON_WAIT_MS. */
+async function waitDragonOff(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+  const me = await rt.body.self();
+  const first = await dragonDistance(rt, me);
+  if (first === undefined || first >= DRAGON_NEAR) return;
+  ctx.log(`the dragon is ${Math.round(first)} blocks off: waiting inside the wall for it to fly off`);
+  ctx.progress(`inside the wall on the End platform: the dragon is ${Math.round(first)} blocks off`);
+  const gone = await waitFor(ctx, async () => ((await dragonDistance(rt, me)) ?? Infinity) >= DRAGON_NEAR, DRAGON_WAIT_MS, 500);
+  if (!gone) ctx.log(`the dragon stayed within ${DRAGON_NEAR} blocks for ${DRAGON_WAIT_MS / 1000} s: bridging on anyway`);
+}
+
+/** Break the wall's blocks at `cells` (top first), with the best tool; true when every one is air. */
+async function breakWall(rt: AgentRuntime, ctx: JobContext, cells: Pos[]): Promise<boolean> {
+  for (const cell of [...cells].sort((a, b) => b.y - a.y)) {
+    ctx.checkpoint();
+    const [b] = await rt.body.blocks([cell], { tool: true });
+    if (!b || b.air !== false) continue;
+    if (b.bestSlot !== undefined) await rt.body.selectHotbar(b.bestSlot).catch(() => undefined);
+    await rt.body.lookAt(centerOf(cell)).catch(() => undefined);
+    await rt.body.breakBlock(cell).catch(() => undefined);
+    const gone = await waitFor(ctx, async () => (await rt.body.blocks([cell]))[0]?.air !== false, Math.min(30_000, 3000 + (b.hardness ?? 1) * 6000));
+    if (!gone) {
+      await rt.body.stopBreaking().catch(() => undefined);
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * From the End's arrival platform, lay pillar blocks at the platform's level toward the island's middle (0 0) and walk
  * out on them, until the next block is island already or the way ahead is a wall of it. Walking off the platform
- * by hand is a fall into the void.
+ * by hand is a fall into the void. The platform is walled in first (see wallEndPlatform), and the player waits inside
+ * while the dragon is near; then it breaks out on the island's side and bridges sneaking, walking on over what an
+ * earlier bridge left. A hit on the way sends it back inside the wall to wait again.
  */
 async function bridgeToIsland(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<string> {
+  try {
+    return await bridgeFromPlatform(rt, ctx, minHealth);
+  } catch (err) {
+    // Stopped on the bridge: keep sneaking there (it stops a walk at the edge); inside the wall, walk normally again.
+    const me = await rt.body.self().catch(() => undefined);
+    if (me && onEndPlatform(me)) await rt.body.setMovement({ sneak: false }).catch(() => undefined);
+    else if (err instanceof JobFailure) err.message += " (still sneaking on the bridge: set_movement sneak false once off it)";
+    throw err;
+  }
+}
+
+async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<string> {
   const s0 = await rt.body.self();
   const [dx, dz] = Math.abs(s0.x) >= Math.abs(s0.z) ? [s0.x > 0 ? -1 : 1, 0] : [0, s0.z > 0 ? -1 : 1];
   const y = END_PLATFORM.y;
-  // The platform's edge on that side, in line with where the player stands.
-  let at = { x: dx ? END_PLATFORM.x + dx * 2 : Math.floor(s0.x), y, z: dz ? END_PLATFORM.z + dz * 2 : Math.floor(s0.z) };
-  await rt.body.pathTo({ x: at.x + 0.5, y: y + 1, z: at.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
-  await waitNavigation(rt, ctx, 10_000);
+  ctx.log(await wallEndPlatform(rt, ctx));
+  // The platform's edge on that side, in its middle row; the wall over it is the way out.
+  const edge = { x: END_PLATFORM.x + dx * 2, y, z: END_PLATFORM.z + dz * 2 };
+  const exit = [{ ...edge, y: y + 1 }, { ...edge, y: y + 2 }];
   let laid = 0;
+  let retreats = 0;
+  const breakOut = async () => {
+    await waitDragonOff(rt, ctx);
+    if (!(await breakWall(rt, ctx, exit))) throw new JobFailure(`could not break out of the wall on the End platform at ${fmtPos(exit[0]!)}: ${laid} laid`);
+    await walkOnPlatform(rt, ctx, { x: edge.x + 0.5, y: y + 1, z: edge.z + 0.5 });
+  };
+  await rt.body.setMovement({ sneak: true });
+  await breakOut();
+  let at = edge;
+  let hp = (await rt.body.self()).health;
   for (let k = 0; k < PLATFORM_BRIDGE_MAX; k++) {
     ctx.checkpoint();
-    await vitals(rt, minHealth);
+    const now = await vitals(rt, minHealth);
+    if (now.health < hp - 0.5 && onEndPlatformOrBridge(now, dx, dz) && retreats < BRIDGE_RETREATS) {
+      // Hit on the bridge (the dragon, its breath, an enderman): back inside the wall, close it, wait, go again.
+      retreats++;
+      ctx.log(`hit on the bridge (health ${hp.toFixed(1)} → ${now.health.toFixed(1)}) at ${fmtPos(now)}: back inside the wall on the End platform`);
+      await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
+      await wallEndPlatform(rt, ctx);
+      await breakOut();
+      at = edge;
+      hp = (await rt.body.self()).health;
+      continue;
+    }
+    hp = Math.max(hp, now.health);
     const next = { x: at.x + dx, y, z: at.z + dz };
     const [floor, feet, head] = await rt.body.blocks([next, { ...next, y: y + 1 }, { ...next, y: y + 2 }]);
     if (!floor?.loaded) break;
     if (feet?.air === false || head?.air === false) return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform to the island's side at ${fmtPos(next)}`;
-    if (floor.air === false) {
+    if (floor.air === false && /end_stone/.test(floor.id ?? "")) {
       // One step on, onto the island, so the walk goes on from its ground.
-      await rt.body.pathTo({ x: next.x + 0.5, y: y + 1, z: next.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
-      await waitNavigation(rt, ctx, 10_000);
+      await walkOnPlatform(rt, ctx, { x: next.x + 0.5, y: y + 1, z: next.z + 0.5 });
+      await rt.body.setMovement({ sneak: false });
       return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform: island ground at ${fmtPos(next)}`;
     }
-    const inv = await rt.body.inventory();
-    const stack = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
-    if (!stack) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
-    await holdItem(rt, stack.id);
-    ctx.progress(`bridging from the End platform: ${laid} blocks`);
-    const res = await rt.body.placeAt(next, stack.id).catch((err: Error) => ({ result: err.message, placed: false }));
-    if (!/^success/i.test(res.result) && (await rt.body.blocks([next]))[0]?.air !== false) {
-      throw new JobFailure(`could not lay the bridge from the End platform at ${fmtPos(next)} (${res.result}): ${laid} laid`);
+    if (floor.air !== false) {
+      const stack = pillarStack(await rt.body.inventory());
+      if (!stack) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
+      await holdItem(rt, stack.id);
+      ctx.progress(`bridging from the End platform: ${laid} blocks`);
+      const res = await rt.body.placeAt(next, stack.id).catch((err: Error) => ({ result: err.message, placed: false }));
+      if (!/^success/i.test(res.result) && (await rt.body.blocks([next]))[0]?.air !== false) {
+        throw new JobFailure(`could not lay the bridge from the End platform at ${fmtPos(next)} (${res.result}): ${laid} laid`);
+      }
+      laid++;
     }
-    laid++;
-    await rt.body.pathTo({ x: next.x + 0.5, y: y + 1, z: next.z + 0.5 }, { reachRadius: 0.4, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
-    await waitNavigation(rt, ctx, 10_000);
+    // Onto the block just laid, or one an earlier bridge left.
+    await walkOnPlatform(rt, ctx, { x: next.x + 0.5, y: y + 1, z: next.z + 0.5 });
     const me = await rt.body.self();
     if (Math.hypot(me.x - next.x - 0.5, me.z - next.z - 0.5) > 0.85 || Math.floor(me.y) !== y + 1) {
       throw new JobFailure(`not on the bridge from the End platform at ${fmtPos(next)} (at ${fmtPos(me)}): ${laid} laid`);
@@ -514,6 +665,15 @@ async function bridgeToIsland(rt: AgentRuntime, ctx: JobContext, minHealth: numb
     at = next;
   }
   return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform toward the island`;
+}
+
+/** On the platform or on a bridge from it along (dx, dz), at its level. */
+function onEndPlatformOrBridge(s: SelfState, dx: number, dz: number): boolean {
+  if (onEndPlatform(s)) return true;
+  if (!/the_end$/.test(s.dimension ?? "") || Math.abs(s.y - (END_PLATFORM.y + 1)) > 1.5) return false;
+  const along = (s.x - END_PLATFORM.x) * dx + (s.z - END_PLATFORM.z) * dz;
+  const side = dx ? Math.abs(s.z - END_PLATFORM.z - 0.5) : Math.abs(s.x - END_PLATFORM.x - 0.5);
+  return along <= PLATFORM_BRIDGE_MAX + 3 && side <= 1.5;
 }
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
