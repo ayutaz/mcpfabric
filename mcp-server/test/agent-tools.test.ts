@@ -739,6 +739,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
     assert.match(out, /going on with the search from 0 64 0, arm 1 \(east\)/, out);
     assert.match(out, /\[done\][\s\S]*the fortress at 230 63 4 \(nether_bricks in sight\)[\s\S]*no spawner within the rendered chunks yet/, out);
+    // Two spawners in the rendered chunks, neither in sight: bearings from three spots tell the nearest, and it walks there.
+    world.blocks.delete("230,63,4");
+    Object.assign(world.player, { x: 0.5, y: 64, z: 0.5 });
+    await tool("job_cancel", {});
+    world.set({ x: 70, y: 66, z: 50 }, "minecraft:spawner").set({ x: -120, y: 66, z: -90 }, "minecraft:spawner");
+    out = await tool("find_fortress", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /2 spawners' bearings from 0 64 0/, out);
+    assert.match(out, /the nearest spawner is at about ([5-9]\d) ([3-7]\d)/, out);
+    assert.match(out, /\[done\][\s\S]*a spawner in sight at 70 66 50/, out);
   },
   find_warped_forest: async ({ world, tool }) => {
     world.player.dimension = "minecraft:the_nether";

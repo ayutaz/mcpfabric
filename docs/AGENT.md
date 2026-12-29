@@ -168,6 +168,8 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   tunnel that stops before lava, water and drops. find_fortress ends at a spawner's bearing or a blaze (blaze_stand
   takes it from there) or at the fortress's bricks; find_warped_forest ends on open warped nylium, or where endermen
   are close by on the way. The spiral is kept in `agent.db`: a second run goes on with the arm it was on.
+  With several spawners' bearings, two more looks 28 blocks to the side place them (the bearings carry no distance)
+  and it walks toward the nearest; blaze_stand then follows the bearing toward that one first.
 - **dig_tunnel**: one straight 1x2 tunnel, `length` blocks in a direction at the level the player stands on, dug
   block by block with the best pickaxe (no path search a step). Ends at water or lava ahead, or when a `stopAt` block
   shows in the walls, floor or ceiling it opens; then it goes into that block's place and says where.

@@ -106,6 +106,62 @@ export function awaySide(at: Pos, from: Pos): number {
   return Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? 0 : 2) : dz >= 0 ? 1 : 3;
 }
 
+/** Where an estimate of the nearest spawner is kept (blaze_stand follows the bearing toward it first). */
+export const SPAWNER_GUESS_KEY = "nether_search.spawner_guess";
+/** How far to the side the two extra looks at the bearings go (more is a sharper crossing, and a longer walk). */
+const SIDE_LOOK = 28;
+
+/** The bearings of the spawners in the rendered chunks, as seen from one spot. */
+export interface BearingView {
+  at: Pos;
+  yaws: number[];
+}
+
+const yawTo = (a: Pos, p: { x: number; z: number }) => (Math.atan2(-(p.x - a.x), p.z - a.z) * 180) / Math.PI;
+const yawDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/**
+ * Spawners placed from their bearings seen at two or three spots (the bearings carry no distance, and come rounded
+ * to 15 degrees): every pair of rays from two spots that cross ahead of both is a candidate, counted once for each
+ * spot that has a bearing within `tol` of it. Candidates within 12 blocks of each other are one. Best first: the most
+ * spots agreeing, then the nearest to the last spot. F1 (12-29) followed the first bearing of four from the portal,
+ * a spawner 70 blocks off, while the fortress's nearest one was 35 blocks away the other way.
+ */
+export function triangulate(views: BearingView[], tol = 11): { x: number; z: number; votes: number; distance: number }[] {
+  const dir = (yaw: number) => [-Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)] as const;
+  const found: { x: number; z: number; votes: number }[] = [];
+  for (let i = 0; i < views.length; i++) {
+    for (let j = i + 1; j < views.length; j++) {
+      const A = views[i]!.at;
+      const B = views[j]!.at;
+      for (const ya of views[i]!.yaws) {
+        for (const yb of views[j]!.yaws) {
+          const [ax, az] = dir(ya);
+          const [bx, bz] = dir(yb);
+          const denom = -ax * bz + bx * az;
+          if (Math.abs(denom) < Math.sin((8 * Math.PI) / 180)) continue; // about parallel: no crossing to trust
+          const wx = B.x - A.x;
+          const wz = B.z - A.z;
+          const t = (-wx * bz + bx * wz) / denom;
+          const u = (ax * wz - az * wx) / denom;
+          if (t < 2 || u < 2 || t > 240) continue;
+          const P = { x: A.x + ax * t, z: A.z + az * t };
+          const votes = views.filter((v) => v.yaws.some((y) => yawDiff(y, yawTo(v.at, P)) <= tol)).length;
+          found.push({ x: Math.round(P.x), z: Math.round(P.z), votes });
+        }
+      }
+    }
+  }
+  const last = views[views.length - 1]!.at;
+  const merged: { x: number; z: number; votes: number }[] = [];
+  for (const f of found.sort((a, b) => b.votes - a.votes)) {
+    if (!merged.some((m) => Math.hypot(m.x - f.x, m.z - f.z) <= 12)) merged.push(f);
+  }
+  return merged
+    .map((m) => ({ ...m, distance: Math.round(Math.hypot(m.x - last.x, m.z - last.z)) }))
+    .sort((a, b) => b.votes - a.votes || a.distance - b.distance);
+}
+
 /** The game's yaw (0 south, 90 west) as a compass name. */
 export function yawCompass(yaw: number): string {
   const names = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"];
@@ -114,7 +170,7 @@ export function yawCompass(yaw: number): string {
 
 /** What a look found. */
 export type Sighting =
-  | { kind: "spawner"; yaw: number; vertical: string; count: number }
+  | { kind: "spawner"; yaw: number; vertical: string; count: number; yaws: number[] }
   | { kind: "blaze"; at: Pos }
   | { kind: "block"; id: string; at: Pos }
   | { kind: "biome"; at: Pos }
@@ -174,7 +230,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const me = await rt.body.self();
     if (fortress) {
       const { spawners } = await rt.body.spawnerBearings().catch(() => ({ spawners: [] as { yaw: number; vertical: string }[] }));
-      if (spawners.length) out.push({ kind: "spawner", yaw: spawners[0]!.yaw, vertical: spawners[0]!.vertical, count: spawners.length });
+      if (spawners.length) out.push({ kind: "spawner", yaw: spawners[0]!.yaw, vertical: spawners[0]!.vertical, count: spawners.length, yaws: spawners.map((b) => b.yaw) });
     }
     const { scan } = await rt.observe({ radius: 8, find: fortress ? BRICKS : WARPED, findLimit: 24 });
     const found = (scan.found ?? []).filter((f) => f.exposed !== false).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
@@ -301,6 +357,73 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     return undefined;
   };
 
+  /** A spawner the line-of-sight scan shows within 48 blocks, nearest first. */
+  const spawnerInSight = async (): Promise<Pos | undefined> => {
+    const me = await rt.body.self();
+    const scan = await rt.body.scan({ radius: 3, find: ["minecraft:spawner"], findLimit: 8 }).catch(() => undefined);
+    const f = (scan?.found ?? []).filter((b) => /spawner$/.test(b.id)).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me))[0];
+    return f && horizontalDistance(f, me) <= 48 ? { x: f.x, y: f.y, z: f.z } : undefined;
+  };
+
+  /**
+   * Spawners' bearings seen: find the nearest one. With one bearing blaze_stand follows it; with more, two more
+   * looks from spots SIDE_LOOK blocks to the side place them (triangulate), the walk goes toward the nearest, and its place
+   * is kept for blaze_stand's first bearing.
+   */
+  const closeIn = async (first: Extract<Sighting, { kind: "spawner" }>): Promise<string> => {
+    const start = feetOf(await rt.body.self());
+    const list = first.yaws.map((y) => `${y} (${yawCompass(y)})`).join(", ");
+    let sp = await spawnerInSight();
+    if (sp) return `a spawner in sight at ${fmtPos(sp)} (from ${fmtPos(start)}): the fortress. Run blaze_stand now: it builds a pocket beside it and fights the blazes from there. ${tally()}.`;
+    if (first.yaws.length === 1) {
+      return `a spawner in the rendered chunks ${first.vertical === "level" ? "" : `${first.vertical} you `}at yaw ${first.yaw} (${yawCompass(first.yaw)}) from ${fmtPos(start)}: the fortress is near. Run blaze_stand now: it walks toward the spawner by its bearing and fights the blazes from a pocket beside it. ${tally()}.`;
+    }
+    ctx.log(`${first.yaws.length} spawners' bearings from ${fmtPos(start)}: ${list}; looking from two spots to the side to tell the nearest`);
+    const views: BearingView[] = [{ at: start, yaws: first.yaws }];
+    for (const axis of [{ x: 1, z: 0 }, { x: 0, z: 1 }]) {
+      for (const sign of [1, -1]) {
+        const to = { x: start.x + axis.x * sign * SIDE_LOOK, y: start.y, z: start.z + axis.z * sign * SIDE_LOOK };
+        try {
+          await travel(rt, ctx, to, { reach: 3, minHealth, surface: true });
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+        }
+        const at = feetOf(await rt.body.self());
+        walked += Math.round(horizontalDistance(start, at));
+        if (horizontalDistance(at, start) < 10 || views.some((v) => horizontalDistance(v.at, at) < 10)) continue;
+        const { spawners } = await rt.body.spawnerBearings().catch(() => ({ spawners: [] as { yaw: number; vertical: string }[] }));
+        if (spawners.length) views.push({ at, yaws: spawners.map((b) => b.yaw) });
+        if ((sp = await spawnerInSight())) return `a spawner in sight at ${fmtPos(sp)} (from ${fmtPos(at)}): the fortress. Run blaze_stand now: it builds a pocket beside it and fights the blazes from there. ${tally()}.`;
+        break;
+      }
+    }
+    const best = triangulate(views).filter((c) => c.votes >= Math.min(3, views.length))[0];
+    if (!best) {
+      return `${first.yaws.length} spawners in the rendered chunks at yaws ${list} from ${fmtPos(start)} (their distances could not be told apart): the fortress is near. Run blaze_stand now: it walks toward a spawner by its bearing. ${tally()}.`;
+    }
+    const me = await rt.body.self();
+    const guess = { x: best.x, y: Math.floor(me.y), z: best.z };
+    try {
+      rt.kv.set(world, SPAWNER_GUESS_KEY, { ...guess, at: Date.now() });
+    } catch {
+      // no memory database
+    }
+    ctx.log(`the nearest spawner is at about ${best.x} ${best.z} (${best.distance} blocks off; bearings from ${views.length} spots agree): walking toward it`);
+    ctx.progress(`toward the spawner at about ${best.x} ${best.z}`);
+    if (horizontalDistance(me, guess) > 16) {
+      try {
+        await travel(rt, ctx, guess, { reach: 14, minHealth, surface: true });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+        ctx.log(`could not walk all the way: ${err.message.slice(0, 100)}`);
+      }
+    }
+    const now = feetOf(await rt.body.self());
+    walked += Math.round(horizontalDistance(me, now));
+    if ((sp = await spawnerInSight())) return `a spawner in sight at ${fmtPos(sp)} (now at ${fmtPos(now)}): the fortress. Run blaze_stand now: it builds a pocket beside it and fights the blazes from there. ${tally()}.`;
+    return `the nearest spawner is at about ${best.x} ${best.z} by its bearings from ${views.length} spots (${first.yaws.length} in the rendered chunks); now at ${fmtPos(now)}, ${Math.round(horizontalDistance(now, guess))} blocks from it. Run blaze_stand now: it follows the bearing toward that spawner first. ${tally()}.`;
+  };
+
   // Where the spiral starts: the state of an earlier run in this world, else here.
   const here0 = feetOf(self0);
   if (!state || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
@@ -329,7 +452,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const spawner = seen.find((s) => s.kind === "spawner") as Extract<Sighting, { kind: "spawner" }> | undefined;
       if (spawner) {
         save();
-        return `a spawner in the rendered chunks ${spawner.vertical === "level" ? "" : `${spawner.vertical} you `}at yaw ${spawner.yaw} (${yawCompass(spawner.yaw)}) from ${fmtPos(me)}${spawner.count > 1 ? ` (${spawner.count} spawners in all)` : ""}: the fortress is near. Run blaze_stand now: it walks toward the spawner by its bearing and fights the blazes from a pocket beside it. ${tally()}.`;
+        return closeIn(spawner);
       }
       const blaze = seen.find((s) => s.kind === "blaze") as Extract<Sighting, { kind: "blaze" }> | undefined;
       if (blaze) {
@@ -359,7 +482,9 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const goal = block?.at ?? biome?.at;
       if (goal) {
         ctx.log(block ? `${shortId(block.id)} in sight at ${fmtPos(block.at)}: the warped forest` : `the map shows warped forest at ${fmtPos(goal)}`);
+        const pre = await rt.body.self();
         const on = await ontoForest(goal);
+        walked += Math.round(horizontalDistance(pre, await rt.body.self()));
         save();
         const mobs = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /enderman$/.test(m.type));
         const near = mobs.length ? ` ${mobs.length} endermen within 32 blocks.` : "";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ARM, awaySide, openSide, spiralCorner, yawCompass } from "../src/agent/nether.js";
+import { ARM, awaySide, openSide, spiralCorner, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -46,4 +46,23 @@ test("by a spawner the first arm goes away from its blazes", () => {
   assert.equal(awaySide({ x: 10, y: 60, z: 40 }, { x: 15, y: 58, z: 42 }), 2, "blazes east: west");
   assert.equal(awaySide({ x: 10, y: 60, z: 40 }, { x: 11, y: 58, z: 50 }), 3, "blazes south: north");
   assert.equal(awaySide({ x: 0, y: 60, z: 0 }, { x: 0, y: 60, z: -9 }), 1);
+});
+
+test("bearings from three spots place the nearest of several spawners", () => {
+  // Like the mod: yaw to each spawner, rounded to 15 degrees.
+  const spawners = [{ x: 13, z: 40 }, { x: 60, z: -70 }, { x: -110, z: -20 }];
+  const view = (at: { x: number; y: number; z: number }) => ({
+    at,
+    yaws: spawners.map((s) => {
+      let yaw = Math.round((Math.atan2(-(s.x - at.x), s.z - at.z) * 180) / Math.PI / 15) * 15;
+      if (yaw >= 180) yaw -= 360;
+      return yaw;
+    }),
+  });
+  const views = [view({ x: -4, y: 65, z: 11 }), view({ x: 16, y: 65, z: 11 }), view({ x: -4, y: 65, z: 31 })];
+  const best = triangulate(views).filter((c) => c.votes >= 3);
+  assert.ok(best.length > 0);
+  assert.ok(Math.hypot(best[0]!.x - 13, best[0]!.z - 40) <= 14, `nearest placed near 13 40: ${JSON.stringify(best[0])}`);
+  // Two spots only: still a crossing, with two votes.
+  assert.ok(triangulate(views.slice(0, 2)).some((c) => Math.hypot(c.x - 13, c.z - 40) <= 14));
 });

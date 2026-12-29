@@ -234,8 +234,23 @@ async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Promise<vo
   ctx.log(`${shortId(stack.id)} into the hotbar to climb on`);
 }
 
+/** find_fortress's estimate of the nearest spawner (nether.ts SPAWNER_GUESS_KEY), placed from bearings at three spots. */
+const SPAWNER_GUESS_KEY = "nether_search.spawner_guess";
+
 async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean }): Promise<Pos | undefined> {
   let heading: number | undefined;
+  // The first bearing: toward the spawner find_fortress placed, when it has (F1 12-29 followed the first of four bearings,
+  // the yaws' order, to a spawner 70 blocks off and missed the fortress's near one).
+  try {
+    const guess = rt.kv.get<Pos & { at: number }>(await rt.world(), SPAWNER_GUESS_KEY);
+    const me = await rt.body.self();
+    if (guess && Date.now() - guess.at < 3_600_000 && horizontalDistance(guess, me) > 4 && horizontalDistance(guess, me) <= 160) {
+      heading = Math.round((Math.atan2(-(guess.x + 0.5 - me.x), guess.z + 0.5 - me.z) * 180) / Math.PI);
+      ctx.log(`find_fortress placed the nearest spawner at about ${guess.x} ${guess.z}: following the bearing toward it`);
+    }
+  } catch {
+    // no memory database
+  }
   await pillarBlocksAtHand(rt, ctx);
   for (let leg = 0; leg < SEEK_LEGS; leg++) {
     ctx.checkpoint();
