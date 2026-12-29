@@ -330,7 +330,17 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         await travel(rt, ctx, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
       } catch (err) {
         if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
-        ctx.log(`no way to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}`);
+        ctx.log(`no walk to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}; on in steps, digging where it must`);
+        // As on the search: steps of STEP blocks, a straight tunnel where travel finds no way (P2 12-29: "no path"
+        // 47 blocks short of the forest it had seen, and the job gave up there).
+        for (let k = 0; k < 8; k++) {
+          const from = await rt.body.self();
+          const d = horizontalDistance(from, goal);
+          if (d <= 6) break;
+          const f = Math.min(1, STEP / d);
+          const to = { x: Math.floor(from.x + (goal.x - from.x) * f), y: goal.y + 1, z: Math.floor(from.z + (goal.z - from.z) * f) };
+          if (!(await stepToward(to))) break;
+        }
       }
       const me = await rt.body.self();
       const { scan } = await rt.observe({ radius: 2, find: ["minecraft:warped_nylium"], findLimit: 48 });
