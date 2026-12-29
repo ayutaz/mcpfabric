@@ -92,6 +92,8 @@ export interface SearchState {
   leg: number;
   /** Where a search stopped for endermen last (it does not stop again near there). */
   endermenAt?: Pos;
+  /** Where the search last stood: a run that starts far from it (the model walked off) starts a new spiral. */
+  last?: Pos;
   /** Forest seen but not reached (across lava, say): passed over by later looks. */
   unreachable?: Pos[];
 }
@@ -342,7 +344,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const before = await rt.body.self();
     const box = timeBoxed(ctx, STEP_MS);
     try {
-      await travel(rt, box.sub, to, { reach: 4, minHealth, surface: true, ...(awayFrom ? { awayFrom } : {}) });
+      // At the height it is at (within LEVEL_MIN-LEVEL_MAX), not the map's guess of the ground there: P7 12-29 had
+      // travel dig straight down toward a lower guess where it found no path, and died in lava at y 23.
+      const at = { x: to.x, y: Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, Math.floor(before.y))), z: to.z };
+      await travel(rt, box.sub, at, { reach: 4, minHealth, ...(awayFrom ? { awayFrom } : {}) });
       walked += Math.round(horizontalDistance(before, await rt.body.self()));
       return true;
     } catch (err) {
@@ -548,14 +553,17 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
 
   // Where the spiral starts: the state of an earlier run in this world, else here.
   const here0 = feetOf(self0);
-  if (!state || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
+  // P7 12-29: walked 500 blocks off by travel_to, the next run went "on with the search from 10 60 41, arm 1", back
+  // toward that arm's far corner.
+  const offTrack = !!state && horizontalDistance(state.last ?? state.origin, here0) > 2 * STEP;
+  if (!state || offTrack || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
     const { scan } = await rt.observe({ radius: 8 });
     const level = Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, here0.y));
     const crowd = await blazeCrowd();
     // By a spawner: the first arm away from its blazes, not into them.
     const first = crowd ? awaySide(here0, crowd) : openSide(scan.chunks, here0);
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
-    state = { origin: { ...here0, y: level }, first, leg: 0 };
+    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable };
     ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${ARM} blocks more each turn, a look every ${STEP}`);
     save();
   } else {
@@ -668,6 +676,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
     let moved = await stepToward(to, crowd);
+    state.last = feetOf(await rt.body.self());
     // Blocked close to the corner (P7 12-29: a corner over a lava lake, 13 blocks short, tried for 25 minutes): the
     // corner counts as reached.
     const nearCorner = horizontalDistance(await rt.body.self(), corner) <= 24;
