@@ -906,6 +906,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   return summary("done");
 }
 
+/** Client reflexes that own the body while they act: dig_tunnel does not step meanwhile. */
+const BUSY_REFLEX = /^(survival_(shield|flee)|lava_)/;
 /** dig_tunnel fills a missing floor only when the player would drop no more than this (no fall damage) onto a block. */
 const TUNNEL_FILL_DROP = 3;
 /** How far past a drop dig_tunnel looks for the floor to come back (to say how long the gap is). */
@@ -1066,7 +1068,7 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
   const home = (s: Pos) => Math.floor(s.x) === feet.x && Math.floor(s.z) === feet.z && Math.abs(s.y - feet.y) < 1;
   const steady = async (s: SelfState): Promise<boolean> => {
     const hurt = s.health < lastHealth - 0.01;
-    const busy = /^survival_(shield|flee)/.test(s.reflex ?? "");
+    const busy = BUSY_REFLEX.test(s.reflex ?? "");
     if (!hurt && !busy && s.onGround && home(s)) {
       lastHealth = s.health;
       return true;
@@ -1075,7 +1077,7 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     if (s.health <= minHealth) await vitals(rt, minHealth);
     await waitFor(ctx, async () => {
       const n = await rt.body.self();
-      return n.onGround && !/^survival_(shield|flee)/.test(n.reflex ?? "");
+      return n.onGround && !BUSY_REFLEX.test(n.reflex ?? "");
     }, 3000, 100);
     const n = await rt.body.self();
     lastHealth = n.health;
