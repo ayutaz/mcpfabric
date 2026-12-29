@@ -191,6 +191,8 @@ export interface NetherSearchOptions {
   stopForEndermen?: number;
 }
 
+/** travel's stop for a crowd of blazes on the way (not the one for being hurt by them). */
+const BLAZE_CROWD_STOP = /^stopped: \d+ blazes within \d+ blocks/;
 /** Longest walk of one step (STEP blocks) before it is given up as stuck. */
 export const STEP_MS = 75_000;
 
@@ -324,6 +326,16 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         await rt.body.navStop().catch(() => undefined);
         const now = await rt.body.self();
         ctx.log(`no walk to ${fmtPos(to)}: still ${Math.round(horizontalDistance(now, to))} blocks off after ${STEP_MS / 1000} s`);
+      } else if (err instanceof JobFailure && BLAZE_CROWD_STOP.test(err.message) && !fortress) {
+        // Walked into another spawner's blazes on the way (P4 12-29: three find_warped_forest runs stopped so by a
+        // spawner on the way north): the next turn of the loop leads away from them.
+        if (state) {
+          state.leg++;
+          save();
+        }
+        ctx.log(`${err.message.split(" — ")[0]}: away from them, then on along the next arm`);
+        walked += Math.round(horizontalDistance(before, await rt.body.self()));
+        return true;
       } else {
         if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
         ctx.log(`no walk to ${fmtPos(to)}: ${err.message.slice(0, 100)}`);
