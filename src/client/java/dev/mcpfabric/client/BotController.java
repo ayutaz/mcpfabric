@@ -59,6 +59,8 @@ public final class BotController {
 	private final GuardReflex guard = new GuardReflex();
 	/** Reflex: eats, flees creepers and low-health fights, raises the shield (see {@link SurvivalReflex}). */
 	private final SurvivalReflex survival = new SurvivalReflex();
+	/** Reflex: swims out of lava to the nearest bank and puts the fire out (see {@link LavaReflex}). */
+	private final LavaReflex lava = new LavaReflex();
 	/** The air reflex sinks toward its way out: sneak instead of the swim reflex's jump. */
 	private boolean airSink;
 	private LocalPlayer lastPlayer;
@@ -215,9 +217,17 @@ public final class BotController {
 				lastPlayer = p;
 			}
 			lastDead = p.isDeadOrDying();
+			// In lava the lava reflex owns the body before anything else: the navigation, the mining and the
+			// movement a command holds are stopped when it takes over, the other reflexes wait while it acts.
 			if (reflexes) {
-				shelter.tick(mc, p);
+				if (lava.tick(mc, p)) takeBodyForLava(mc);
 			} else {
+				lava.cancel(mc, p);
+			}
+			boolean inLavaReflex = lava.active();
+			if (reflexes && !inLavaReflex) {
+				shelter.tick(mc, p);
+			} else if (!reflexes) {
 				shelter.cancel("off");
 			}
 			reflexSwim = reflexes && p.isUnderWater() && !p.isPassenger();
@@ -227,21 +237,21 @@ public final class BotController {
 					stopNavigationInternal("low_air"); // surface first; the caller can path again afterwards
 				}
 			}
-			if (reflexes && !shelter.active()) {
+			if (reflexes && !shelter.active() && !inLavaReflex) {
 				air.tick(mc, p, reflexSwim);
 			} else {
 				air.cancel();
 			}
 			if (air.active() && path != null && !reflexNav) stopNavigationInternal("low_air");
-			if (reflexes && !shelter.active() && !air.active()) {
+			if (reflexes && !shelter.active() && !air.active() && !inLavaReflex) {
 				survival.tick(mc, p);
 			} else {
 				survival.cancel(mc, p);
 			}
 			// In the shelter hole too: a hit does not move the player. Not while eating or blocking (a hit stops both).
-			if (reflexes && !survival.eating() && !survival.ownsMovement()) guard.tick(mc, p);
-			if (reflexes) GazeReflex.tick(mc, p);
-			if (path != null && !survival.ownsMovement()) {
+			if (reflexes && !survival.eating() && !survival.ownsMovement() && !inLavaReflex) guard.tick(mc, p);
+			if (reflexes && !inLavaReflex) GazeReflex.tick(mc, p);
+			if (path != null && !survival.ownsMovement() && !inLavaReflex) {
 				steer(mc, p); // while the survival reflex flees or blocks, the path waits
 			}
 			if (path == null && navMining) {
@@ -252,7 +262,10 @@ public final class BotController {
 			}
 			boolean driving = fwd || back || left || right || jumpHeld || navJump || sneak || sprint || jumpOnceTicks > 0 || path != null
 					|| reflexSwim || air.active();
-			if (survival.ownsMovement()) {
+			if (inLavaReflex) {
+				lava.applyKeys(mc.options);
+				drivingKeys = true;
+			} else if (survival.ownsMovement()) {
 				survival.applyKeys(mc.options);
 				drivingKeys = true;
 			} else if (driving) {
@@ -266,7 +279,7 @@ public final class BotController {
 				drivingKeys = false;
 			}
 			if (jumpOnceTicks > 0) jumpOnceTicks--;
-			if (!survival.eating()) tickMining(mc); // mining waits while the survival reflex eats
+			if (!survival.eating() && !inLavaReflex) tickMining(mc); // mining waits while the survival reflex eats
 		}
 	}
 
@@ -682,9 +695,31 @@ public final class BotController {
 	 * reflex holds jump, else null.
 	 */
 	public synchronized String reflexState() {
-		String s = shelter.state();
+		String s = lava.state();
+		if (s == null) s = shelter.state();
 		if (s == null) s = survival.state();
 		return s != null ? s : air.active() ? "air_escape" : reflexSwim ? "swim_up" : null;
+	}
+
+	/** Times the lava reflex took over since the client started, and how the last one ended. */
+	public synchronized String reflexLava() {
+		return "escapes=" + lava.escapes() + (lava.lastResult() == null ? "" : " last=" + lava.lastResult());
+	}
+
+	/**
+	 * The lava reflex has just taken the body: the navigation, the mining and the movement a command holds
+	 * are stopped (a walk or a key held toward the lava would take the player back in). Callers see the
+	 * navigation end as "lava" and may walk again afterwards.
+	 */
+	private void takeBodyForLava(Minecraft mc) {
+		if (path != null) stopNavigationInternal("lava");
+		if (miningPos != null) {
+			if (mc.gameMode != null) mc.gameMode.stopDestroyBlock();
+			finishMining("lava"); // its owner (a command, the walker, the shelter) gets the result
+		}
+		fwd = back = left = right = jumpHeld = sneak = sprint = false;
+		jumpOnceTicks = 0;
+		navJump = false;
 	}
 
 	/** What the survival reflex did since the client started: eats, flees and shield raises. */
