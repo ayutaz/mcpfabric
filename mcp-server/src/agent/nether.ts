@@ -1,0 +1,378 @@
+/**
+ * Searching the Nether for a fortress (find_fortress) or a warped forest (find_warped_forest) with nothing told about
+ * where either is: what a player in the game perceives, nothing else.
+ *
+ * Until 12-29 the goals of the easy plans (A0-A2) named the fortress's blaze spawner and the warped forest of their
+ * seed by coordinates; the plan a3-dragon takes those away. The job looks with the perception the other jobs use:
+ * the spawners' bearings in the rendered chunks (the debug screen's pie, which human speedrunners read for the
+ * fortress), the blocks the line-of-sight scan shows (nether bricks, warped nylium) and the chunks' biome and floor of
+ * the map's scan. Where it sees nothing it walks a square spiral out from where it started (the portal), arms of
+ * ARM blocks more each turn, looking again every STEP blocks: the bearings and the biomes reach about 128 blocks
+ * (render distance 8), so the arms leave no gap. It keeps to the height it started at (within LEVEL_MIN-LEVEL_MAX,
+ * over the lava sea at y 31), walks with travel and digs a straight tunnel (dig_tunnel's own digging, which stops
+ * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
+ * goes on with the arm it was on.
+ */
+import type { NearbyEntity, ScanResult } from "./body.js";
+import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
+import { JobFailure, type JobContext } from "./jobs.js";
+import { digTunnel } from "./mine.js";
+import type { AgentRuntime } from "./runtime.js";
+import { digUp, Guard, travel, vitals } from "./skills.js";
+
+export type NetherTarget = "fortress" | "warped_forest";
+
+/** Blocks more on each pair of arms of the spiral (the bearings and the biomes reach about 128). */
+export const ARM = 160;
+/** Blocks walked between two looks. */
+export const STEP = 32;
+/** The height kept: over the lava sea (y 31), where travel_to finds routes, and under the bedrock roof. */
+export const LEVEL_MIN = 45;
+export const LEVEL_MAX = 85;
+/** Under this height it climbs back first (dig_up): the walker never digs beside lava, and the lava sea is at 31. */
+const CLIMB_BELOW = 40;
+const BRICKS = ["minecraft:nether_bricks", "minecraft:nether_brick_fence", "minecraft:nether_brick_stairs", "minecraft:nether_brick_slab", "minecraft:nether_brick_wall"];
+const WARPED = ["minecraft:warped_nylium", "minecraft:warped_wart_block", "minecraft:warped_stem", "minecraft:warped_fungus", "minecraft:warped_roots"];
+const WARPED_BIOME = /warped_forest$/;
+const KEY = (t: NetherTarget) => `nether_search.${t}`;
+/** Endermen this close (and this near the player's height) stop a warped-forest search: fight them there. */
+const ENDERMEN_NEAR = 24;
+const ENDERMEN_DY = 8;
+
+/** Compass directions as a spiral turns them, clockwise on a north-up map: east, south, west, north. */
+export const DIRS = [
+  { name: "east", x: 1, z: 0 },
+  { name: "south", x: 0, z: 1 },
+  { name: "west", x: -1, z: 0 },
+  { name: "north", x: 0, z: -1 },
+] as const;
+
+export interface SearchState {
+  origin: Pos;
+  /** Index into DIRS of the first arm. */
+  first: number;
+  /** The arm the walk is on. */
+  leg: number;
+  /** Where a search stopped for endermen last (it does not stop again near there). */
+  endermenAt?: Pos;
+}
+
+/** The corner the spiral's arm `leg` ends at (arms 1, 1, 2, 2, 3, 3... times ARM long). */
+export function spiralCorner(origin: Pos, first: number, leg: number, arm = ARM): Pos {
+  let x = origin.x;
+  let z = origin.z;
+  for (let i = 0; i <= leg; i++) {
+    const d = DIRS[(first + i) % 4]!;
+    const len = arm * (Math.floor(i / 2) + 1);
+    x += d.x * len;
+    z += d.z * len;
+  }
+  return { x, y: origin.y, z };
+}
+
+/**
+ * The first arm: toward the side with the most chunks whose floor lies near the player's height (open ground at this
+ * level walks fast; netherrack is dug a block at a time). East when no side has more.
+ */
+export function openSide(chunks: ScanResult["chunks"], at: Pos): number {
+  const score = [0, 0, 0, 0];
+  const pcx = Math.floor(at.x / 16);
+  const pcz = Math.floor(at.z / 16);
+  for (const c of chunks) {
+    if (c.y === undefined || Math.abs(c.y - at.y) > 12) continue;
+    const dx = c.cx - pcx;
+    const dz = c.cz - pcz;
+    if (dx === 0 && dz === 0) continue;
+    if (Math.abs(dx) >= Math.abs(dz)) score[dx > 0 ? 0 : 2]! += 1;
+    if (Math.abs(dz) >= Math.abs(dx)) score[dz > 0 ? 1 : 3]! += 1;
+  }
+  let best = 0;
+  for (let i = 1; i < 4; i++) if (score[i]! > score[best]!) best = i;
+  return best;
+}
+
+/** The game's yaw (0 south, 90 west) as a compass name. */
+export function yawCompass(yaw: number): string {
+  const names = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"];
+  return names[Math.round((((yaw % 360) + 360) % 360) / 45) % 8]!;
+}
+
+/** What a look found. */
+export type Sighting =
+  | { kind: "spawner"; yaw: number; vertical: string; count: number }
+  | { kind: "blaze"; at: Pos }
+  | { kind: "block"; id: string; at: Pos }
+  | { kind: "biome"; at: Pos }
+  | { kind: "endermen"; at: Pos; count: number };
+
+export interface NetherSearchOptions {
+  target: NetherTarget;
+  maxSeconds?: number;
+  /** Blocks from the spiral's start beyond which it gives up. */
+  maxDistance?: number;
+  minHealth?: number;
+  /** Warped forest only: this many endermen close by end the search there (0: never). */
+  stopForEndermen?: number;
+}
+
+const feetOf = (s: Pos) => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
+
+export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: NetherSearchOptions): Promise<string> {
+  const t0 = Date.now();
+  const deadline = t0 + (opts.maxSeconds ?? 900) * 1000;
+  const maxDistance = opts.maxDistance ?? 480;
+  const minHealth = opts.minHealth ?? 10;
+  const target = opts.target;
+  const fortress = target === "fortress";
+  const stopForEndermen = fortress ? 0 : (opts.stopForEndermen ?? 3);
+  const guard = new Guard(rt, ctx);
+  const world = await rt.world();
+  const self0 = await rt.body.self();
+  if (!/the_nether$/.test(self0.dimension)) throw new JobFailure(`not in the Nether (${self0.dimension}): ${fortress ? "fortresses" : "warped forests"} are in the Nether; go through your portal first`);
+
+  let walked = 0;
+  let tunnelled = 0;
+  let looks = 0;
+  const endermenSeen = new Map<string, Pos>();
+  const blazesSeen: Pos[] = [];
+  const elapsed = () => `${Math.round((Date.now() - t0) / 1000)} s`;
+  const tally = () => `${elapsed()}, ${walked} blocks walked${tunnelled ? ` (${tunnelled} of them dug)` : ""}, ${looks} looks`;
+
+  let state = (() => {
+    try {
+      return rt.kv.get<SearchState>(world, KEY(target));
+    } catch {
+      return undefined;
+    }
+  })();
+  const save = () => {
+    try {
+      rt.kv.set(world, KEY(target), state);
+    } catch {
+      // no memory database
+    }
+  };
+
+  const look = async (): Promise<Sighting[]> => {
+    looks++;
+    const out: Sighting[] = [];
+    const me = await rt.body.self();
+    if (fortress) {
+      const { spawners } = await rt.body.spawnerBearings().catch(() => ({ spawners: [] as { yaw: number; vertical: string }[] }));
+      if (spawners.length) out.push({ kind: "spawner", yaw: spawners[0]!.yaw, vertical: spawners[0]!.vertical, count: spawners.length });
+    }
+    const { scan } = await rt.observe({ radius: 8, find: fortress ? BRICKS : WARPED, findLimit: 24 });
+    const found = (scan.found ?? []).filter((f) => f.exposed !== false).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
+    if (found[0]) out.push({ kind: "block", id: found[0].id, at: { x: found[0].x, y: found[0].y, z: found[0].z } });
+    if (!fortress) {
+      const forest = scan.chunks
+        .filter((c) => WARPED_BIOME.test(c.biome ?? "") && c.y !== undefined)
+        .map((c) => ({ x: c.cx * 16 + 8, y: c.y!, z: c.cz * 16 + 8 }))
+        .sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
+      if (forest[0]) out.push({ kind: "biome", at: forest[0] });
+    }
+    const mobs = await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[]);
+    for (const m of mobs) {
+      if (/enderman$/.test(m.type)) endermenSeen.set(m.uuid, { x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z) });
+      if (/blaze$/.test(m.type) && !blazesSeen.some((b) => horizontalDistance(b, m) < 8)) blazesSeen.push({ x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z) });
+    }
+    if (fortress) {
+      const blaze = mobs.filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance)[0];
+      if (blaze) out.push({ kind: "blaze", at: { x: Math.floor(blaze.x), y: Math.floor(blaze.y), z: Math.floor(blaze.z) } });
+    } else if (stopForEndermen > 0) {
+      const close = mobs.filter((m) => /enderman$/.test(m.type) && horizontalDistance(m, me) <= ENDERMEN_NEAR && Math.abs(m.y - me.y) <= ENDERMEN_DY);
+      if (close.length >= stopForEndermen && !(state?.endermenAt && horizontalDistance(state.endermenAt, me) < 96)) {
+        out.push({ kind: "endermen", at: feetOf(me), count: close.length });
+      }
+    }
+    return out;
+  };
+
+  /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
+  const stepToward = async (to: Pos): Promise<boolean> => {
+    const before = await rt.body.self();
+    try {
+      await travel(rt, ctx, to, { reach: 4, minHealth, surface: true });
+      walked += Math.round(horizontalDistance(before, await rt.body.self()));
+      return true;
+    } catch (err) {
+      if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+      ctx.log(`no walk to ${fmtPos(to)}: ${err.message.slice(0, 100)}`);
+    }
+    const here = await rt.body.self();
+    walked += Math.round(horizontalDistance(before, here));
+    const dx = to.x - here.x;
+    const dz = to.z - here.z;
+    const direction = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? "east" : "west") : dz > 0 ? "south" : "north";
+    const length = Math.max(4, Math.min(STEP, Math.round(Math.max(Math.abs(dx), Math.abs(dz)))));
+    try {
+      const said = await digTunnel(rt, ctx, { direction, length, maxSeconds: 150, minHealth });
+      const n = Number(/(\d+) blocks of tunnel/.exec(said)?.[1] ?? 0);
+      tunnelled += n;
+      walked += n;
+      ctx.log(`dug ${direction}: ${said.slice(0, 120)}`);
+      return n > 0;
+    } catch (err) {
+      if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
+      const n = Number(/(\d+) blocks of tunnel/.exec(err.message)?.[1] ?? 0);
+      tunnelled += n;
+      walked += n;
+      ctx.log(`the tunnel ${direction} stopped: ${err.message.slice(0, 120)}`);
+      return n > 0;
+    }
+  };
+
+  /** Back over LEVEL_MIN when the walk went down toward the lava sea. */
+  const keepLevel = async (): Promise<void> => {
+    const s = await rt.body.self();
+    if (s.y >= CLIMB_BELOW) return;
+    ctx.log(`at y ${Math.floor(s.y)}, near the lava sea (y 31): climbing to y ${LEVEL_MIN} first`);
+    try {
+      await digUp(rt, ctx, { maxBlocks: LEVEL_MIN - Math.floor(s.y), minHealth });
+    } catch (err) {
+      if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
+      ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
+    }
+  };
+
+  const endermenNote = () => {
+    if (!endermenSeen.size) return "";
+    const at = [...endermenSeen.values()].slice(0, 3).map(fmtPos).join(", ");
+    return ` Endermen seen on the way: ${endermenSeen.size} (${at}${endermenSeen.size > 3 ? ", ..." : ""}).`;
+  };
+
+  /** Found the forest's ground: walk onto open warped nylium there. */
+  const ontoForest = async (first: Pos): Promise<string | undefined> => {
+    let goal = first;
+    for (let tries = 0; tries < 3; tries++) {
+      ctx.progress(`to the warped forest at ${fmtPos(goal)}`);
+      try {
+        await travel(rt, ctx, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+        ctx.log(`no way to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}`);
+      }
+      const me = await rt.body.self();
+      const { scan } = await rt.observe({ radius: 2, find: ["minecraft:warped_nylium"], findLimit: 48 });
+      // Nylium with two open blocks over it, nearest first: ground to stand and fight on.
+      const nylium = (scan.found ?? []).filter((f) => f.exposed !== false).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
+      const tops = nylium.slice(0, 24).flatMap((n) => [{ x: n.x, y: n.y + 1, z: n.z }, { x: n.x, y: n.y + 2, z: n.z }]);
+      const probes = tops.length ? await rt.body.blocks(tops).catch(() => []) : [];
+      const open = (p: Pos) => probes.find((b) => b.x === p.x && b.y === p.y && b.z === p.z)?.air === true;
+      const stand = nylium.slice(0, 24).find((n) => open({ x: n.x, y: n.y + 1, z: n.z }) && open({ x: n.x, y: n.y + 2, z: n.z }));
+      const under = await rt.body.blocks([{ ...feetOf(me), y: feetOf(me).y - 1 }]).catch(() => []);
+      if (/warped_nylium/.test(under[0]?.id ?? "")) return fmtPos(feetOf(me));
+      if (stand) {
+        try {
+          await travel(rt, ctx, { x: stand.x, y: stand.y + 1, z: stand.z }, { reach: 1, minHealth });
+          return fmtPos(feetOf(await rt.body.self()));
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+          goal = { x: stand.x, y: stand.y, z: stand.z };
+          continue;
+        }
+      }
+      if (horizontalDistance(me, goal) <= 8) return undefined;
+    }
+    return undefined;
+  };
+
+  // Where the spiral starts: the state of an earlier run in this world, else here.
+  const here0 = feetOf(self0);
+  if (!state || horizontalDistance(state.origin, here0) > maxDistance + ARM) {
+    const { scan } = await rt.observe({ radius: 8 });
+    const level = Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, here0.y));
+    state = { origin: { ...here0, y: level }, first: openSide(scan.chunks, here0), leg: 0 };
+    ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${ARM} blocks more each turn, a look every ${STEP}`);
+    save();
+  } else {
+    ctx.log(`going on with the search from ${fmtPos(state.origin)}, arm ${state.leg + 1} (${DIRS[(state.first + state.leg) % 4]!.name})`);
+  }
+  const level = state.origin.y;
+
+  for (;;) {
+    ctx.checkpoint();
+    await guard.check();
+    await vitals(rt, minHealth);
+    const seen = await look();
+    const me = feetOf(await rt.body.self());
+
+    if (fortress) {
+      const spawner = seen.find((s) => s.kind === "spawner") as Extract<Sighting, { kind: "spawner" }> | undefined;
+      if (spawner) {
+        save();
+        return `a spawner in the rendered chunks ${spawner.vertical === "level" ? "" : `${spawner.vertical} you `}at yaw ${spawner.yaw} (${yawCompass(spawner.yaw)}) from ${fmtPos(me)}${spawner.count > 1 ? ` (${spawner.count} spawners in all)` : ""}: the fortress is near. Run blaze_stand now: it walks toward the spawner by its bearing and fights the blazes from a pocket beside it. ${tally()}.`;
+      }
+      const blaze = seen.find((s) => s.kind === "blaze") as Extract<Sighting, { kind: "blaze" }> | undefined;
+      if (blaze) {
+        save();
+        return `a blaze in sight at ${fmtPos(blaze.at)} from ${fmtPos(me)}: blazes fly by the fortress's spawners. Run blaze_stand now (with no spawner in sight it walls you in where you stand, open toward the blaze). ${tally()}.`;
+      }
+      const bricks = seen.find((s) => s.kind === "block") as Extract<Sighting, { kind: "block" }> | undefined;
+      if (bricks) {
+        ctx.log(`${shortId(bricks.id)} in sight at ${fmtPos(bricks.at)}: the fortress`);
+        ctx.progress(`to the fortress at ${fmtPos(bricks.at)}`);
+        try {
+          await travel(rt, ctx, { ...bricks.at, y: bricks.at.y + 1 }, { reach: 6, minHealth });
+        } catch (err) {
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+          ctx.log(`no way to the bricks at ${fmtPos(bricks.at)}: ${err.message.slice(0, 100)}`);
+        }
+        const again = await look();
+        const sp = again.find((s) => s.kind === "spawner") as Extract<Sighting, { kind: "spawner" }> | undefined;
+        const at = feetOf(await rt.body.self());
+        save();
+        if (sp) return `the fortress at ${fmtPos(bricks.at)} (${shortId(bricks.id)} in sight); a spawner ${sp.vertical === "level" ? "" : `${sp.vertical} you `}at yaw ${sp.yaw} (${yawCompass(sp.yaw)}) from ${fmtPos(at)}. Run blaze_stand now. ${tally()}.`;
+        return `the fortress at ${fmtPos(bricks.at)} (${shortId(bricks.id)} in sight), now at ${fmtPos(at)}, but no spawner within the rendered chunks yet: walk along its bridges and corridors (travel_to along the nether bricks) and run blaze_stand once blazes are in sight, or run find_fortress again. ${tally()}.`;
+      }
+    } else {
+      const block = seen.find((s) => s.kind === "block") as Extract<Sighting, { kind: "block" }> | undefined;
+      const biome = seen.find((s) => s.kind === "biome") as Extract<Sighting, { kind: "biome" }> | undefined;
+      const goal = block?.at ?? biome?.at;
+      if (goal) {
+        ctx.log(block ? `${shortId(block.id)} in sight at ${fmtPos(block.at)}: the warped forest` : `the map shows warped forest at ${fmtPos(goal)}`);
+        const on = await ontoForest(goal);
+        save();
+        const mobs = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /enderman$/.test(m.type));
+        const near = mobs.length ? ` ${mobs.length} endermen within 32 blocks.` : "";
+        if (on) return `in the warped forest, on warped nylium at ${on}.${near} Fight the endermen here in the open (fight with types ["enderman"]). ${tally()}.${endermenNote()}`;
+        return `the warped forest is at ${fmtPos(goal)} but no open nylium was reached (now at ${fmtPos(feetOf(await rt.body.self()))}): travel_to there by another way, then fight the endermen on open ground.${near} ${tally()}.${endermenNote()}`;
+      }
+      const endermen = seen.find((s) => s.kind === "endermen") as Extract<Sighting, { kind: "endermen" }> | undefined;
+      if (endermen) {
+        state.endermenAt = endermen.at;
+        save();
+        return `${endermen.count} endermen within ${ENDERMEN_NEAR} blocks at ${fmtPos(endermen.at)} (no warped forest in sight yet): fight them here on open ground (fight with types ["enderman"]), then run find_warped_forest again if you still need pearls (it does not stop for endermen near here again). ${tally()}.`;
+      }
+    }
+
+    if (Date.now() > deadline) {
+      save();
+      throw new JobFailure(`time limit reached, no ${fortress ? "fortress" : "warped forest"} seen yet: ${tally()}; on arm ${state.leg + 1} of the spiral from ${fmtPos(state.origin)}. Run ${fortress ? "find_fortress" : "find_warped_forest"} again: it goes on from there.${endermenNote()}`);
+    }
+    let corner = spiralCorner(state.origin, state.first, state.leg);
+    if (horizontalDistance(me, corner) <= 8) {
+      state.leg++;
+      save();
+      corner = spiralCorner(state.origin, state.first, state.leg);
+      ctx.log(`arm ${state.leg + 1}: ${DIRS[(state.first + state.leg) % 4]!.name} to ${corner.x} ${corner.z}`);
+    }
+    if (horizontalDistance(state.origin, corner) > maxDistance * Math.SQRT2) {
+      save();
+      throw new JobFailure(`searched out to about ${maxDistance} blocks from ${fmtPos(state.origin)} and saw no ${fortress ? "fortress" : "warped forest"}: ${tally()}.${endermenNote()} ${fortress ? "Look for blazes or nether bricks another way, or" : "Fight endermen where you saw them, or"} run it again with a larger maxDistance.`);
+    }
+    await keepLevel();
+    const from = await rt.body.self();
+    const d = horizontalDistance(from, corner);
+    const k = Math.min(1, STEP / d);
+    const to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
+    ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
+    const moved = await stepToward(to);
+    if (!moved) {
+      // Blocked both ways (lava, a drop it cannot fill): give up this arm and go on to the next corner.
+      ctx.log(`blocked on the way to ${fmtPos(to)}: on to the next arm`);
+      state.leg++;
+      save();
+    }
+  }
+}

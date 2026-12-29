@@ -33,6 +33,7 @@ import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
 import { bedBomb, breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
 import { exploreStronghold } from "./stronghold.js";
+import { netherSearch } from "./nether.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -1192,6 +1193,41 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "explore_stronghold", "to the portal room", args.waitSeconds, (ctx) =>
         exploreStronghold(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
+      ),
+  },
+  {
+    name: "find_fortress",
+    title: "Search the Nether for a fortress (job)",
+    description:
+      "Background job, in the Nether, when you do not know where a fortress is: looks for a spawner's bearing in the rendered chunks (a fortress's blaze spawner), blazes and nether bricks in sight, and where it sees none walks a square spiral out from where it started (your portal), at the height it started (45-85, over the lava sea), with travel and, where that finds no way, a straight tunnel through the netherrack that stops before lava, water and drops. Ends when a spawner's bearing or a blaze is seen (then run blaze_stand, which walks toward the spawner) or at the fortress's bricks. The spiral is kept: run it again after it stops and it goes on. Takes 1-15 minutes: follow it with job_status.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(60).max(1800).optional().default(900),
+      maxDistance: z.number().int().min(100).max(1500).optional().default(480).describe("Blocks from the spiral's start before it gives up."),
+      minHealth: z.number().min(1).max(19).optional().default(10),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "find_fortress", `within ${args.maxDistance}`, args.waitSeconds, async (ctx) =>
+        netherSearch(rt, ctx, { target: "fortress", maxSeconds: args.maxSeconds, maxDistance: args.maxDistance, minHealth: await netherFloor(rt, ctx, args.minHealth) }),
+      ),
+  },
+  {
+    name: "find_warped_forest",
+    title: "Search the Nether for a warped forest (job)",
+    description:
+      "Background job, in the Nether, when you do not know where a warped forest is (blue-green trees and ground; endermen are its only monsters): looks for warped nylium, stems and wart blocks in sight and for warped forest in the map's chunks, and where it sees none walks a square spiral out from where it started (your portal), at the height it started (45-85, over the lava sea), with travel and, where that finds no way, a straight tunnel through the netherrack that stops before lava, water and drops. Ends standing on open warped nylium in the forest, or where `stopForEndermen` endermen are close by on the way (fight them there). Its result also lists the endermen it saw. The spiral is kept: run it again after it stops and it goes on. Takes 1-15 minutes: follow it with job_status.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(60).max(1800).optional().default(900),
+      maxDistance: z.number().int().min(100).max(1500).optional().default(480).describe("Blocks from the spiral's start before it gives up."),
+      stopForEndermen: z.number().int().min(0).max(10).optional().default(3).describe("Stop where this many endermen are within 24 blocks (0: only the forest)."),
+      minHealth: z.number().min(1).max(19).optional().default(10),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "find_warped_forest", `within ${args.maxDistance}`, args.waitSeconds, async (ctx) =>
+        netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: args.maxSeconds, maxDistance: args.maxDistance, stopForEndermen: args.stopForEndermen, minHealth: await netherFloor(rt, ctx, args.minHealth) }),
       ),
   },
   {

@@ -85,7 +85,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `explore_stronghold`, `shoot_crystals`, `break_cages`, `bed_bomb`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `explore_stronghold`, `find_fortress`, `find_warped_forest`, `shoot_crystals`, `break_cages`, `bed_bomb`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -160,6 +160,14 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   room is in sight, then stands beside the stairs of the portal's platform. It reads only what the player could see:
   blocks are probed outward from the open space around the player (16 blocks), never through a wall. Doors and iron
   bars in the way are broken; the places it stood are kept in `agent.db`, so a second run goes on away from them.
+- **find_fortress** / **find_warped_forest**: in the Nether, with nothing told about where the fortress or the warped
+  forest is. Each look reads the spawners' bearings in the rendered chunks (the fortress), blazes, the blocks the
+  line-of-sight scan shows (nether bricks; warped nylium, stems, wart blocks) and the biome of the map's chunks (the
+  forest). Seeing none, it walks a square spiral out from where it started (arms 160 blocks longer each turn, a look
+  every 32), at the height it started (45-85, over the lava sea), with travel and, where that finds no way, a straight
+  tunnel that stops before lava, water and drops. find_fortress ends at a spawner's bearing or a blaze (blaze_stand
+  takes it from there) or at the fortress's bricks; find_warped_forest ends on open warped nylium, or where endermen
+  are close by on the way. The spiral is kept in `agent.db`: a second run goes on with the arm it was on.
 - **dig_tunnel**: one straight 1x2 tunnel, `length` blocks in a direction at the level the player stands on, dug
   block by block with the best pickaxe (no path search a step). Ends at water or lava ahead, or when a `stopAt` block
   shows in the walls, floor or ceiling it opens; then it goes into that block's place and says where.

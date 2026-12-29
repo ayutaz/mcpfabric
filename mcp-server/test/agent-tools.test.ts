@@ -722,6 +722,41 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(again, /going on to the chunk corner 192 64 \(from the last find_stronghold\), no first throws/, again);
     await tool("job_cancel", {});
   },
+  find_fortress: async ({ world, tool }) => {
+    assert.match(await tool("find_fortress", { waitSeconds: 30 }), /\[failed\][\s\S]*not in the Nether/);
+    world.player.dimension = "minecraft:the_nether";
+    // Nothing in the rendered chunks from the portal: a spawner 300 blocks east, past the bearings' reach (160 here).
+    world.set({ x: 300, y: 70, z: 0 }, "minecraft:spawner");
+    let out = await tool("find_fortress", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /a new search for a fortress from 0 64 0: a square spiral, first arm east/, out);
+    assert.match(out, /\[done\][\s\S]*a spawner in the rendered chunks (above you )?at yaw -90 \(E\)[\s\S]*Run blaze_stand now/, out);
+    assert.ok(world.player.x >= 130 && world.player.x <= 170, `found on the first arm: ${world.player.x}`);
+    // Nether bricks in sight with no spawner near: it goes to them.
+    world.blocks.delete("300,70,0");
+    world.set({ x: 230, y: 63, z: 4 }, "minecraft:nether_bricks");
+    out = await tool("find_fortress", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /going on with the search from 0 64 0, arm 1 \(east\)/, out);
+    assert.match(out, /\[done\][\s\S]*the fortress at 230 63 4 \(nether_bricks in sight\)[\s\S]*no spawner within the rendered chunks yet/, out);
+  },
+  find_warped_forest: async ({ world, tool }) => {
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    // The forest 13 chunks east (past the scan's 8): open nylium on its floor.
+    world.biomes.set("14,0", "minecraft:warped_forest");
+    for (let x = 226; x <= 236; x++) for (let z = 2; z <= 12; z++) world.set({ x, y: 63, z }, "minecraft:warped_nylium");
+    // Three endermen on the way, 20 blocks off the first arm's second look.
+    for (const [i, x] of [60, 62, 64].entries()) world.mobs.push({ uuid: `e${i}`, type: "minecraft:enderman", x: x + 0.5, y: 64, z: 10.5, health: 40 });
+    let out = await tool("find_warped_forest", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*3 endermen within 24 blocks at [\s\S]*no warped forest in sight yet/, out);
+    // Run again: not stopped by the same endermen, on to the forest.
+    out = await tool("find_warped_forest", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /warped_nylium in sight at 226 63 2: the warped forest/, out);
+    assert.match(out, /\[done\][\s\S]*in the warped forest, on warped nylium at 2\d\d 64 \d+\.[\s\S]*Endermen seen on the way: 3/, out);
+  },
   shoot_crystals: async ({ world, tool }) => {
     assert.match(await tool("shoot_crystals", { waitSeconds: 30 }), /\[failed\][\s\S]*crystals are in the End/);
     world.player.dimension = "minecraft:the_end";
