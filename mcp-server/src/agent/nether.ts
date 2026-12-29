@@ -45,6 +45,8 @@ const BLAZES_NEAR = 24;
 const BLAZES_AWAY = 2;
 /** Endermen this close (and this near the player's height) stop a warped-forest search: fight them there. */
 const ENDERMEN_NEAR = 24;
+/** Blocks around a forest it could not reach that later looks pass over. */
+const UNREACHABLE_R = 40;
 const ENDERMEN_DY = 8;
 
 /** Compass directions as a spiral turns them, clockwise on a north-up map: east, south, west, north. */
@@ -63,6 +65,8 @@ export interface SearchState {
   leg: number;
   /** Where a search stopped for endermen last (it does not stop again near there). */
   endermenAt?: Pos;
+  /** Forest seen but not reached (across lava, say): passed over by later looks. */
+  unreachable?: Pos[];
 }
 
 /** The corner the spiral's arm `leg` ends at (arms 1, 1, 2, 2, 3, 3... times ARM long). */
@@ -233,12 +237,14 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       if (spawners.length) out.push({ kind: "spawner", yaw: spawners[0]!.yaw, vertical: spawners[0]!.vertical, count: spawners.length, yaws: spawners.map((b) => b.yaw) });
     }
     const { scan } = await rt.observe({ radius: 8, find: fortress ? BRICKS : WARPED, findLimit: 24 });
-    const found = (scan.found ?? []).filter((f) => f.exposed !== false).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
+    const skip = (p: Pos) => (state?.unreachable ?? []).some((u) => horizontalDistance(u, p) <= UNREACHABLE_R);
+    const found = (scan.found ?? []).filter((f) => f.exposed !== false && !skip(f)).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
     if (found[0]) out.push({ kind: "block", id: found[0].id, at: { x: found[0].x, y: found[0].y, z: found[0].z } });
     if (!fortress) {
       const forest = scan.chunks
         .filter((c) => WARPED_BIOME.test(c.biome ?? "") && c.y !== undefined)
         .map((c) => ({ x: c.cx * 16 + 8, y: c.y!, z: c.cz * 16 + 8 }))
+        .filter((c) => !skip(c))
         .sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
       if (forest[0]) out.push({ kind: "biome", at: forest[0] });
     }
@@ -505,7 +511,14 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const mobs = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /enderman$/.test(m.type));
         const near = mobs.length ? ` ${mobs.length} endermen within 32 blocks.` : "";
         if (on) return `in the warped forest, on warped nylium at ${on}.${near} Fight the endermen here in the open (fight with types ["enderman"]). ${tally()}.${endermenNote()}`;
-        return `the warped forest is at ${fmtPos(goal)} but no open nylium was reached (now at ${fmtPos(feetOf(await rt.body.self()))}): travel_to there by another way, then fight the endermen on open ground.${near} ${tally()}.${endermenNote()}`;
+        // Not reached (P2 12-29: fungus seen across the lava sea, the walk stopped 47 blocks short and the model went
+        // round by hand into the lava twice): pass that part over and search on.
+        state.unreachable = [...(state.unreachable ?? []), goal].slice(-20);
+        save();
+        ctx.log(`could not reach the warped forest at ${fmtPos(goal)} (now at ${fmtPos(feetOf(await rt.body.self()))}): searching on for another way or another forest`);
+        if (Date.now() > deadline) throw new JobFailure(`time limit reached: the warped forest at ${fmtPos(goal)} could not be reached and no other was seen: ${tally()}. Run find_warped_forest again: it searches on and passes that part over.${endermenNote()}`);
+        if (near) return `the warped forest at ${fmtPos(goal)} could not be reached, but${near} Fight them here on open ground, or run find_warped_forest again to search on (it passes that part over). ${tally()}.${endermenNote()}`;
+        continue;
       }
       const endermen = seen.find((s) => s.kind === "endermen") as Extract<Sighting, { kind: "endermen" }> | undefined;
       if (endermen) {
