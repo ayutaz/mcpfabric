@@ -1004,7 +1004,9 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
     const me0 = await rt.body.self();
     if (breaths < 4 && breathAt(await breathClouds(rt), me0)) {
       breaths++;
-      const cell = { x: Math.floor(me0.x), y: Math.floor(me0.y + 0.01), z: Math.floor(me0.z) };
+      // The bridge's walking level at least: read in a hit's hop the feet can be under it, and the dig back down took the
+      // bridge's own block (practice 12-29: down from 49 to 39).
+      const cell = { x: Math.floor(me0.x), y: Math.max(Math.floor(me0.y + 0.01), y + 1), z: Math.floor(me0.z) };
       if (await dodgeBreath(rt, ctx)) {
         await waitBreathOff(rt, ctx, { x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 });
         if (Math.floor((await rt.body.self()).y + 0.01) > cell.y) await digDownHere(rt, ctx, Math.floor((await rt.body.self()).y + 0.01) - cell.y);
@@ -1014,7 +1016,10 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
     }
     const now = await vitals(rt, minHealth);
     if (now.health < hp - 0.5 && onEndPlatformOrBridge(now, dx, dz) && retreats < BRIDGE_RETREATS) {
-      // Hit on the bridge (the dragon, its breath, an enderman): back inside the wall, close it, wait, go again.
+      // The breath's hit (a cloud that came down after the look above): up out of it there, at the top of the loop.
+      // Walked back inside the wall, the player stayed in a cloud on the bridge's end and was knocked off (practice 12-29).
+      if (breaths < 4 && breathAt(await breathClouds(rt), now)) continue;
+      // Hit on the bridge (the dragon, an enderman): back inside the wall, close it, wait, go again.
       retreats++;
       ctx.log(`hit on the bridge (health ${hp.toFixed(1)} → ${now.health.toFixed(1)}) at ${fmtPos(now)}: back inside the wall on the End platform`);
       await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
