@@ -4,7 +4,7 @@
  * wanted ore that shows in the walls the tunnel opens (and the rest of its vein). Only the walls of cells
  * the player has dug out are looked at, so it sees no more than a player walking the tunnel would.
  */
-import type { BlockProbe, NearbyEntity } from "./body.js";
+import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -890,6 +890,15 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   return summary("done");
 }
 
+/** dig_tunnel fills a missing floor only when the player would drop no more than this (no fall damage) onto a block. */
+const TUNNEL_FILL_DROP = 3;
+/** How far under a missing floor dig_tunnel looks to say what a drop ends on. */
+const TUNNEL_DROP_LOOK = 40;
+/** Hurt this many times without a step forward: dig_tunnel stops (something keeps hitting the player in the tunnel). */
+const TUNNEL_HURT_LIMIT = 6;
+/** A click the game did not act on: nothing was placed (a dedicated server gives no read-back, only this). */
+const NOT_PLACED = /^(NO_|OUT_|OCCUPIED|CANNOT|FAIL|PASS)/i;
+
 export interface TunnelOptions {
   direction: "north" | "south" | "east" | "west";
   /** Blocks of tunnel before it ends. */
@@ -907,6 +916,13 @@ export interface TunnelOptions {
  * walked into, and the walls of the cells it opened are looked at (the blocks a player walking it would see). Ends
  * at `length`, at water or lava ahead, or when a `stopAt` block shows in the walls, floor or ceiling: then it goes
  * into that block's cell (the walker digs and pillars the last block or two) and says where.
+ *
+ * A missing floor ahead is filled only over a short drop (TUNNEL_FILL_DROP) with no fluid under it, and the filled
+ * block is read back before the step; a deeper drop ends the tunnel at its edge. On D1 12-29 the tunnel north at
+ * y 61 in the Nether was a one-block cobblestone bridge 30 blocks over the lava sea for 34 of its 45 blocks; at the
+ * 46th the click "placed" a floor the dedicated server never set (placed: null, the result not checked), the player
+ * walked off the end into the lava and died, after two hits while the shield reflex was up. Hurt or off its cell, the
+ * player is not walked on: it settles, goes back into the tunnel, and the cells ahead are looked at again.
  */
 export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelOptions): Promise<string> {
   const t0 = Date.now();
@@ -967,9 +983,11 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     return `${fmtPos(cell)} keeps filling up`;
   };
 
+  const inCell = (s: Pos, cell: Pos) => Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+
   /** Walk into `cell` (open, with a floor) and stop the walker there. */
   const stepInto = async (cell: Pos): Promise<boolean> => {
-    const here = (s: Pos) => Math.floor(s.x) === cell.x && Math.floor(s.z) === cell.z && Math.abs(s.y - cell.y) < 0.7;
+    const here = (s: Pos) => inCell(s, cell);
     try {
       await rt.body.pathTo({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 5, allowDig: false, allowPillar: false, allowSwim: false });
     } catch {
@@ -988,10 +1006,56 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     try {
       await holdItem(rt, filler.id);
       const r = await rt.body.placeAt(cell, filler.id);
-      return r.placed !== false && !/^(NO_|OUT_|OCCUPIED|CANNOT)/i.test(r.result);
+      if (r.placed === false || NOT_PLACED.test(r.result)) return false;
     } catch {
       return false;
     }
+    // Read it back: on a dedicated server `placed` is null and a click the server refused shows only as the block
+    // missing (the client's predicted block is taken back a tick or two later), so it has to be there and stay.
+    const solid = async () => solidFloor((await rt.body.blocks([cell]))[0]);
+    if (!(await waitFor(ctx, solid, 1000, 50))) return false;
+    await ctx.sleep(150);
+    return solid();
+  };
+
+  /** What a drop under `cell` (its floor missing) ends on: the fall in blocks, or null past TUNNEL_DROP_LOOK; and the block. */
+  const dropUnder = async (cell: Pos): Promise<{ fall: number | null; onto?: BlockProbe }> => {
+    const column = Array.from({ length: TUNNEL_DROP_LOOK }, (_, i) => up(cell, -2 - i));
+    const below = await rt.body.blocks(column);
+    const k = below.findIndex((b) => !b.loaded || solidFloor(b) || HAZARD.test(b.id ?? ""));
+    if (k < 0) return { fall: null };
+    return { fall: k + 1, onto: below[k] };
+  };
+
+  /**
+   * Hurt, off the tunnel's cell or in the air (a blast or an arrow knocks the player about; D1 12-29 was hit twice
+   * at the end of its bridge): no step forward. Waits until the player stands again, walks it back into `feet` when it
+   * was pushed out, and says whether the step may go on now (false: look at the cells ahead again first).
+   */
+  let lastHealth = start.health;
+  let hurts = 0;
+  /** In the tunnel's cell (on soul sand the feet are .875 over it). */
+  const home = (s: Pos) => Math.floor(s.x) === feet.x && Math.floor(s.z) === feet.z && Math.abs(s.y - feet.y) < 1;
+  const steady = async (s: SelfState): Promise<boolean> => {
+    const hurt = s.health < lastHealth - 0.01;
+    const busy = /^survival_(shield|flee)/.test(s.reflex ?? "");
+    if (!hurt && !busy && s.onGround && home(s)) {
+      lastHealth = s.health;
+      return true;
+    }
+    if (hurt && ++hurts >= TUNNEL_HURT_LIMIT) throw new JobFailure(summary(`hurt ${hurts} times in the tunnel (health ${s.health.toFixed(1)}): something keeps hitting the player here`));
+    if (s.health <= minHealth) await vitals(rt, minHealth);
+    await waitFor(ctx, async () => {
+      const n = await rt.body.self();
+      return n.onGround && !/^survival_(shield|flee)/.test(n.reflex ?? "");
+    }, 3000, 100);
+    const n = await rt.body.self();
+    lastHealth = n.health;
+    if (!home(n)) {
+      const at = { x: Math.floor(n.x), y: Math.floor(n.y + 0.01), z: Math.floor(n.z) };
+      if (n.y < feet.y - 0.7 || !(await stepInto(feet))) throw new JobFailure(summary(`knocked out of the tunnel to ${fmtPos(at)} (health ${n.health.toFixed(1)})`));
+    }
+    return false;
   };
 
   /** Go into the cell of a stopAt block found next to the tunnel: the walker digs (and pillars) the last bit. */
@@ -1043,15 +1107,29 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
       if (why) throw new JobFailure(summary(`stopped: ${why}`));
     }
     spent.break += Date.now() - t;
+    const under = up(ahead, -1);
     const floor = probes.find((b) => b.x === ahead.x && b.y === ahead.y - 1 && b.z === ahead.z);
     if (!solidFloor(floor)) {
-      if (!(await bridge(up(ahead, -1)))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with`));
+      // Fill only a short drop onto a block: past that the tunnel has come out over a cave, a ravine or the lava sea.
+      const drop = await dropUnder(ahead);
+      if (drop.fall === null || drop.fall > TUNNEL_FILL_DROP || !solidFloor(drop.onto)) {
+        const onto = drop.onto?.loaded === false ? "unloaded blocks" : drop.onto ? `${shortId(drop.onto.id ?? "?")} at ${fmtPos(drop.onto)}` : undefined;
+        const what = drop.fall === null ? `more than ${TUNNEL_DROP_LOOK} blocks down` : `${drop.fall} blocks down to ${onto}`;
+        throw new JobFailure(summary(`a drop ahead at ${fmtPos(under)}, ${what}: the tunnel stops at its edge (go round it, or dig on at another height)`));
+      }
+      if (!(await bridge(under))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with (or the block did not stay)`));
       rehold = true;
     }
+    // Right before the step: the player stands in its cell unhurt, and the floor ahead is still there (a blast takes
+    // netherrack; a refused click takes the filled block back).
+    const [me, [floorNow]] = await Promise.all([rt.body.self(), rt.body.blocks([under])]);
+    if (!(await steady(me))) continue;
+    if (!solidFloor(floorNow)) continue;
     t = Date.now();
     if (!(await stepInto(ahead))) throw new JobFailure(summary(`could not step to ${fmtPos(ahead)}`));
     spent.walk += Date.now() - t;
     feet = ahead;
+    hurts = 0;
     dug++;
     if (inCells) return summary(`found ${shortId(inCells.id!)} at ${fmtPos(inCells)} and dug into it`);
     const found = probes.slice(cells.length).filter((b) => targets.has(b.id ?? "")).sort((a, b) => Math.abs(a.y - feet.y) - Math.abs(b.y - feet.y))[0];

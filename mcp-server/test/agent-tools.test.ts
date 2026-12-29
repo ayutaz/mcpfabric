@@ -627,9 +627,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.onBlocks = () => void probes++;
     assert.match(await tool("dig_tunnel", { direction: "east", length: 4, stopAt: ["stone_bricks"], waitSeconds: 30 }), /\[done\][\s\S]*end of the tunnel, no stone_bricks in its walls: 4 blocks of tunnel east at y 60 from 30 60 -2 to 34 60 -2/);
     world.onBlocks = undefined;
-    // a block of tunnel is one probe of the cells and their walls and one look at each broken cell: each bridge call
-    // costs about a tick (2.0 s a block on 12-28 with two probes more a cell)
-    assert.equal(probes, 4 * 3, `${probes} block probes for 4 blocks`);
+    // a block of tunnel is one probe of the cells and their walls, one look at each broken cell and one at the floor
+    // ahead right before the step (D1 12-29): each bridge call costs about a tick (2.0 s a block on 12-28 with two
+    // probes more a cell)
+    assert.equal(probes, 4 * 4, `${probes} block probes for 4 blocks`);
   },
   locate_stronghold: async ({ world, tool }) => {
     world.give("minecraft:ender_eye", 3);
@@ -1161,6 +1162,79 @@ test("dig_tunnel steps on from soul sand with the head a block higher than the t
     assert.match(out, /\[done\][\s\S]*end of the tunnel: 3 blocks of tunnel west at y 89 from 104 89 35 to 101 89 35/, out);
     assert.equal(world.blocks.get("103,91,35"), undefined, "the block at the head's height is broken");
     assert.equal(world.blocks.get("102,91,35"), "minecraft:netherrack", "only the first step opens a third block");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("dig_tunnel stops at the edge of a drop over the lava sea, and never steps onto a floor that is not there", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    // D1 (12-29 17:06): the tunnel north at y 61 in the Nether came out over the lava sea (open air from y 32 to 64)
+    // and went on as a one-block cobblestone bridge for 34 of its 45 blocks; the 46th "placed" floor was never set on
+    // the dedicated server, and the player walked off the end into the lava.
+    world.followY = true;
+    world.remote = true;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = 16; x <= 20; x++) for (let z = -5; z <= 0; z++) for (let y = 54; y <= 64; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    for (let x = 16; x <= 20; x++) for (let z = -30; z <= 0; z++) world.set({ x, y: 31, z }, "minecraft:lava");
+    for (const y of [61, 62]) world.blocks.delete(`18,${y},0`);
+    Object.assign(world.player, { x: 18.5, y: 61, z: 0.5 });
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:cobblestone", 64, 1);
+    const out = await tool("dig_tunnel", { direction: "north", length: 20, waitSeconds: 30 });
+    assert.match(out, /\[failed\][\s\S]*a drop ahead at 18 60 -6, 29 blocks down to lava at 18 31 -6: the tunnel stops at its edge[\s\S]*5 blocks of tunnel north at y 61 from 18 61 0 to 18 61 -5/, out);
+    assert.equal(world.blocks.get("18,60,-6"), undefined, "no bridge over the lava sea");
+    assert.ok(!world.paths.some((p) => (p.z as number) < -5), `never walked over the drop: ${world.paths.map((p) => `${p.x} ${p.y} ${p.z}`).join(", ")}`);
+    assert.equal(Math.floor(world.player.z), -5);
+
+    // A short drop is filled as before, but a click the dedicated server refused ("Success[...]" predicted by the
+    // client, placed null, no block) is read back: the job stops at the hole instead of stepping into it.
+    for (let x = 30; x <= 34; x++) for (let z = -6; z <= 0; z++) for (let y = 58; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    for (const y of [61, 62]) world.blocks.delete(`32,${y},0`);
+    world.blocks.delete("32,60,-3");
+    world.refusedRemote.add("32,60,-3");
+    Object.assign(world.player, { x: 32.5, y: 61, z: 0.5 });
+    world.paths.length = 0;
+    const refused = await tool("dig_tunnel", { direction: "north", length: 6, waitSeconds: 30 });
+    assert.match(refused, /\[failed\][\s\S]*a drop under 32 61 -3 and nothing to fill it with \(or the block did not stay\): 2 blocks of tunnel/, refused);
+    assert.ok(!world.paths.some((p) => (p.z as number) < -2), `never stepped into the hole: ${world.paths.map((p) => `${p.x} ${p.y} ${p.z}`).join(", ")}`);
+    // ... and one the server takes is filled and walked over
+    world.refusedRemote.clear();
+    Object.assign(world.player, { x: 32.5, y: 61, z: 0.5 });
+    assert.match(await tool("dig_tunnel", { direction: "north", length: 5, waitSeconds: 30 }), /\[done\][\s\S]*end of the tunnel: 5 blocks of tunnel north at y 61 from 32 61 0 to 32 61 -5/);
+    assert.equal(world.blocks.get("32,60,-3"), "minecraft:cobblestone");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("dig_tunnel does not step on while the player is hurt and knocked out of its cell: it goes back in first", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.followY = true;
+    for (let x = -2; x <= 2; x++) for (let z = -12; z <= 0; z++) for (let y = 58; y <= 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    for (const y of [60, 61]) world.blocks.delete(`0,${y},0`);
+    Object.assign(world.player, { x: 0.5, y: 60, z: 0.5 });
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    // A blast as the third block is looked at: 1.1 damage and a push of a block back down the tunnel.
+    let probes = 0;
+    let knockedAt: string | undefined;
+    world.onBlocks = () => {
+      if (++probes !== 9 || knockedAt) return;
+      knockedAt = `${Math.floor(world.player.x)} ${Math.floor(world.player.z)}`;
+      world.player.health -= 1.1;
+      world.player.z += 1;
+    };
+    const out = await tool("dig_tunnel", { direction: "north", length: 5, waitSeconds: 30 });
+    world.onBlocks = undefined;
+    assert.match(out, /\[done\][\s\S]*end of the tunnel: 5 blocks of tunnel north at y 60 from 0 60 0 to 0 60 -5/, out);
+    assert.equal(knockedAt, "0 -2", "the blast came at the third block");
+    // the walk after the blast goes back into the tunnel's cell (z -2), not on to the next one (z -3); then on
+    assert.deepEqual(world.paths.map((p) => p.z), [-0.5, -1.5, -1.5, -2.5, -3.5, -4.5]);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
