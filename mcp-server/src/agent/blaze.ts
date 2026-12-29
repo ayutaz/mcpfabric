@@ -221,7 +221,7 @@ async function seenSpawner(rt: AgentRuntime, near: Pos): Promise<Pos | undefined
 const PILLAR_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|dirt|andesite|diorite|granite|tuff|blackstone)$/;
 
 /** A stack of pillar blocks into the hotbar (a free slot, else one holding no tool, never the one in hand). */
-async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Promise<void> {
+export async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Promise<void> {
   const inv = await rt.body.inventory().catch(() => undefined);
   if (!inv || inv.hotbar.some((s) => PILLAR_BLOCK.test(s.id))) return;
   const stack = inv.main.filter((s) => PILLAR_BLOCK.test(s.id)).sort((a, b) => b.count - a.count)[0];

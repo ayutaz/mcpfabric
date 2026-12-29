@@ -15,6 +15,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
+import { pillarBlocksAtHand } from "./blaze.js";
 import type { NearbyEntity, ScanResult } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -270,6 +271,8 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   const guard = new Guard(rt, ctx);
   const world = await rt.world();
   const self0 = await rt.body.self();
+  // travel pillars and bridges only with blocks in the hotbar.
+  await pillarBlocksAtHand(rt, ctx);
   if (!/the_nether$/.test(self0.dimension)) throw new JobFailure(`not in the Nether (${self0.dimension}): ${fortress ? "fortresses" : "warped forests"} are in the Nether; go through your portal first`);
 
   let walked = 0;
