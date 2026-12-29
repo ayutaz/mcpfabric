@@ -2515,6 +2515,8 @@ const ENDER_EYE = 2.55;
 const ENDER_GLANCE_MS = 1500;
 /** When an enderman glanced at and not come is looked in the eyes again (ms). */
 const ENDER_REGLANCE_MS = 12_000;
+/** When an enderman whose eyes were hidden is looked for again (ms). */
+const ENDER_HIDDEN_RECHECK_MS = 3000;
 
 const BOW = "minecraft:bow";
 
@@ -2522,6 +2524,25 @@ const BOW = "minecraft:bow";
 async function canDrawBow(rt: AgentRuntime): Promise<boolean> {
   const n = await rt.body.itemCounts().catch(() => ({}) as Record<string, number>);
   return (n[BOW] ?? 0) > 0 && ((n["minecraft:arrow"] ?? 0) > 0 || (n["minecraft:spectral_arrow"] ?? 0) > 0);
+}
+
+/**
+ * Whether nothing solid stands between the player's eyes and an enderman's (the game checks this too before a stare
+ * counts). A hold in ender_pocket's shelter looked at the nearest enderman whatever the walls and roof hid: PL3 (12-29
+ * 14:21-14:40) glanced over the shield at endermen up in the trees and behind its walls for 12 minutes, none came.
+ * Cells every quarter block along the line; a block with no collision (roots, sprouts, fungi) does not hide.
+ */
+async function eyesInSight(rt: AgentRuntime, me: Pos, m: Pos): Promise<boolean> {
+  const from = { x: me.x, y: me.y + 1.62, z: me.z };
+  const to = { x: m.x, y: m.y + ENDER_EYE, z: m.z };
+  const d = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+  const cells = new Map<string, Pos>();
+  for (let t = 0.25; t < d - 0.4; t += 0.25) {
+    const c = { x: Math.floor(from.x + ((to.x - from.x) * t) / d), y: Math.floor(from.y + ((to.y - from.y) * t) / d), z: Math.floor(from.z + ((to.z - from.z) * t) / d) };
+    cells.set(`${c.x},${c.y},${c.z}`, c);
+  }
+  const probes = await rt.body.blocks([...cells.values()]).catch(() => [] as BlockProbe[]);
+  return !probes.some((b) => b.loaded && !b.air && (b.height ?? 1) > 0);
 }
 
 /** The floor two blocks out from the player toward a mob: where a hold looks while an enderman it angered comes. */
@@ -2593,6 +2614,8 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let douseAt = 0;
   const struck = new Map<string, { at: number; hp?: number }>(); // uuid -> when we last hit it, its health last seen
   const provoked = new Map<string, number>(); // enderman uuid -> when we last looked it in the eyes
+  let glances = 0;
+  const hidden = new Map<string, number>(); // enderman uuid -> times its eyes were out of sight when it was due a glance
   const want = (m: NearbyEntity) =>
     (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type));
   // The dragon's health when the hold first saw it and last saw it: whether the holds wear it down or crystals heal it
@@ -2601,7 +2624,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const dragonNote = () =>
     dragon.first === undefined ? "" : `; dragon health ${dragon.first.toFixed(0)} → ${(dragon.last ?? dragon.first).toFixed(0)} of 200${dragon.part ? ` (last hit on its ${dragon.part})` : ""}`;
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${dragonNote()}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${glances ? `, looked ${glances} time${glances === 1 ? "" : "s"} into endermen's eyes` : ""}${hidden.size ? ` (${hidden.size} enderm${hidden.size === 1 ? "an" : "en"} stood out of sight)` : ""}${dragonNote()}`;
   try {
   for (;;) {
     ctx.checkpoint();
@@ -2841,9 +2864,19 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       // glance never reached the eyes (PL2 12-29 14:05: 4 minutes of glances at one 13 blocks off, and it never came).
       // With no shield a drawn bow does the same; switching back to the sword lets it go without a shot.
       const glanceBy = shield ? "the raised shield" : (await canDrawBow(rt)) ? "a drawn bow" : undefined;
-      const calm = glanceBy ? mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > ENDER_REGLANCE_MS) : undefined;
+      let calm: NearbyEntity | undefined;
+      for (const m of glanceBy ? mobs : []) {
+        if (!/enderman$/.test(m.type) || struck.has(m.uuid) || Date.now() - (provoked.get(m.uuid) ?? 0) <= ENDER_REGLANCE_MS) continue;
+        if (await eyesInSight(rt, self, m)) {
+          calm = m;
+          break;
+        }
+        hidden.set(m.uuid, (hidden.get(m.uuid) ?? 0) + 1);
+        provoked.set(m.uuid, Date.now() - ENDER_REGLANCE_MS + ENDER_HIDDEN_RECHECK_MS); // looked for again soon
+      }
       if (calm) {
         provoked.set(calm.uuid, Date.now());
+        glances++;
         if (!shield) await holdItem(rt, BOW).catch(() => undefined);
         await rt.body.startUsing().catch(() => undefined);
         blocking = true;

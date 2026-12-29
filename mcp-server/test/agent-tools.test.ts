@@ -3046,6 +3046,31 @@ test("a hold glances into an enderman's eyes once, then looks down at the floor 
   }
 });
 
+test("a hold glances only at an enderman whose eyes it can see, not one behind its walls", async () => {
+  // PL3 12-29 14:21-14:40: glances over the shield at endermen behind the shelter's walls and up in the trees, none came
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -14; x <= 14; x++) for (let z = -14; z <= 14; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    for (const y of [64, 65, 66]) world.set({ x: 1, y, z: 0 }, "minecraft:cobblestone"); // the wall to the east
+    world.give("minecraft:diamond_sword", 1, 0).give("minecraft:shield", 1, 3);
+    world.mobs.push({ uuid: "hid", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
+    world.mobs.push({ uuid: "seen", type: "minecraft:enderman", x: 0.5, y: 64, z: 12.5, health: 40 });
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["enderman"], radius: 32, maxSeconds: 3 }));
+    for (let i = 0; i < 300 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const eyes = world.looks.filter((l) => Math.abs(l.y - 66.55) < 0.01);
+    assert.ok(eyes.some((l) => Math.abs(l.z - 12.5) < 0.01), `the one in sight: ${JSON.stringify(world.looks)}`);
+    assert.ok(!eyes.some((l) => Math.abs(l.x - 10.5) < 0.01), `not the one behind the wall: ${JSON.stringify(eyes)}`);
+    assert.match(String(rt.jobs.get(job.id)!.result), /looked 1 time into endermen's eyes \(1 enderman stood out of sight\)/, String(rt.jobs.get(job.id)!.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("with no shield a hold glances over a drawn bow and lets it go without a shot", async () => {
   // a shield worn out or put away: drawing the bow holds the use key too, and the gaze reflex leaves the view alone
   const h = setup();
