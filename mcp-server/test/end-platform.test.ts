@@ -125,19 +125,19 @@ test("travel from the End platform breaks out of the wall on the island's side a
 
 test("travel waits inside the wall while the dragon is near, and a hit on the bridge sends the player back in", async () => {
   // C1 (12-29 14:37): hit twice on the platform as travel set out, and flung into the void with none of the bridge laid.
-  const { world, rt } = endWorld();
+  const { world, rt, inputs } = endWorld();
   world.player.dimension = "minecraft:the_end";
   Object.assign(world.player, { x: 100.5, y: 49, z: 0.5 });
-  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 0);
+  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:diamond_sword", 1, 1).give("minecraft:shield", 1, 7);
   // Void between: no path from the platform or the bridge toward the island, but along them (back in, too).
   world.noPath = (p, t) => p.x > 93 && t.x < 93 && Math.hypot(t.x - p.x, t.z - p.z) > 2;
   const dragon = { uuid: "d1", type: "minecraft:ender_dragon", x: 80.5, y: 60, z: 0.5, health: 200 };
   world.mobs.push(dragon);
-  // The dragon flies off after the third look for it; one hit on the bridge's third block.
+  // The dragon flies off after the sixth look for it (two go to the wall's order); one hit on the bridge's third block.
   let looks = 0;
   const call = world.call.bind(world);
   world.call = (async (method: string, params: Record<string, unknown> = {}) => {
-    if (method === "perception.entities" && ++looks >= 3) dragon.x = 300;
+    if (method === "perception.entities" && ++looks >= 6) dragon.x = 300;
     return call(method, params);
   }) as typeof world.call;
   let hit = false;
@@ -153,6 +153,10 @@ test("travel waits inside the wall while the dragon is near, and a hit on the br
     const log = j.log.join("\n");
     assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
     assert.match(log, /the dragon is 20 blocks off: waiting inside the wall for it to fly off/, log);
+    assert.match(log, /shield raised toward the dragon/, log);
+    // The wall went up on the dragon's side (west) first.
+    const places = inputs.filter((e) => e.place).map((e) => e.place!);
+    assert.deepEqual(places.slice(0, 5).map((c) => c.split(",")[0]), ["98", "98", "98", "98", "98"], places.slice(0, 8).join(" "));
     assert.match(log, /hit on the bridge \(health 20\.0 → 16\.0\) at 9[56] 49 [01]: back inside the wall on the End platform/, log);
     assert.match(log, /bridged \d blocks from the End platform: island ground at 92 48 0/, log);
     for (let x = 93; x <= 97; x++) assert.equal(world.blocks.get(`${x},48,0`), "minecraft:cobblestone", `bridge at ${x}`);

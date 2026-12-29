@@ -520,6 +520,9 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
     const ring = platformRing(y);
     const probes = await rt.body.blocks(ring);
     const open = ring.filter((_, i) => probes[i]?.loaded && probes[i]?.air !== false);
+    // The side the dragon is on first: it can fling the player while the wall goes up.
+    const drag = await dragonAt(rt);
+    if (drag) open.sort((a, b) => horizontalDistance(centerOf(a), drag) - horizontalDistance(centerOf(b), drag));
     const inv = await rt.body.inventory();
     const have = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).reduce((n, b) => n + b.count, 0);
     // The second row only with blocks to spare for the bridge.
@@ -547,21 +550,45 @@ export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promis
   return `walled the End platform in, ${high} high (${placed} blocks placed): stand inside while the dragon is about; travel_to the island breaks out on its side and lays the bridge`;
 }
 
-/** The dragon's level distance from `p`, when it is in sight (192 blocks), else undefined. */
+/** Where the dragon is, when it is in sight (192 blocks). */
+async function dragonAt(rt: AgentRuntime): Promise<NearbyEntity | undefined> {
+  return (await rt.body.entities(192, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+}
+
+/** The dragon's level distance from `p`, when it is in sight, else undefined. */
 async function dragonDistance(rt: AgentRuntime, p: Pos): Promise<number | undefined> {
-  const drag = (await rt.body.entities(192, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+  const drag = await dragonAt(rt);
   return drag ? horizontalDistance(drag, p) : undefined;
 }
 
-/** Inside the wall: wait while the dragon is within DRAGON_NEAR, at most DRAGON_WAIT_MS. */
+/**
+ * Inside the wall: wait while the dragon is within DRAGON_NEAR, at most DRAGON_WAIT_MS, with a carried shield raised
+ * toward it (the weapon in hand, so the use key raises the off hand's shield and places no block).
+ */
 async function waitDragonOff(rt: AgentRuntime, ctx: JobContext): Promise<void> {
   const me = await rt.body.self();
   const first = await dragonDistance(rt, me);
   if (first === undefined || first >= DRAGON_NEAR) return;
   ctx.log(`the dragon is ${Math.round(first)} blocks off: waiting inside the wall for it to fly off`);
   ctx.progress(`inside the wall on the End platform: the dragon is ${Math.round(first)} blocks off`);
-  const gone = await waitFor(ctx, async () => ((await dragonDistance(rt, me)) ?? Infinity) >= DRAGON_NEAR, DRAGON_WAIT_MS, 500);
-  if (!gone) ctx.log(`the dragon stayed within ${DRAGON_NEAR} blocks for ${DRAGON_WAIT_MS / 1000} s: bridging on anyway`);
+  const shield = await shieldToOffhand(rt, ctx).catch(() => false);
+  let raised = false;
+  if (shield) {
+    await equipWeapon(rt).catch(() => undefined);
+    raised = await rt.body.startUsing().then(() => true, () => false);
+    if (raised) ctx.log("shield raised toward the dragon");
+  }
+  try {
+    const gone = await waitFor(ctx, async () => {
+      const drag = await dragonAt(rt);
+      if (!drag) return true;
+      if (raised) await rt.body.lookAt({ x: drag.x, y: drag.y, z: drag.z }).catch(() => undefined);
+      return horizontalDistance(drag, me) >= DRAGON_NEAR;
+    }, DRAGON_WAIT_MS, 300);
+    if (!gone) ctx.log(`the dragon stayed within ${DRAGON_NEAR} blocks for ${DRAGON_WAIT_MS / 1000} s: bridging on anyway`);
+  } finally {
+    if (raised) await rt.body.stopUsing().catch(() => undefined);
+  }
 }
 
 /** Break the wall's blocks at `cells` (top first), with the best tool; true when every one is air. */
