@@ -639,6 +639,15 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       corner = spiralCorner(state.origin, state.first, state.leg);
       ctx.log(`arm ${state.leg + 1}: ${DIRS[(state.first + state.leg) % 4]!.name} to ${corner.x} ${corner.z}`);
     }
+    if (horizontalDistance(state.origin, corner) > maxDistance * Math.SQRT2 && horizontalDistance(state.origin, me) < maxDistance / 2) {
+      // The arms went by blocked, not walked (P6 12-29: "searched out to 480 blocks" after 167 blocks walked, then
+      // to 1200 after none): a new spiral from here, the first arm the other way.
+      const back: number = (state.first + 2) % 4;
+      state = { ...state, origin: { ...feetOf(me), y: level }, first: back, leg: 0 };
+      save();
+      ctx.log(`the arms were blocked more than walked: a new spiral from ${fmtPos(state.origin)}, first arm ${DIRS[back]!.name}`);
+      continue;
+    }
     if (horizontalDistance(state.origin, corner) > maxDistance * Math.SQRT2) {
       save();
       throw new JobFailure(`searched out to about ${maxDistance} blocks from ${fmtPos(state.origin)} and saw no ${fortress ? "fortress" : "warped forest"}: ${tally()}.${endermenNote()} ${fortress ? "Look for blazes or nether bricks another way, or" : "Fight endermen where you saw them, or"} run it again with a larger maxDistance.`);
@@ -658,9 +667,19 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
     }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
-    const moved = await stepToward(to, crowd);
+    let moved = await stepToward(to, crowd);
+    if (!moved && !crowd) {
+      // Blocked (lava, a drop dig_tunnel stops at): a step to either side first, so that the arm goes round it.
+      const d = (state.first + state.leg) % 4;
+      for (const k of [(d + 1) % 4, (d + 3) % 4]) {
+        const here = await rt.body.self();
+        const side = { x: Math.floor(here.x + DIRS[k]!.x * STEP), y: level, z: Math.floor(here.z + DIRS[k]!.z * STEP) };
+        ctx.log(`blocked on the way to ${fmtPos(to)}: a step ${DIRS[k]!.name} round it`);
+        if ((moved = await stepToward(side))) break;
+      }
+    }
     if (!moved) {
-      // Blocked both ways (lava, a drop it cannot fill): give up this arm and go on to the next corner.
+      // Blocked every way: give up this arm and go on to the next corner.
       ctx.log(`blocked on the way to ${fmtPos(to)}: on to the next arm`);
       state.leg++;
       save();
