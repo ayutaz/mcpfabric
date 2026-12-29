@@ -41,7 +41,7 @@ test("the edge guard leaves flat ground, sneaking, a fall into water and a step 
   guard.onSetInput({ forward: true, sneak: true });
   await guard.tick();
   guard.close();
-  assert.equal(sneak.calls.length, 0, "sneaking stops at edges by itself");
+  assert.ok(!sneak.calls.some((c) => c.method === "control.setInput"), "sneaking stops at edges by itself");
 
   const back = world(2);
   guard = new EdgeGuard(back.call);
@@ -86,6 +86,69 @@ test("the edge guard releases the movement keys when a portal takes the player t
   await guard.tick();
   guard.close();
   const release = w.calls.find((c) => c.method === "control.setInput");
-  assert.deepEqual(release?.params, { forward: false, back: false, left: false, right: false, sprint: false });
+  assert.deepEqual(release?.params, { forward: false, back: false, left: false, right: false, sprint: false, jump: false });
   assert.match(guard.lastStop ?? "", /released the movement keys on arriving in the_nether at 0 64 0/);
+});
+
+test("the edge guard lets go of the walking keys and jump on arriving through a portal while sneaking, and keeps sneak", async () => {
+  // C1 (12-29): the End's arrival platform is 5 by 5 over the void; a held walk goes on there, sneaking or not.
+  let dim = "minecraft:overworld";
+  const w = world(100);
+  const call = async (method: string, params?: Record<string, unknown>) => {
+    const r = await w.call(method, params);
+    return method === "player.getState" ? { ...(r as object), dimension: dim } : r;
+  };
+  const guard = new EdgeGuard(call);
+  guard.onSetInput({ forward: true, sneak: true, jump: true });
+  await guard.tick();
+  assert.ok(!w.calls.some((c) => c.method === "control.setInput"), "same dimension: keys held");
+  dim = "minecraft:the_end";
+  await guard.tick();
+  guard.close();
+  const release = w.calls.find((c) => c.method === "control.setInput");
+  assert.deepEqual(release?.params, { forward: false, back: false, left: false, right: false, sprint: false, jump: false });
+  assert.match(guard.lastStop ?? "", /released the movement keys on arriving in the_end/);
+});
+
+test("letting go of sneak after a sneaking walk lets go of the walking keys first and keeps sneaking until the player stopped", async () => {
+  // C1 (12-29 14:43): a script crept to the platform's edge, timed out, and control.stop let go of sneak and forward in
+  // one tick: the walk's speed slid the player on off the edge into the void.
+  const sleeps: number[] = [];
+  const sleep = async (ms: number) => {
+    sleeps.push(ms);
+  };
+  for (const [method, params] of [["control.stop", {}], ["control.setInput", { forward: false, sneak: false }]] as const) {
+    const w = world(100);
+    const guard = new EdgeGuard(w.call, sleep);
+    sleeps.length = 0;
+    guard.onSetInput({ forward: true, sneak: true });
+    await guard.beforeSend(method, params);
+    guard.close();
+    assert.deepEqual(w.calls.map((c) => [c.method, c.params]), [["control.setInput", { forward: false, back: false, left: false, right: false, sprint: false }]], method);
+    assert.equal(sleeps.length, 1, method);
+    assert.ok(sleeps[0]! > 300 && sleeps[0]! <= 400, String(sleeps[0]));
+  }
+
+  // Walking on unsneaked, or not sneaking at all: nothing to wait for.
+  const w = world(100);
+  let guard = new EdgeGuard(w.call, sleep);
+  sleeps.length = 0;
+  guard.onSetInput({ forward: true, sneak: true });
+  await guard.beforeSend("control.setInput", { sneak: false });
+  guard.close();
+  guard = new EdgeGuard(w.call, sleep);
+  guard.onSetInput({ forward: true });
+  await guard.beforeSend("control.stop", {});
+  guard.close();
+  assert.equal(w.calls.length, 0);
+  assert.equal(sleeps.length, 0);
+
+  // Keys let go a while ago: sneak goes at once.
+  guard = new EdgeGuard(w.call, sleep);
+  guard.onSetInput({ forward: true, sneak: true });
+  guard.onSetInput({ forward: false });
+  await new Promise((r) => setTimeout(r, 450));
+  await guard.beforeSend("control.setInput", { sneak: false });
+  guard.close();
+  assert.equal(sleeps.length, 0, "stopped long enough");
 });

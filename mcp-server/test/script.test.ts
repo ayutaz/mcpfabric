@@ -264,6 +264,37 @@ test("closing the session stops its script and releases the body", async () => {
   }
 });
 
+test("a script that ends holding walking keys has them released, and a failed one lets go of sneak last", async () => {
+  // C1 (12-29): scripts walked into the End portal holding keys; one crept to the platform's edge sneaking and timed out,
+  // and the clean-up let go of sneak with forward in one tick, so the player slid off into the void.
+  const world = new FakeWorld();
+  const sent: { method: string; params: Record<string, unknown>; at: number }[] = [];
+  const bridge = {
+    call: async <T,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
+      sent.push({ method, params, at: Date.now() });
+      return world.call<T>(method, params);
+    },
+  };
+  const host = new ScriptHost(bridge);
+  const ok = await host.run("await mc.set_movement({ forward: true, jump: true, sneak: true }); return 1", { owner: OWNER });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(sent.at(-1), { method: "control.setInput", params: { forward: false, jump: false }, at: sent.at(-1)!.at });
+  assert.match(ok.logs.join(" | "), /the script ended holding forward, jump: released \(still sneaking\)/);
+
+  sent.length = 0;
+  const failed = await host.run("await mc.set_movement({ forward: true, sneak: true }); await mc.sleep(50); throw new Error('boom')", { owner: OWNER });
+  assert.equal(failed.ok, false);
+  const methods = sent.map((c) => c.method);
+  assert.deepEqual(methods, ["control.setInput", "control.setInput", "nav.stop", "interact.stopBreaking", "control.stop"]);
+  assert.deepEqual(sent[1]!.params, { forward: false, back: false, left: false, right: false, jump: false, sprint: false });
+  assert.ok(sent[4]!.at - sent[1]!.at >= 350, `sneak let go ${sent[4]!.at - sent[1]!.at} ms after the walk`);
+
+  // A script that let go of its keys itself: nothing more.
+  sent.length = 0;
+  await host.run("await mc.set_movement({ forward: true }); await mc.set_movement({ forward: false }); return 1", { owner: OWNER });
+  assert.deepEqual(sent.map((c) => c.method), ["control.setInput", "control.setInput"]);
+});
+
 test("run_script works without the agent runtime; the skill tools need it", async () => {
   const world = new FakeWorld();
   const host = new ScriptHost(world);

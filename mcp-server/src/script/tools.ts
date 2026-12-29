@@ -12,6 +12,7 @@ import { z } from "zod";
 import { BridgeError, BridgeUnreachableError } from "../bridge.js";
 import type { Bridge } from "../agent/body.js";
 import { dangerCheck, type DangerState } from "../agent/danger.js";
+import { SNEAK_SETTLE_MS } from "../edge-guard.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import { OVERWRITE, READ, TOOLS, type ToolAnnotations, type ToolDef } from "../tools.js";
 import { compileScript, DEFAULT_LIMITS, HostError, MAX_CODE_CHARS, MAX_TIMEOUT_MS, runScript, type ScriptLimits, type ScriptRun } from "./sandbox.js";
@@ -30,6 +31,9 @@ function scriptable(): Map<string, ToolDef> {
   }
   return byName;
 }
+
+/** Held inputs a script's end lets go of; sneak is let go only after a failed script, and only once the player stopped. */
+const SCRIPT_KEYS = ["forward", "back", "left", "right", "jump", "sprint"] as const;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -100,10 +104,22 @@ export class ScriptHost {
           .call("info.capabilities")
           .then((c) => (c as { reflexes?: unknown } | undefined)?.reflexes === true)
           .catch(() => false));
+      // The inputs the script holds when it ends (set_movement persists): see releaseKeys.
+      const keys: Record<string, boolean> = {};
+      const call = async (name: string, params: unknown) => {
+        const out = await this.invoke(name, params);
+        const method = this.tools.get(name)?.method;
+        if (method === "control.setInput" && isPlainObject(params)) {
+          for (const k of [...SCRIPT_KEYS, "sneak"]) if (typeof params[k] === "boolean") keys[k] = params[k] as boolean;
+        } else if (method === "control.stop") {
+          for (const k of Object.keys(keys)) delete keys[k];
+        }
+        return out;
+      };
       const run = await runScript(
         code,
         {
-          call: (name, params) => this.invoke(name, params),
+          call,
           helpers: this.helpers(),
           watchSleep: () => {
             const check = sleepWatch(this.bridge);
@@ -112,7 +128,8 @@ export class ScriptHost {
         },
         { args: opts.args, limits: { ...this.limits, timeoutMs }, signal: abort.signal },
       );
-      if (!run.ok && run.calls > 0) await this.releaseBody();
+      if (!run.ok && run.calls > 0) await this.releaseBody(keys);
+      else if (run.ok) await this.releaseKeys(run, keys);
       return run;
     } finally {
       this.active = undefined;
@@ -120,11 +137,35 @@ export class ScriptHost {
     }
   }
 
-  /** After a failed or stopped script: stop movement, navigation and mining it may have left on. */
-  private async releaseBody(): Promise<void> {
-    await this.bridge.call("control.stop").catch(() => undefined);
+  /**
+   * After a failed or stopped script: stop movement, navigation and mining it may have left on. A script that held
+   * sneak may have crept to an edge: the walking keys go first and sneak only once the player has stopped (C1 12-29
+   * 14:43: a script on the End's arrival platform hit its time limit at the east edge, control.stop let go of sneak and
+   * forward together, and the player slid off into the void).
+   */
+  private async releaseBody(keys: Record<string, boolean> = {}): Promise<void> {
+    if (keys.sneak) {
+      await this.bridge.call("control.setInput", { forward: false, back: false, left: false, right: false, jump: false, sprint: false }).catch(() => undefined);
+    } else {
+      await this.bridge.call("control.stop").catch(() => undefined);
+    }
     await this.bridge.call("nav.stop").catch(() => undefined);
     await this.bridge.call("interact.stopBreaking").catch(() => undefined);
+    if (keys.sneak) {
+      await new Promise((r) => setTimeout(r, SNEAK_SETTLE_MS));
+      await this.bridge.call("control.stop").catch(() => undefined);
+    }
+  }
+
+  /**
+   * After a script that ended well with walking keys, jump or sprint still held: let go of them, so the walk does not
+   * go on unwatched while the model reads the result (sneak stays as it was: it stops the player at edges).
+   */
+  private async releaseKeys(run: ScriptRun, keys: Record<string, boolean>): Promise<void> {
+    const left = SCRIPT_KEYS.filter((k) => keys[k]);
+    if (left.length === 0) return;
+    await this.bridge.call("control.setInput", Object.fromEntries(left.map((k) => [k, false]))).catch(() => undefined);
+    run.logs.push(`[host] the script ended holding ${left.join(", ")}: released${keys.sneak ? " (still sneaking)" : ""}. Hold keys only inside a script, and let go before it returns`);
   }
 
   /** Stops the script `owner` started (its MCP session closed). */
@@ -198,7 +239,7 @@ const RUN_DESCRIPTION =
   "API: `await mc.call(method, params)` calls a bridge tool by name or RPC method (mc.call(\"get_self\") = mc.call(\"player.getState\")); every bridge tool is also a helper with the same parameters and checks, e.g. `await mc.get_self()`, `await mc.get_inventory()`, `await mc.break_block({ x, y, z })`. supervised_* tools are refused; agent tools (observe, surroundings, collect_blocks, travel_to, ...) are not helpers, and world scans (find_blocks, get_blocks_region) need an integrated server (no_server on a remote one). " +
   "A failed call throws an Error with `code` (e.g. capability_disabled) and `data`; the mod's enable* locks apply. `mc.log(...)` / console.log record output, `await mc.sleep(ms)` waits (with the mod's reflexes on it wakes early on death, damage or low air and resolves to \"dead\", \"damaged\" or \"low_air\"), `mc.args` holds args. Return a JSON value as the result. " +
   `Limits: timeoutSeconds (default ${DEFAULT_LIMITS.timeoutMs / 1000}, max ${MAX_TIMEOUT_MS / 1000}), ${DEFAULT_LIMITS.memoryBytes / 1048576} MiB memory, ${DEFAULT_LIMITS.maxCalls} calls, ${DEFAULT_LIMITS.maxSliceMs / 1000} s of computation between awaits, ${DEFAULT_LIMITS.maxLogChars / 1000} KB of log. ` +
-  "A failed or stopped script makes no more calls and movement, navigation and mining are released. One script at a time, never during an agent job. Keep a program that worked with save_skill.";
+  "A failed or stopped script makes no more calls and movement, navigation and mining are released (sneak last, once the player has stopped); a script that ends well with walking keys, jump or sprint still held has them released. One script at a time, never during an agent job. Keep a program that worked with save_skill.";
 
 export const SCRIPT_TOOLS: ScriptToolDef[] = [
   {

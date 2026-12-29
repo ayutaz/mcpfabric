@@ -101,6 +101,7 @@ export class BridgeClient {
 
   /** Invoke a bridge RPC method. Throws BridgeError / BridgeUnreachableError on failure. */
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (method === "control.setInput" || method === "control.stop") await this.edgeGuard.beforeSend(method, params);
     const res = await this.fetchWithTimeout("/rpc", {
       method: "POST",
       body: JSON.stringify({ method, params }),
