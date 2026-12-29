@@ -36,6 +36,8 @@ export class FakeWorld implements Bridge {
   steepOnly = new Set<string>();
   /** Every control.lookAt target. */
   looks: { x: number; y: number; z: number }[] = [];
+  /** Whether the use key was held at each control.lookAt (the client's gaze reflex lets the view be only then). */
+  lookUsing: boolean[] = [];
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
   slots = new Map<number, { id: string; count: number; damage?: number; maxDamage?: number }>();
   containers = new Map<string, Map<number, { id: string; count: number }>>();
@@ -501,6 +503,7 @@ export class FakeWorld implements Bridge {
       }
       case "control.lookAt":
         this.looks.push({ x: a.x, y: a.y, z: a.z });
+        this.lookUsing.push(this.using);
         return "ok";
       case "control.setInput": {
         // Holding forward: a sneaking step of up to 0.25 toward where the player last looked.

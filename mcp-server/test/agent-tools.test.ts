@@ -3015,6 +3015,37 @@ test("ender_pocket walls in a 2-high shelter open toward the enderman and holds"
   }
 });
 
+test("a hold glances into an enderman's eyes once, then looks down at the floor toward it", async () => {
+  // B2 12-29 02:13: a shelter held 600 s in the warped forest and struck nothing; looked at, an enderman within 16
+  // blocks stands still, and from further it teleports to the player only while not looked at
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -6; x <= 14; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    world.give("minecraft:cobblestone", 32, 2).give("minecraft:diamond_sword", 1, 0).give("minecraft:shield", 1, 3);
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 10.5, y: 64, z: 0.5, health: 40 });
+    world.player.x = 0.5;
+    world.player.z = 0.5;
+    const job = rt.jobs.start("ender_pocket", "test", (ctx) => enderPocket(rt, ctx, { maxSeconds: 4 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    const eyes = world.looks.filter((l) => Math.abs(l.x - 10.5) < 0.01 && Math.abs(l.y - 66.55) < 0.01);
+    assert.equal(eyes.length, 1, `one glance in 4 s: ${JSON.stringify(world.looks)}`);
+    // the gaze reflex leaves the view alone only while an item is in use: the shield is up for the glance
+    assert.equal(world.lookUsing[world.looks.indexOf(eyes[0]!)], true, "the shield raised for the glance");
+    assert.equal(world.using, false, "and lowered after it");
+    const after = world.looks.slice(world.looks.indexOf(eyes[0]!) + 1);
+    assert.ok(after.length >= 1, log);
+    assert.ok(after.every((l) => l.y <= 64), `no look up into the eyes again: ${JSON.stringify(after)}`);
+    assert.ok(Math.abs(after[0]!.x - 2.5) < 0.01 && after[0]!.y === 64 && Math.abs(after[0]!.z - 0.5) < 0.01, JSON.stringify(after[0]));
+    assert.match(log, /looked an enderman in the eyes at 11 64 1 over the raised shield, then down/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("ender_pocket refuses with no enderman about", async () => {
   const h = setup();
   try {

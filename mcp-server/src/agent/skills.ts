@@ -2509,6 +2509,21 @@ const HOLD_TRY_REACH = 6.5;
 const holdReach = (type: string) => (/ender_dragon$/.test(type) ? 14 : HOLD_TRY_REACH);
 /** Where to aim a hit: a blaze's middle, an enderman's legs (it stands outside a 2-high roof), else the chest. */
 const holdAim = (type: string) => (/blaze$/.test(type) ? 0.9 : /enderman$/.test(type) ? 1.0 : 1.2);
+/** An enderman's eyes over its feet (EnderMan: eye height 2.55). */
+const ENDER_EYE = 2.55;
+/** How long a hold looks an enderman in the eyes: it takes notice within a second or so (a target goal checked at random, then 5 ticks). */
+const ENDER_GLANCE_MS = 1500;
+/** When an enderman glanced at and not come is looked in the eyes again (ms). */
+const ENDER_REGLANCE_MS = 12_000;
+
+/** The floor two blocks out from the player toward a mob: where a hold looks while an enderman it angered comes. */
+function floorToward(me: Pos, m: Pos): Pos {
+  const dx = m.x - me.x;
+  const dz = m.z - me.z;
+  const d = Math.hypot(dx, dz) || 1;
+  return { x: me.x + (dx / d) * 2, y: Math.floor(me.y), z: me.z + (dz / d) * 2 };
+}
+
 /** Mobs that shoot from afar: a shield held up toward them stops the shot (12-12: blaze fireballs, 20 to 1 health in 40 s). */
 const SHOOTER = /^minecraft:(blaze|skeleton|stray|bogged|ghast|pillager|piglin)$/;
 const SHIELD = "minecraft:shield";
@@ -2807,13 +2822,25 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         continue;
       }
       await lower();
-      // Endermen only come when looked in the eyes: catch one's gaze, then wait for it at the shelter.
-      const calm = mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > 6000);
+      // Endermen only come when looked in the eyes, and then only once no longer looked at (1.21.6,
+      // EnderMan$EndermanFreezeWhenLookedAt and $EndermanLookForPlayerGoal): within 16 blocks one that is stared at
+      // stands still, within 4 it teleports away, and from further than 16 it teleports toward the player only while
+      // not stared at. The hold looked on into the eyes after catching them: B2 (12-29 02:13) held a shelter in the
+      // warped forest for 600 s and struck nothing, B2-r5 (10:41) had them stand 17-21 blocks off for four minutes.
+      // Catch one's gaze for a moment, then look down at the floor toward it and wait for it to come (this runs only
+      // with nothing in reach, so never into the eyes of one within 4 blocks). The client's gaze reflex tilts the view
+      // under the eyes of every calm enderman each tick, except while an item is in use: without the shield raised the
+      // glance never reached the eyes (PL2 12-29 14:05: 4 minutes of glances at one 13 blocks off, and it never came).
+      const calm = shield ? mobs.find((m) => /enderman$/.test(m.type) && !struck.has(m.uuid) && Date.now() - (provoked.get(m.uuid) ?? 0) > ENDER_REGLANCE_MS) : undefined;
       if (calm) {
         provoked.set(calm.uuid, Date.now());
-        await rt.body.lookAt({ x: calm.x, y: calm.y + 2.55, z: calm.z }).catch(() => undefined);
-        ctx.log(`looked an enderman in the eyes at ${fmtPos(calm)}`);
-        await ctx.sleep(700);
+        await rt.body.startUsing().catch(() => undefined);
+        blocking = true;
+        await rt.body.lookAt({ x: calm.x, y: calm.y + ENDER_EYE, z: calm.z }).catch(() => undefined);
+        ctx.log(`looked an enderman in the eyes at ${fmtPos(calm)} over the raised shield, then down`);
+        await ctx.sleep(ENDER_GLANCE_MS);
+        await rt.body.lookAt(floorToward(await rt.body.self(), calm)).catch(() => undefined);
+        await lower();
         continue;
       }
     }

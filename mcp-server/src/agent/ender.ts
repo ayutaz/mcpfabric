@@ -5,7 +5,10 @@
  * and leaves the side toward the nearest enderman open. Nothing is dug: its first form dug one down first, and the
  * block under the feet did not break twice in two (E1, E4 12-19 12:46). An enderman is 3 blocks tall and cannot come in; it stands at
  * the opening with its legs at the player's eyes. Then it holds like fight hold true with types ["enderman"]: it
- * looks one in the eyes, hits what comes and picks up the pearls that fall close.
+ * looks one in the eyes for a moment over the raised shield (the client's gaze reflex keeps the view off calm
+ * endermen's eyes unless an item is in use) and then down at the floor (one stared at stands still within 16 blocks
+ * and teleports away within 4), hits what comes and picks up the pearls that fall close. It looks out to 32 blocks:
+ * an angered enderman further than 16 teleports toward the player.
  */
 import type { NearbyEntity } from "./body.js";
 import { WALL_BLOCK } from "./blaze.js";
@@ -108,7 +111,7 @@ export async function enderPocket(rt: AgentRuntime, ctx: JobContext, opts: Ender
   const side = open[0] ? (open[0] > 0 ? "east" : "west") : open[1] > 0 ? "south" : "north";
   ctx.log(`shelter at ${fmtPos(floor)}: walled in where you stand, placed ${placed} block${placed === 1 ? "" : "s"}, open to the ${side} toward the enderman at ${fmtPos(near)}`);
   if (missed.length) ctx.log(`could not place ${missed.length}: ${missed.slice(0, 3).join(", ")}`);
-  const held = await fight(rt, ctx, { radius: 16, types: ["enderman"], hold: true, maxSeconds, minHealth: opts.minHealth });
+  const held = await fight(rt, ctx, { radius: SEEK_R, types: ["enderman"], hold: true, maxSeconds, minHealth: opts.minHealth });
   const got = (await pearls(rt)) - start;
   return `+${got} ender pearl${got === 1 ? "" : "s"} (${await pearls(rt)} carried) from the shelter at ${fmtPos(floor)} — ${held}`;
 }
