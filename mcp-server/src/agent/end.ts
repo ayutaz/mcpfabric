@@ -3,7 +3,7 @@
  * lines, and shoot the end crystals off their pillars with the bow. Only player actions: look, use an item,
  * hold and release the use key, walk.
  */
-import type { NearbyEntity, SelfState } from "./body.js";
+import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -866,5 +866,402 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       tried.delete(c.uuid);
       ctx.log(`caged crystal at ${fmtPos(c)} destroyed from ${far.x} ${far.z}`);
     } else ctx.log(`caged crystal at ${fmtPos(c)} still there after shooting through the hole`);
+  }
+}
+
+// --- bed bombing ----------------------------------------------------------------------------------
+
+const BED_ITEM = /^minecraft:[a-z_]+_bed$/;
+const FIRE_BLOCK = /^minecraft:(soul_)?fire$/;
+/**
+ * How far from the fountain's axis the bomber waits. The perched dragon pushes whoever stands within about 7 blocks
+ * of its middle (its wings' reach, every tick: A1's void deaths by the fountain), and turns its head toward the
+ * nearest player, 6.5 blocks out from its middle: from 10.5 out the head's foot on the ground is about 4 blocks away,
+ * in reach.
+ */
+const BOMB_FROM = 10.5;
+/** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */
+const HEAD_OUT = 6.5;
+/** A dragon within this many blocks of the fountain's axis, near the perch height and still, has perched. */
+const PERCH_NEAR = 3;
+/** Eye to the nearest point of a block the job clicks (the game's 4.5, less a margin for the eye's height). */
+const BOMB_REACH = 4.4;
+/** Health below which the job eats before it sets off a bed (a bed's blast near the player is 5-8 points in diamond). */
+const BOMB_HEALTH = 12;
+const CARDINALS = [[1, 0, "east"], [-1, 0, "west"], [0, 1, "south"], [0, -1, "north"]] as const;
+
+/**
+ * The head among the dragon's parts (perception lists them as entities of the dragon's type with no health): the
+ * head and the neck stand 6.5 and 5.5 blocks out from its middle on one bearing, a block apart; the tail's parts are
+ * two apart, the wings 4.5 out to the sides.
+ */
+export function dragonHead(drag: Pos, parts: Pos[]): Pos | undefined {
+  const out = parts.map((p) => ({ p, d: Math.hypot(p.x - drag.x, p.z - drag.z) })).filter((o) => o.d >= 4.5 && o.d <= 8.5);
+  for (const a of out) {
+    for (const b of out) {
+      if (a === b || a.d <= b.d) continue;
+      const gap = Math.hypot(a.p.x - b.p.x, a.p.z - b.p.z);
+      const dot = ((a.p.x - drag.x) * (b.p.x - drag.x) + (a.p.z - drag.z) * (b.p.z - drag.z)) / (a.d * b.d);
+      if (gap >= 0.5 && gap <= 1.5 && dot > 0.95) return a.p;
+    }
+  }
+  return undefined;
+}
+
+export interface BedBombOptions {
+  maxSeconds?: number;
+  minHealth?: number;
+  /** Eat before a bed below this health. */
+  bombHealth?: number;
+  /** Wall the waiting spot's side toward the fountain, two high, with pillar blocks (blast shield). */
+  shield?: boolean;
+}
+
+/**
+ * The speedrunner's kill: when the dragon perches on the exit fountain, a bed set off by its head. A bed explodes
+ * when used in the End (power 5, the bed's head half its centre), the blast takes its damage off the dragon whole on
+ * its head (a quarter on the other parts), and arrows do nothing to a perched dragon. Waits BOMB_FROM out from the
+ * fountain behind a two-high wall toward it, steps out of the breath, and when the dragon has perched puts a bed on
+ * the ground under its head (the foot half toward the player) and clicks it. A perched dragon that takes 50 damage
+ * flies off; the next perch, the next bed. The crystals must be gone first: one heals it 2 health a second.
+ */
+export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOptions = {}): Promise<string> {
+  const minHealth = opts.minHealth ?? 6;
+  const bombHealth = opts.bombHealth ?? BOMB_HEALTH;
+  const deadline = Date.now() + (opts.maxSeconds ?? 900) * 1000;
+  const self0 = await rt.body.self();
+  if (!/the_end$/.test(self0.dimension ?? "")) throw new JobFailure("the dragon is in the End: go through the end portal first");
+  const beds = async () => Object.entries(await rt.body.itemCounts()).filter(([id]) => BED_ITEM.test(id)).reduce((n, [, c]) => n + c, 0);
+  const beds0 = await beds();
+  if (beds0 === 0) throw new JobFailure("no bed in the inventory: craft beds (3 wool of one colour + 3 planks each) in the Overworld");
+  const crystals = (await rt.body.entities(160, ["object"])).filter((e) => e.type === CRYSTAL);
+  if (crystals.length) {
+    throw new JobFailure(`${crystals.length} end crystal${crystals.length === 1 ? "" : "s"} left (${crystals.slice(0, 4).map((c) => fmtPos(c)).join(", ")}): ` +
+      "they heal the dragon 2 health a second, more than a bed takes off between two perches; shoot_crystals and break_cages first");
+  }
+  // The fountain: the bedrock column at 0 0, four blocks up from the portal; the dragon perches on its top.
+  const column = await rt.body.blocks(Array.from({ length: 90 }, (_, k) => ({ x: 0, y: 120 - k, z: 0 })));
+  const topIdx = column.findIndex((b) => b.id === "minecraft:bedrock");
+  if (topIdx < 0) throw new JobFailure("cannot see the exit fountain (the bedrock column at 0 0): travel_to 0 64 0 first");
+  const pillarTop = 120 - topIdx;
+  const perchY = pillarTop + 1;
+  const portalY = pillarTop - 3;
+
+  const free = (b: BlockProbe | undefined) => !!b && b.loaded !== false && (b.air === true || FIRE_BLOCK.test(b.id ?? ""));
+  const solid = (b: BlockProbe | undefined) => !!b && b.loaded !== false && !b.air && !FIRE_BLOCK.test(b.id ?? "") && (b.height ?? 1) > 0;
+  const k3 = (x: number, y: number, z: number) => `${x},${y},${z}`;
+  const probe = async (cells: Pos[]) => {
+    const out = new Map<string, BlockProbe>();
+    for (let i = 0; i < cells.length; i += 500) {
+      const part = cells.slice(i, i + 500);
+      (await rt.body.blocks(part)).forEach((b, j) => out.set(k3(part[j]!.x, part[j]!.y, part[j]!.z), b));
+    }
+    return out;
+  };
+  /** Feet height of standable ground in the column near the portal's height, or undefined (the void, a wall). */
+  const groundIn = (m: Map<string, BlockProbe>, x: number, z: number, hi: number, lo: number) => {
+    for (let y = hi; y >= lo; y--) if (free(m.get(k3(x, y, z))) && free(m.get(k3(x, y + 1, z))) && solid(m.get(k3(x, y - 1, z)))) return y;
+    return undefined;
+  };
+
+  // The waiting spot: BOMB_FROM out on the player's side, ground under it and under the head's place on that line.
+  let wait: Pos | undefined;
+  let shieldCells: Pos[] = [];
+  {
+    const a0 = Math.atan2(self0.z - 0.5, self0.x - 0.5);
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8, 10, -10, 12]) {
+      const a = a0 + (k * Math.PI) / 12;
+      const [ux, uz] = [Math.cos(a), Math.sin(a)];
+      const w = { x: Math.floor(0.5 + ux * BOMB_FROM), z: Math.floor(0.5 + uz * BOMB_FROM) };
+      const h = { x: Math.floor(0.5 + ux * HEAD_OUT), z: Math.floor(0.5 + uz * HEAD_OUT) };
+      const cells: Pos[] = [];
+      for (const c of [w, h]) for (let y = portalY - 8; y <= portalY + 5; y++) cells.push({ x: c.x, y, z: c.z });
+      const m = await probe(cells);
+      const gw = groundIn(m, w.x, w.z, portalY + 3, portalY - 3);
+      const gh = groundIn(m, h.x, h.z, portalY + 2, portalY - 6);
+      if (gw === undefined || gh === undefined) continue;
+      wait = { x: w.x + 0.5, y: gw, z: w.z + 0.5 };
+      // The wall: the cells of the ring round the spot that face the fountain, two high.
+      shieldCells = [];
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        if ((dx || dz) && (dx * -ux + dz * -uz) / Math.hypot(dx, dz) > 0.5) shieldCells.push({ x: w.x + dx, y: gw, z: w.z + dz }, { x: w.x + dx, y: gw + 1, z: w.z + dz });
+      }
+      break;
+    }
+  }
+  if (!wait) throw new JobFailure(`no ground to stand on ${BOMB_FROM} blocks out from the fountain with ground under the dragon's head: travel_to 0 64 0 and retry`);
+  const home = wait;
+
+  let used = 0;
+  let perches = 0;
+  let dodged = 0;
+  let doused = 0;
+  let ate = 0;
+  let lowest = self0.health;
+  const damages: number[] = [];
+  const dragonHp: { first?: number; last?: number } = {};
+  let headSource = "";
+  const summary = (why: string) => {
+    const hp = dragonHp.first === undefined ? "" : `; dragon health ${dragonHp.first.toFixed(0)} → ${(dragonHp.last ?? dragonHp.first).toFixed(0)} of 200${damages.length ? ` (beds took ${damages.map((d) => d.toFixed(0)).join(", ")})` : ""}`;
+    return `${why}: ${used} bed${used === 1 ? "" : "s"} set off in ${perches} perch${perches === 1 ? "" : "es"}${hp}; your health at the lowest ${lowest.toFixed(0)}` +
+      `${ate ? `, ate ${ate}` : ""}${dodged ? `, stepped out of the breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${headSource}`;
+  };
+
+  /** Out of the dragon's breath, to the clear spot round the cloud nearest the waiting spot, off the perch's push. */
+  let clouds: NearbyEntity[] = [];
+  const inBreath = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
+  const outOfBreath = async (me: Pos): Promise<boolean> => {
+    clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
+    if (!inBreath(me)) return false;
+    const c = clouds.filter((e) => Math.abs(e.y - me.y) <= 2.5).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]!;
+    const ring = Array.from({ length: 12 }, (_, k) => {
+      const a = (k * Math.PI) / 6;
+      const d = (c.radius ?? 3) + BREATH_MARGIN + 1.5;
+      return { x: c.x + Math.cos(a) * d, y: me.y, z: c.z + Math.sin(a) * d };
+    }).filter((q) => !inBreath(q));
+    const byHome = (a: Pos, b: Pos) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z);
+    const out = ring.filter((q) => Math.hypot(q.x - 0.5, q.z - 0.5) >= 8).sort(byHome)[0] ?? ring.sort(byHome)[0];
+    if (!out) return false;
+    await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 5, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
+    await waitNavigation(rt, ctx, 6_000);
+    if (dodged++ < 5) ctx.log(`stepped out of the dragon's breath at ${fmtPos(c)} to ${fmtPos(await rt.body.self())}`);
+    return true;
+  };
+  /** Fire at the feet and round them (a bed's blast leaves fire, and fire does not go out with doFireTick off). */
+  let douseAt = 0;
+  const douse = async (me: Pos) => {
+    if (Date.now() - douseAt < 600) return;
+    douseAt = Date.now();
+    const [fx, fy, fz] = [Math.floor(me.x), Math.floor(me.y), Math.floor(me.z)];
+    const cells = [{ x: fx, y: fy, z: fz }, { x: fx, y: fy + 1, z: fz }, { x: fx + 1, y: fy, z: fz }, { x: fx - 1, y: fy, z: fz }, { x: fx, y: fy, z: fz + 1 }, { x: fx, y: fy, z: fz - 1 }];
+    const fires = (await rt.body.blocks(cells).catch(() => [] as BlockProbe[])).filter((b) => FIRE_BLOCK.test(b.id ?? ""));
+    for (const f of fires) {
+      await rt.body.lookAt(centerOf(f)).catch(() => undefined);
+      await rt.body.breakBlock(f).catch(() => undefined);
+    }
+    if (fires.length && doused++ < 3) ctx.log(`put out the fire at ${fires.map((f) => fmtPos(f)).join(", ")}`);
+  };
+  const toHome = async () => {
+    try {
+      await travel(rt, ctx, home, { reach: 0.8, minHealth, allowPillar: false });
+    } catch (err) {
+      if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+      ctx.log(`could not get to the waiting spot ${fmtPos(home)}: ${err.message.slice(0, 120)}`);
+    }
+  };
+  const shieldUp = async () => {
+    if (opts.shield === false || !shieldCells.length) return;
+    const m = await probe(shieldCells);
+    const gaps = shieldCells.filter((c) => free(m.get(k3(c.x, c.y, c.z))));
+    if (!gaps.length) return;
+    const inv = await rt.body.inventory();
+    const block = [...inv.hotbar, ...inv.main].filter((s) => PILLAR_BLOCK.test(s.id) || s.id === "minecraft:end_stone").sort((a, b) => b.count - a.count)[0]?.id;
+    if (!block) return;
+    let put = 0;
+    for (const c of gaps.sort((a, b) => a.y - b.y)) {
+      await holdItem(rt, block).catch(() => undefined);
+      const r = await rt.body.placeAt(c, block).catch((e: unknown) => ({ result: e instanceof Error ? e.message : String(e), placed: false }));
+      if (r.placed === true || (r.placed !== false && /^success/i.test(r.result))) put++;
+    }
+    if (put) ctx.log(`walled the waiting spot's side toward the fountain: ${put} ${shortId(block)} (a shield from the blast)`);
+  };
+
+  await toHome();
+  await shieldUp();
+  ctx.log(`waiting at ${fmtPos(home)} for the dragon to perch on the fountain (its top at y ${pillarTop}); ${beds0} bed${beds0 === 1 ? "" : "s"}`);
+
+  let last: Pos | undefined;
+  let perchedSince = 0;
+  let lastHead: Pos | undefined;
+  let gone = 0;
+  for (;;) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) return summary("time limit");
+    let me = await rt.body.self();
+    lowest = Math.min(lowest, me.health);
+    if (me.health <= minHealth) {
+      const food = me.food < 20 ? await eatBest(rt, ctx) : undefined;
+      if (!food) throw new JobFailure(`stopped for safety: health ${me.health.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
+      ate++;
+      continue;
+    }
+    const drag = (await rt.body.entities(192, ["hostile"])).find((e) => /ender_dragon$/.test(e.type));
+    if (!drag) {
+      if (dragonHp.last !== undefined && dragonHp.last <= 1) return summary("the dragon is dead");
+      if (++gone % 50 === 1) ctx.progress("no dragon in sight");
+      await ctx.sleep(200);
+      continue;
+    }
+    gone = 0;
+    if (drag.health !== undefined) {
+      // The dragon dies at health 1 (its death flight): done.
+      if (drag.health <= 1) {
+        dragonHp.last = drag.health;
+        return summary("the dragon is dying (its death flight takes 10 seconds)");
+      }
+      // Healed between two perches: a crystal is left somewhere.
+      if (dragonHp.last !== undefined && drag.health >= dragonHp.last + 10) {
+        const was = dragonHp.last;
+        dragonHp.last = drag.health;
+        return summary(`the dragon healed from ${was.toFixed(0)} to ${drag.health.toFixed(0)}: an end crystal is left (query_entities minecraft:end_crystal), destroy it and run bed_bomb again`);
+      }
+      dragonHp.first ??= drag.health;
+      dragonHp.last = drag.health;
+    }
+    if (await outOfBreath(me)) continue;
+    await douse(me);
+    const still = last ? Math.hypot(drag.x - last.x, drag.y - last.y, drag.z - last.z) < 0.6 : false;
+    last = { x: drag.x, y: drag.y, z: drag.z };
+    const perched = still && Math.hypot(drag.x - 0.5, drag.z - 0.5) <= PERCH_NEAR && Math.abs(drag.y - perchY) <= 3;
+    if (!perched) {
+      perchedSince = 0;
+      lastHead = undefined;
+      ctx.progress(`waiting for the perch · dragon ${drag.health?.toFixed(0) ?? "?"}/200 at ${drag.distance.toFixed(0)} m · ${await beds()} beds · health ${me.health.toFixed(0)}`);
+      if (Math.hypot(me.x - home.x, me.z - home.z) > 1.5 && !inBreath(home)) {
+        await toHome();
+        await shieldUp();
+        continue;
+      }
+      if (me.health < 16 && me.food < 20 && drag.distance > 40) {
+        const food = await eatBest(rt, ctx);
+        if (food) ate++;
+      }
+      await ctx.sleep(200);
+      continue;
+    }
+    if (!perchedSince) {
+      perchedSince = Date.now();
+      perches++;
+      ctx.log(`the dragon perched on the fountain (health ${drag.health?.toFixed(0) ?? "?"})`);
+    }
+    const left = await beds();
+    if (left === 0) return summary("out of beds") + ". Finish it with fight (hold true, types [\"ender_dragon\"]) by the fountain";
+    if (me.health < bombHealth) {
+      const food = me.food < 20 ? await eatBest(rt, ctx) : undefined;
+      if (food) {
+        ate++;
+        continue;
+      }
+    }
+    // Where its head is: from its parts, else 6.5 out toward the player (it turns its head to the nearest one).
+    const parts = (await rt.body.entities(32, ["other"])).filter((e) => /ender_dragon$/.test(e.type));
+    let head = dragonHead(drag, parts);
+    let fromParts = !!head;
+    if (!head) {
+      const d = Math.hypot(me.x - drag.x, me.z - drag.z) || 1;
+      head = { x: drag.x + ((me.x - drag.x) / d) * HEAD_OUT, y: drag.y - 1, z: drag.z + ((me.z - drag.z) / d) * HEAD_OUT };
+    }
+    headSource = fromParts ? "; the head was found among the dragon's parts" : "; the head was estimated (no parts in sight): 6.5 out toward you";
+    // It turns toward the player for about a second after landing: wait for the head to stand still.
+    const steady = fromParts ? !!lastHead && Math.hypot(head.x - lastHead.x, head.z - lastHead.z) < 0.5 && Date.now() - perchedSince >= 300 : Date.now() - perchedSince >= 1300;
+    lastHead = head;
+    if (!steady) {
+      await ctx.sleep(150);
+      continue;
+    }
+    const spot = await bedSpot(head, drag, me);
+    if (!spot) {
+      // Out of reach: toward a spot four out beyond the head, off the push and out of the breath.
+      const d = Math.hypot(head.x - drag.x, head.z - drag.z) || 1;
+      const s = { x: head.x + ((head.x - drag.x) / d) * 4, y: me.y, z: head.z + ((head.z - drag.z) / d) * 4 };
+      if (Math.hypot(me.x - s.x, me.z - s.z) > 1.2 && !inBreath(s)) {
+        ctx.log(`the head at ${fmtPos(head)} is out of reach: going to ${fmtPos(s)}`);
+        await rt.body.pathTo(s, { reachRadius: 0.8, timeoutSeconds: 5, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
+        await waitNavigation(rt, ctx, 5_000);
+      } else await ctx.sleep(200);
+      continue;
+    }
+    const before = drag.health;
+    const myBefore = me.health;
+    const why = await setOff(spot);
+    if (why) {
+      ctx.log(`no bed went off at ${fmtPos(spot.head)}: ${why}`);
+      await ctx.sleep(300);
+      continue;
+    }
+    used++;
+    await ctx.sleep(350);
+    const after = (await rt.body.entities(192, ["hostile"])).find((e) => /ender_dragon$/.test(e.type))?.health;
+    me = await rt.body.self();
+    lowest = Math.min(lowest, me.health);
+    if (before !== undefined && after !== undefined) {
+      damages.push(before - after);
+      dragonHp.last = after;
+    }
+    ctx.log(`bed ${used} at ${fmtPos(spot.head)} (${spot.gap.toFixed(1)} from the head): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}`);
+    if (after !== undefined && after <= 1) return summary("the dragon is dying (its death flight takes 10 seconds)");
+    await shieldUp();
+  }
+
+  /** Where the bed goes: its head half nearest the dragon's head, its foot half toward the player, on support, in reach. */
+  async function bedSpot(head: Pos, drag: Pos, me: SelfState): Promise<{ head: Pos; foot: Pos; facing: string; gap: number } | undefined> {
+    const [dx, dz] = [head.x - drag.x, head.z - drag.z];
+    const out = Math.abs(dx) >= Math.abs(dz) ? CARDINALS[dx >= 0 ? 0 : 1] : CARDINALS[dz >= 0 ? 2 : 3];
+    const facing = CARDINALS.find(([x, z]) => x === -out[0] && z === -out[1])![2];
+    const hc = { x: head.x, y: head.y + 0.5, z: head.z };
+    const top = Math.floor(hc.y);
+    const cols: { x: number; z: number }[] = [];
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const x = Math.floor(head.x) + ox, z = Math.floor(head.z) + oz;
+      cols.push({ x, z }, { x: x + out[0], z: z + out[1] }, { x: x + 2 * out[0], z: z + 2 * out[1] }, { x: x + out[0] + out[1], z: z + out[1] + out[0] }, { x: x + out[0] - out[1], z: z + out[1] - out[0] });
+    }
+    const cells: Pos[] = [];
+    const seen = new Set<string>();
+    for (const c of cols) for (let y = top - 9; y <= top + 1; y++) {
+      const key = k3(c.x, y, c.z);
+      if (!seen.has(key)) {
+        seen.add(key);
+        cells.push({ x: c.x, y, z: c.z });
+      }
+    }
+    const m = await probe(cells);
+    const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
+    const reach = (c: Pos) => Math.hypot(Math.max(c.x - eye.x, 0, eye.x - c.x - 1), Math.max(c.y - eye.y, 0, eye.y - c.y - 1), Math.max(c.z - eye.z, 0, eye.z - c.z - 1));
+    const touches = (c: Pos) => me.x + 0.3 > c.x && me.x - 0.3 < c.x + 1 && me.z + 0.3 > c.z && me.z - 0.3 < c.z + 1 && me.y + 1.8 > c.y && me.y < c.y + 1;
+    const spots: { head: Pos; foot: Pos; facing: string; gap: number }[] = [];
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const x = Math.floor(head.x) + ox, z = Math.floor(head.z) + oz;
+      for (let y = top; y >= top - 8; y--) {
+        const h = { x, y, z };
+        const f = { x: x + out[0], y, z: z + out[1] };
+        if (!free(m.get(k3(h.x, h.y, h.z)))) break;
+        if (!free(m.get(k3(f.x, f.y, f.z)))) continue;
+        const against = [{ x: f.x, y: f.y - 1, z: f.z }, { x: f.x + out[0], y: f.y, z: f.z + out[1] }, { x: f.x + out[1], y: f.y, z: f.z + out[0] }, { x: f.x - out[1], y: f.y, z: f.z - out[0] }];
+        if (!against.some((c) => solid(m.get(k3(c.x, c.y, c.z))))) continue;
+        if (touches(h) || touches(f) || reach(f) > BOMB_REACH || reach(h) > BOMB_REACH) break;
+        spots.push({ head: h, foot: f, facing, gap: Math.hypot(h.x + 0.5 - hc.x, h.y + 0.5 - hc.y, h.z + 0.5 - hc.z) });
+        break;
+      }
+    }
+    return spots.sort((a, b) => a.gap - b.gap)[0];
+  }
+
+  /** Place a bed there and click it; an empty string when it went off, else why not. */
+  async function setOff(s: { head: Pos; foot: Pos; facing: string }): Promise<string> {
+    const inv = await rt.body.inventory();
+    const bed = [...inv.hotbar, ...inv.main].find((i) => BED_ITEM.test(i.id))?.id;
+    if (!bed) return "no bed left";
+    const isBed = async (c: Pos) => BED_ITEM.test((await rt.body.blocks([c]))[0]?.id ?? "");
+    let placed = false;
+    let why = "";
+    // A reflex can take the hand between the hold and the click (the guard's sword, the shield, food): hold again.
+    for (let t = 0; t < 3 && !placed; t++) {
+      await holdItem(rt, bed);
+      const r = await rt.body.placeAt(s.foot, `${bed}[part=foot,facing=${s.facing}]`).catch((e: unknown) => ({ result: e instanceof Error ? e.message : String(e), placed: false as boolean | null }));
+      placed = r.placed === true || (r.placed !== false && /^success/i.test(r.result) && (await isBed(s.foot)));
+      why = r.result;
+      if (/OUT_OF_REACH|OCCUPIED|NO_SUPPORT|CANNOT_PLACE|NO_CLICK/i.test(r.result)) break;
+    }
+    if (!placed) return `the bed was not placed (${why.slice(0, 80)})`;
+    // Clicked with the sword in hand, not a block: the bridge then waits no longer than a click takes.
+    const sword = inv.hotbar.find((i) => /_sword$/.test(i.id));
+    if (sword) await rt.body.selectHotbar(sword.slot).catch(() => undefined);
+    // The click needs no sight of the bed (the wall stands between): the game checks only the reach.
+    for (const c of [s.foot, s.head]) {
+      await rt.body.lookAt(centerOf(c)).catch(() => undefined);
+      await rt.body.placeBlock(c, "up").catch(() => undefined);
+      if (await waitFor(ctx, async () => !(await isBed(s.head)) && !(await isBed(s.foot)), 1200, 100)) return "";
+    }
+    return "it stood there after two clicks";
   }
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
-import { bowElevation, breakCagedCrystals, shootCrystals } from "../src/agent/end.js";
+import { bowElevation, breakCagedCrystals, dragonHead, shootCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
@@ -759,6 +759,72 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(left, /\[done\][\s\S]*gave up on the rest after 3 tries each[\s\S]*caged: 21 80 1/);
     assert.match(left, /no line out from the pillar/);
     assert.ok(!world.calls.some((c) => c === "nav.pathTo" || c.startsWith("placeAt:")), "it walked nowhere and placed nothing");
+  },
+  bed_bomb: async ({ world, tool }) => {
+    assert.match(await tool("bed_bomb", { waitSeconds: 30 }), /\[failed\][\s\S]*the dragon is in the End/);
+    world.player.dimension = "minecraft:the_end";
+    assert.match(await tool("bed_bomb", { waitSeconds: 30 }), /\[failed\][\s\S]*no bed in the inventory/);
+    world.give("minecraft:diamond_sword", 1, 0).give("minecraft:white_bed", 3, 2).give("minecraft:cobblestone", 64, 3);
+    world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 40.5, y: 90, z: 0.5, health: 1 });
+    assert.match(await tool("bed_bomb", { waitSeconds: 30 }), /\[failed\][\s\S]*1 end crystal left \(41 90 1\)[\s\S]*shoot_crystals and break_cages first/);
+    world.mobs = [];
+    // The exit fountain: the bedrock column at 0 0 (y 64-67) over the portal; the dragon perches on its top.
+    for (let y = 64; y <= 67; y++) world.set({ x: 0, y, z: 0 }, "minecraft:bedrock");
+    world.player.x = 15.5;
+    // The dragon flies about, perches facing the player (its head 6.5 out toward it, a block under its middle, the neck a
+    // block nearer, the tail two apart the other way), and flies off once a perch has cost it more than 50.
+    const dragon = { uuid: "dragon", type: "minecraft:ender_dragon", kind: "hostile", x: 60, y: 80, z: 0.5, health: 120 };
+    world.mobs.push(dragon);
+    const parts = (on: boolean) => {
+      world.mobs = world.mobs.filter((m) => !m.uuid.startsWith("part-"));
+      if (!on) return;
+      const at = (name: string, dx: number, dy: number, dz: number) =>
+        world.mobs.push({ uuid: `part-${name}`, type: "minecraft:ender_dragon", kind: "other", x: dragon.x + dx, y: dragon.y + dy, z: dragon.z + dz, health: 0 });
+      at("head", 6.5, -1, 0); at("neck", 5.5, -1, 0); at("body", -0.5, 0, 0); at("wing1", 0, 2, 4.5); at("wing2", 0, 2, -4.5);
+      at("tail1", -3.5, 1.5, 0); at("tail2", -5.5, 1.5, 0); at("tail3", -7.5, 1.5, 0);
+    };
+    let polls = 0;
+    let perchAt = 3;
+    let sitting = 0;
+    const call = world.call.bind(world);
+    (world as unknown as { call: typeof call }).call = async (method, params = {}) => {
+      if (method === "perception.entities" && (params.kinds as string[] | undefined)?.includes("hostile") && ++polls === perchAt) {
+        [dragon.x, dragon.y, dragon.z] = [0.5, 68, 0.5];
+        parts(true);
+      }
+      return call(method, params);
+    };
+    world.onExplode = (at) => {
+      const head = world.mobs.find((m) => m.uuid === "part-head");
+      if (!head) return;
+      const i = Math.max(0, 1 - Math.hypot(at.x - head.x, at.y - head.y, at.z - head.z) / 10);
+      const dmg = ((i * i + i) / 2) * 70 + 1;
+      dragon.health = Math.max(1, dragon.health - dmg);
+      world.player.health -= 2;
+      sitting += dmg;
+      if (sitting > 50) {
+        sitting = 0;
+        [dragon.x, dragon.y, dragon.z] = [60, 80, 0.5];
+        parts(false);
+        perchAt = polls + 4;
+      }
+    };
+    const out = await tool("bed_bomb", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*the dragon is dying[\s\S]*: 3 beds set off in 3 perches; dragon health 120 → 1 of 200 \(beds took 50, 50, 18\)/, out);
+    assert.match(out, /walled the waiting spot's side toward the fountain: 6 cobblestone/);
+    assert.match(out, /bed 1 at 8 65 0 \(2\.5 from the head\): dragon 120 → 70, your health 20 → 18/);
+    assert.match(out, /the head was found among the dragon's parts/);
+    // The bed's head half by the dragon's head (on the wall's side, a block up: nearer the head than on the ground), its
+    // foot toward the player; the wall between the player and the blast.
+    assert.deepEqual(world.explosions[0], { x: 8.5, y: 65.5, z: 0.5 });
+    assert.ok(world.calls.includes("placeAt:9,65,0"), "the foot half toward the player");
+    for (const z of [-1, 0, 1]) for (const y of [64, 65]) assert.match(String(world.blocks.get(`10,${y},${z}`)), /cobblestone/, `the wall at 10 ${y} ${z}`);
+    assert.equal(world.count("minecraft:white_bed"), 0);
+    assert.ok(Math.hypot(world.player.x - 11.5, world.player.z - 0.5) < 1.5, `waited at 11.5 0.5: ${world.player.x} ${world.player.z}`);
+    // The head among the parts: not the tail's end, the same distance out the other way.
+    const d = { x: 0.5, y: 68, z: 0.5 };
+    assert.deepEqual(dragonHead(d, [{ x: -7, y: 69.5, z: 0.5 }, { x: -5, y: 69.5, z: 0.5 }, { x: 0.5, y: 70, z: 5 }, { x: 6, y: 67, z: 0.5 }, { x: 7, y: 67, z: 0.5 }]), { x: 7, y: 67, z: 0.5 });
+    assert.equal(dragonHead(d, [{ x: -7, y: 69.5, z: 0.5 }, { x: -5, y: 69.5, z: 0.5 }]), undefined);
   },
   cast_portal: async ({ world, rt, tool }) => {
     // The casting itself needs fluids, which the fake world does not have (it was run in a real game):

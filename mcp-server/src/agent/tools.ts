@@ -31,7 +31,7 @@ import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, t
 import { formatObserveReport } from "./observe.js";
 import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
-import { breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
+import { bedBomb, breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
 import { exploreStronghold } from "./stronghold.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
@@ -263,7 +263,7 @@ function coerceArg(v: unknown): unknown {
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
   "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
-  "locate_stronghold", "find_stronghold", "explore_stronghold", "shoot_crystals", "break_cages", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
+  "locate_stronghold", "find_stronghold", "explore_stronghold", "shoot_crystals", "break_cages", "bed_bomb", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
 /** job_cancel leaves a blaze_stand running with this many blazes within 16 blocks, unless forced. */
@@ -1226,6 +1226,24 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     run: async (rt, session, args) =>
       startJob(rt, session, "break_cages", `within ${args.radius}`, args.waitSeconds, (ctx) =>
         breakCagedCrystals(rt, ctx, { radius: args.radius, maxSeconds: args.maxSeconds, minHealth: args.minHealth }),
+      ),
+  },
+  {
+    name: "bed_bomb",
+    title: "Kill the perched ender dragon with exploding beds (job)",
+    description:
+      "Background job, in the End with beds, once no end crystal is left (they heal the dragon; it refuses while one is in sight): the speedrunners' kill. A bed used in the End explodes, and the blast takes its damage off the dragon whole when it is by the dragon's head (arrows do nothing to a perched dragon). It waits 10 blocks out from the exit fountain behind a two-high wall of cobblestone toward it (a shield from the blast), steps out of the dragon's breath, and each time the dragon perches on the fountain puts a bed on the ground under its head and clicks it: about 45 damage a bed, 5 beds for a full dragon; a perched dragon that has taken 50 flies off and comes back. It eats when hurt, puts out fire at your feet, and ends when the dragon dies, the beds run out (finish with fight hold), or maxSeconds. The result says the dragon's health before and after each bed.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(30).max(1800).optional().default(900),
+      minHealth: z.number().min(1).max(19).optional().default(6),
+      bombHealth: z.number().min(1).max(20).optional().default(12),
+      shield: z.boolean().optional().default(true),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "bed_bomb", "at the fountain", args.waitSeconds, (ctx) =>
+        bedBomb(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth, bombHealth: args.bombHealth, shield: args.shield }),
       ),
   },
   {

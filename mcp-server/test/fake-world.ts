@@ -128,6 +128,9 @@ export class FakeWorld implements Bridge {
   rayBreaks = false;
   /** The player lies in a bed (player.getState `sleeping`). */
   sleeping = false;
+  /** Beds set off in the Nether or the End: the centre of each blast (the bed's head half), and a hook per blast. */
+  explosions: P[] = [];
+  onExplode: ((at: P) => void) | undefined;
   /** The shelter reflex: "off" refuses it; else a request digs in 3 down, holds while a hostile is within 6, then ends. */
   shelterReflex: "on" | "off" = "off";
   reflex: string | null = null;
@@ -626,6 +629,22 @@ export class FakeWorld implements Bridge {
         return { started: true };
       }
       case "interact.placeBlock": {
+        // A click on a bed outside the Overworld: it explodes at its head half (BedBlock.useWithoutItem).
+        const clicked = this.blockAt(a as P);
+        if (clicked && /_bed\b/.test(clicked) && /the_(nether|end)$/.test(p.dimension)) {
+          let foot = { x: Math.floor(a.x), y: Math.floor(a.y), z: Math.floor(a.z) };
+          const facing = /facing=(north|south|west|east)/.exec(clicked)?.[1];
+          const [fx, fz] = facing === "north" ? [0, -1] : facing === "south" ? [0, 1] : facing === "west" ? [-1, 0] : facing === "east" ? [1, 0] : [0, 0];
+          if (/part=head/.test(clicked)) foot = { x: foot.x - fx, y: foot.y, z: foot.z - fz };
+          const head = { x: foot.x + fx, y: foot.y, z: foot.z + fz };
+          this.blocks.delete(key(foot));
+          if (/_bed\b/.test(this.blockAt(head) ?? "")) this.blocks.delete(key(head));
+          const at = { x: head.x + 0.5, y: head.y + 0.5, z: head.z + 0.5 };
+          this.explosions.push(at);
+          this.calls.push(`explode:${key(head)}`);
+          this.onExplode?.(at);
+          return { result: "SUCCESS" };
+        }
         const held = this.slots.get(p.selected);
         if (!held) return { result: "PASS" };
         const target = { x: (a.x as number) + this.placeShift.x, y: (a.y as number) + 1 + this.placeShift.y, z: (a.z as number) + this.placeShift.z };

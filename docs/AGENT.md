@@ -85,7 +85,7 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 
 ## Jobs
 
-`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `explore_stronghold`, `shoot_crystals`, `break_cages`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
+`travel_to`, `dig_up`, `explore`, `collect_blocks`, `craft_item`, `fight`, `sleep_in_bed`, `cast_portal`, `locate_stronghold`, `find_stronghold`, `explore_stronghold`, `shoot_crystals`, `break_cages`, `bed_bomb`, `branch_mine`, `dig_tunnel`, `blaze_stand`, `pick_up_items` and `build_structure` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. With the mod's `reflexes` on, a blocking wait (`waitSeconds` on a
 job tool or `job_status`) returns early when the player dies, takes damage (except during `fight`) or runs low
@@ -181,6 +181,11 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   kills or throws the player off), then digs down again (stepping back onto the column first). A column whose foot
   it cannot reach, or one left standing by an earlier try, makes it try another side. Needs a bow, arrows, a pickaxe
   and about 50 cobblestone.
+- **bed_bomb**: in the End with beds and no end crystal in sight, waits 10 blocks out from the exit fountain
+  behind a two-high wall of pillar blocks toward it; each time the dragon perches, places a bed with its head half
+  by the dragon's head and its foot toward the player, and clicks it (a bed explodes outside the Overworld; the
+  blast takes its damage off the dragon whole on its head). Steps out of the breath, puts out fire, eats when hurt;
+  ends when the dragon dies, the beds run out, or `maxSeconds`.
 - **cast_portal**: builds a Nether portal without mined obsidian, by bucket casting. With no lava source
   within 32 blocks it first looks for one in sight up to `searchRadius` blocks away (default 128; the sight
   scan, so no x-ray) and walks there; with none in sight it stops and says so. Next to a lava
