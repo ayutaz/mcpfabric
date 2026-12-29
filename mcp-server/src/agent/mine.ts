@@ -908,6 +908,8 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: MineOp
 
 /** dig_tunnel fills a missing floor only when the player would drop no more than this (no fall damage) onto a block. */
 const TUNNEL_FILL_DROP = 3;
+/** How far past a drop dig_tunnel looks for the floor to come back (to say how long the gap is). */
+const TUNNEL_GAP_LOOK = 16;
 /** How far under a missing floor dig_tunnel looks to say what a drop ends on. */
 const TUNNEL_DROP_LOOK = 40;
 /** Hurt this many times without a step forward: dig_tunnel stops (something keeps hitting the player in the tunnel). */
@@ -1037,6 +1039,23 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
   };
 
   /**
+   * For a tunnel stopped at a drop: whether the floor goes on beside the gap (left or right of it) and how far on the
+   * floor comes back, so that the next call can go round it or bridge a known gap by hand.
+   */
+  const wayRound = async (ahead: Pos): Promise<string> => {
+    // the two directions across the tunnel
+    const beside = ORDER.filter((n) => (DIRS[n]!.x === 0) !== (d.x === 0));
+    const on = Array.from({ length: TUNNEL_GAP_LOOK }, (_, i) => up(add(ahead, d, i + 1), -1));
+    const sideCells = beside.map((n) => up(add(ahead, DIRS[n]!), -1));
+    const probes = await rt.body.blocks([...sideCells, ...on]);
+    const firm = beside.map((n, i) => (solidFloor(probes[i]) ? `${n} (${fmtPos(sideCells[i]!)})` : "")).filter(Boolean);
+    const back = probes.slice(sideCells.length).findIndex((b) => solidFloor(b));
+    const sideText = firm.length ? `solid floor beside the gap to the ${firm.join(" and ")}` : `no floor beside the gap (${beside.join(" or ")})`;
+    const onText = back < 0 ? `no floor in the next ${TUNNEL_GAP_LOOK} blocks ${opts.direction}` : `the gap is ${back + 1} blocks long, the floor comes back at ${fmtPos(on[back]!)}`;
+    return `way round: ${sideText}; ${onText}. Go round it (travel_to), or start a tunnel at another height or from the far side.`;
+  };
+
+  /**
    * Hurt, off the tunnel's cell or in the air (a blast or an arrow knocks the player about; D1 12-29 was hit twice
    * at the end of its bridge): no step forward. Waits until the player stands again, walks it back into `feet` when it
    * was pushed out, and says whether the step may go on now (false: look at the cells ahead again first).
@@ -1124,7 +1143,8 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
       if (drop.fall === null || drop.fall > TUNNEL_FILL_DROP || !solidFloor(drop.onto)) {
         const onto = drop.onto?.loaded === false ? "unloaded blocks" : drop.onto ? `${shortId(drop.onto.id ?? "?")} at ${fmtPos(drop.onto)}` : undefined;
         const what = drop.fall === null ? `more than ${TUNNEL_DROP_LOOK} blocks down` : `${drop.fall} blocks down to ${onto}`;
-        throw new JobFailure(summary(`a drop ahead at ${fmtPos(under)}, ${what}: the tunnel stops at its edge (go round it, or dig on at another height)`));
+        throw new JobFailure(`${summary(`a drop ahead at ${fmtPos(under)}, ${what}: the tunnel stops at its edge`)}
+${await wayRound(ahead)}`);
       }
       if (!(await bridge(under))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with (or the block did not stay)`));
       rehold = true;

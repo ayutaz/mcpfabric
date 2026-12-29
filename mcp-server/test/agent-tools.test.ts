@@ -1185,9 +1185,17 @@ test("dig_tunnel stops at the edge of a drop over the lava sea, and never steps 
     world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:cobblestone", 64, 1);
     const out = await tool("dig_tunnel", { direction: "north", length: 20, waitSeconds: 30 });
     assert.match(out, /\[failed\][\s\S]*a drop ahead at 18 60 -6, 29 blocks down to lava at 18 31 -6: the tunnel stops at its edge[\s\S]*5 blocks of tunnel north at y 61 from 18 61 0 to 18 61 -5/, out);
+    assert.match(out, /way round: no floor beside the gap \(west or east\); no floor in the next 16 blocks north\./, out);
     assert.equal(world.blocks.get("18,60,-6"), undefined, "no bridge over the lava sea");
     assert.ok(!world.paths.some((p) => (p.z as number) < -5), `never walked over the drop: ${world.paths.map((p) => `${p.x} ${p.y} ${p.z}`).join(", ")}`);
     assert.equal(Math.floor(world.player.z), -5);
+
+    // A gap of 3 with the floor beside it to the east: said, for the next call to go round it.
+    for (let x = 16; x <= 20; x++) for (let z = -15; z <= -9; z++) for (let y = 54; y <= 64; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    for (let z = -6; z >= -8; z--) for (let y = 54; y <= 60; y++) world.set({ x: 19, y, z }, "minecraft:netherrack");
+    Object.assign(world.player, { x: 18.5, y: 61, z: -4.5 });
+    const gap = await tool("dig_tunnel", { direction: "north", length: 20, waitSeconds: 30 });
+    assert.match(gap, /a drop ahead at 18 60 -6[\s\S]*way round: solid floor beside the gap to the east \(19 60 -6\); the gap is 3 blocks long, the floor comes back at 18 60 -9\./, gap);
 
     // A short drop is filled as before, but a click the dedicated server refused ("Success[...]" predicted by the
     // client, placed null, no block) is read back: the job stops at the hole instead of stepping into it.
