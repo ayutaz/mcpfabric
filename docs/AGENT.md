@@ -171,7 +171,7 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   With several spawners' bearings, two more looks 28 blocks to the side place them (the bearings carry no distance)
   and it walks to within 3 blocks of the nearest (climbing to the blazes' height when they fly over it); blaze_stand
   then follows the bearing toward that one first. Past a forest it cannot reach it searches on; a step that walks over
-  75 s is given up.
+  45 s is given up, and a corner it cannot get within 24 blocks of counts as reached.
 - **dig_tunnel**: one straight 1x2 tunnel, `length` blocks in a direction at the level the player stands on, dug
   block by block with the best pickaxe (no path search a step). Ends at water or lava ahead, or when a `stopAt` block
   shows in the walls, floor or ceiling it opens; then it goes into that block's place and says where.

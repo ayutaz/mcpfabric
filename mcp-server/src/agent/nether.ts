@@ -220,7 +220,7 @@ export interface NetherSearchOptions {
 /** travel's stop for a crowd of blazes on the way (not the one for being hurt by them). */
 const BLAZE_CROWD_STOP = /^stopped: \d+ blazes within \d+ blocks/;
 /** Longest walk of one step (STEP blocks) before it is given up as stuck. */
-export const STEP_MS = 75_000;
+export const STEP_MS = 45_000;
 
 /**
  * `ctx` for a part of the job that ends at `ms`: cancelling it (or the job) throws JobCancelled inside. P3 12-29: a
@@ -668,7 +668,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
     let moved = await stepToward(to, crowd);
-    if (!moved && !crowd) {
+    // Blocked close to the corner (P7 12-29: a corner over a lava lake, 13 blocks short, tried for 25 minutes): the
+    // corner counts as reached.
+    const nearCorner = horizontalDistance(await rt.body.self(), corner) <= 24;
+    if (!moved && !crowd && !nearCorner) {
       // Blocked (lava, a drop dig_tunnel stops at): a step to either side first, so that the arm goes round it.
       const d = (state.first + state.leg) % 4;
       for (const k of [(d + 1) % 4, (d + 3) % 4]) {
