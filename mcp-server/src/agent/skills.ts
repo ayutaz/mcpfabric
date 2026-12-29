@@ -501,11 +501,38 @@ function pillarStack(inv: { hotbar: { id: string; count: number }[]; main: { id:
   return [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
 }
 
+/**
+ * A pillar block in the main hand, and its id: the one held, else the hotbar's biggest stack, else one brought from the
+ * main inventory. In practice (12-29) holdItem of the biggest stack (cobbled deepslate, in the main inventory) left the
+ * cobblestone the walker's pillar step had taken in hand, and every block of the wall failed (NO_CLICK_GIVES_THAT_STATE).
+ */
+async function pillarInHand(rt: AgentRuntime): Promise<string | undefined> {
+  const inv = await rt.body.inventory();
+  const held = inv.hotbar.find((b) => b.slot === inv.selectedSlot);
+  if (held && PILLAR_BLOCK.test(held.id)) return held.id;
+  const hot = inv.hotbar.filter((b) => PILLAR_BLOCK.test(b.id)).sort((a, b) => b.count - a.count)[0];
+  if (hot) {
+    await rt.body.selectHotbar(hot.slot);
+    return hot.id;
+  }
+  const stack = pillarStack(inv);
+  if (!stack) return undefined;
+  await holdItem(rt, stack.id);
+  const now = await rt.body.inventory();
+  const inHand = now.hotbar.find((b) => b.slot === now.selectedSlot);
+  return inHand && PILLAR_BLOCK.test(inHand.id) ? inHand.id : undefined;
+}
+
 /** How far (blocks) the platform's guard looks for the dragon's breath, and the margin round a cloud's radius. */
 const PLATFORM_BREATH_SEEN = 16;
 const PLATFORM_BREATH_EDGE = 0.6;
-/** Feet at most this many blocks over the platform's floor level when going up out of the breath. */
-const PLATFORM_RISE_MAX = 2;
+/**
+ * Feet at most this many blocks over the platform's floor level when going up out of the breath. A cloud at the feet
+ * also reaches the level under them (its 0.5 against a body 1.8 high), so a second fireball's cloud while the player
+ * stands over the first can only be got out of by going higher (practice 12-29: two clouds 20 s apart, the dragon's
+ * on top of the one put there).
+ */
+const PLATFORM_RISE_MAX = 3;
 /** The longest wait for a breath cloud to go from the platform's level before the bridge goes on (a fireball's lasts 30 s). */
 const BREATH_WAIT_MS = 35_000;
 
@@ -524,27 +551,78 @@ export function breathAt(clouds: NearbyEntity[], p: Pos, margin = PLATFORM_BREAT
   return clouds.find((c) => horizontalDistance(c, p) <= (c.radius ?? 3) + margin && c.y < p.y + 1.8 && c.y + 0.5 > p.y + 0.01);
 }
 
-/** Jump and put a pillar block under the feet: true when the player stands a block higher. */
+/**
+ * Jump and put a pillar block under the feet: true when the player stands a block higher. The block goes under the
+ * column the player is over at the top of the jump: each hit of the breath knocks the player aside (in practice on
+ * 12-29 a jump began over one column and came down over the next, and the block went into the first).
+ */
 async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
-  const me = await rt.body.self();
-  const fy = Math.floor(me.y + 0.01);
-  const cell = { x: Math.floor(me.x), y: fy, z: Math.floor(me.z) };
-  for (let t = 0; t < 3; t++) {
-    ctx.checkpoint();
-    const stack = pillarStack(await rt.body.inventory());
-    if (!stack) return false;
-    await holdItem(rt, stack.id);
-    await rt.body.lookAt({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }).catch(() => undefined);
-    try {
-      await rt.body.setMovement({ jump: true });
-      await ctx.sleep(280);
-    } finally {
-      await rt.body.setMovement({ jump: false }).catch(() => undefined);
-    }
-    await rt.body.placeAt(cell, stack.id).catch(() => undefined);
-    if (await waitFor(ctx, async () => (await rt.body.self()).y >= fy + 0.99, 900, 100)) return true;
+  if (!(await pillarInHand(rt))) {
+    ctx.log("no pillar blocks (cobblestone, netherrack, dirt...) to put under the feet");
+    return false;
   }
+  // The walker's pillar step, which jumps and puts the block under the feet on the client's own tick, past the top of
+  // the jump, and again when the server takes it back. Placed from here a call at a time, a block went in a tick or
+  // two late, on the way down, and failed ("Fail[]", "CANNOT_PLACE") two times in three (practice 12-29). Once more
+  // from where the player is then: a hit's knock-back can take it off its column as the step starts ("No path found"
+  // from a hop, practice 12-29).
+  const t0 = Date.now();
+  const misses: string[] = [];
+  for (let attempt = 0; attempt < 2 && Date.now() - t0 < 3000; attempt++) {
+    const fy = await standingLevel(rt);
+    const me = await rt.body.self();
+    // Under the body, in a column with a block under it to set this one on (the platform's floor, or the block stood
+    // on): knocked to the platform's edge, the middle of the body can hang over the void (practice 12-29: NO_SUPPORT
+    // at z 3 with the feet still on z 2).
+    const home = { x: Math.floor(me.x), z: Math.floor(me.z) };
+    const supported = (x: number, z: number) =>
+      fy === END_PLATFORM.y + 1 ? Math.abs(x - END_PLATFORM.x) <= 2 && Math.abs(z - END_PLATFORM.z) <= 2 : x === home.x && z === home.z;
+    const cols = [[0, 0], [-0.29, -0.29], [-0.29, 0.29], [0.29, -0.29], [0.29, 0.29]].map(([dx, dz]) => ({ x: Math.floor(me.x + dx!), z: Math.floor(me.z + dz!) }));
+    const col = cols.find((c) => supported(c.x, c.z)) ?? home;
+    const t1 = Date.now();
+    let why = "";
+    try {
+      await rt.body.pathTo({ x: col.x, y: fy + 1, z: col.z }, { reachRadius: 0.5, timeoutSeconds: 3, allowDig: false, allowPillar: true, allowSwim: false });
+      while (Date.now() - t1 < 2500) {
+        ctx.checkpoint();
+        const st = await rt.body.navStatus();
+        if (!st.active) {
+          why = st.state;
+          break;
+        }
+        await ctx.sleep(50);
+      }
+    } catch (err) {
+      why = err instanceof Error ? err.message.slice(0, 40) : String(err);
+    } finally {
+      await rt.body.navStop().catch(() => undefined);
+    }
+    const ok = await waitFor(ctx, async () => {
+      const s = await rt.body.self();
+      return s.onGround !== false && s.y >= fy + 0.99 && s.y < fy + 1.3;
+    }, 600, 50);
+    if (ok) return true;
+    const self = await rt.body.self();
+    misses.push(`from level ${fy} at ${col.x} ${col.z} in ${((Date.now() - t1) / 1000).toFixed(1)} s (the walker: ${why || "still going"}; then at ${self.x.toFixed(1)} ${self.y.toFixed(2)} ${self.z.toFixed(1)}${self.reflex ? `, reflex ${self.reflex}` : ""})`);
+    if (!self.dimension.endsWith("the_end")) break; // dead
+  }
+  ctx.log(`could not get a block up: ${misses.join("; ")}`);
   return false;
+}
+
+/**
+ * The feet's level of the block the player stands on, also in the air (a hit's knock-back hop): one over the first
+ * block under it. Read from the height while airborne, a rise in practice (12-29) aimed a block too high.
+ */
+async function standingLevel(rt: AgentRuntime): Promise<number> {
+  const me = await rt.body.self();
+  const y = Math.floor(me.y + 0.01);
+  if (me.onGround !== false) return y;
+  const x = Math.floor(me.x);
+  const z = Math.floor(me.z);
+  const under = await rt.body.blocks([0, 1, 2].map((d) => ({ x, y: y - d, z })));
+  const k = under.findIndex((b) => b.air === false);
+  return k < 0 ? y : y - k + 1;
 }
 
 /**
@@ -557,10 +635,11 @@ async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
 async function dodgeBreath(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
   const clouds = await breathClouds(rt);
   if (!clouds.length) return false;
-  const me = await rt.body.self();
+  // Where the feet stand, also in a hit's knock-back hop.
+  const fy = await standingLevel(rt);
+  const me = { ...(await rt.body.self()), y: fy };
   const c = breathAt(clouds, me);
   if (!c) return false;
-  const fy = Math.floor(me.y + 0.01);
   const base = END_PLATFORM.y + 1;
   const what = `in the dragon's breath (a cloud of radius ${(c.radius ?? 3).toFixed(1)} at ${fmtPos(c)}), health ${me.health.toFixed(1)}`;
   if (fy > base && !breathAt(clouds, { ...me, y: fy - 1 })) {
@@ -570,42 +649,136 @@ async function dodgeBreath(rt: AgentRuntime, ctx: JobContext): Promise<boolean> 
       return true;
     }
   }
-  if (fy - base < PLATFORM_RISE_MAX && !breathAt(clouds, { ...me, y: fy + 1 })) {
+  // Up to the lowest level out of every cloud (one over a cloud at the feet; two when another lies a block up).
+  let up = 0;
+  for (let k = 1; fy + k - base <= PLATFORM_RISE_MAX; k++) {
+    if (!breathAt(clouds, { ...me, y: fy + k })) {
+      up = k;
+      break;
+    }
+  }
+  if (up > 0) {
     const [head] = await rt.body.blocks([{ x: Math.floor(me.x), y: fy + 2, z: Math.floor(me.z) }]);
-    if (head?.air !== false && (await riseOneBlock(rt, ctx))) {
-      ctx.log(`${what}: a block up, out of it (a cloud is half a block high)`);
+    let rose = 0;
+    while (head?.air !== false && rose < up && (await riseOneBlock(rt, ctx))) rose++;
+    if (rose === up) {
+      ctx.log(`${what}: ${up === 1 ? "a block" : `${up} blocks`} up, out of it (a cloud is half a block high)`);
       return true;
     }
   }
-  ctx.log(`${what}: could not get out of it (no block up or down that is clear, or no blocks to stand on)`);
+  ctx.log(`${what}: could not get out of it (standing at level ${fy}; no block up or down that is clear, or no blocks to stand on)`);
   return false;
 }
 
 /**
- * Wait, out of the breath, until no cloud lies on the platform's level round `at` (the way out or the bridge), at most
- * BREATH_WAIT_MS; a new cloud on the player sends it up or down again.
+ * The client's respawn shelter reflex brought through the portal (it was digging in by the stronghold's portal after
+ * a death) holds the body and seals over the head: on the obsidian platform it shelters from nothing and keeps the
+ * player from getting out of the breath (practice 12-29: no block got under the feet with it running).
+ */
+async function endShelterHere(rt: AgentRuntime, ctx: JobContext, s: SelfState): Promise<void> {
+  if (!s.reflex?.startsWith("shelter")) return;
+  const r = await rt.body.shelterEnd().catch(() => undefined);
+  ctx.log(`the shelter reflex (${s.reflex}) was running on the End platform: ended it (${(r as { result?: string } | undefined)?.result ?? "no answer"})`);
+}
+
+/**
+ * Back down the blocks put under the feet while the levels under them are out of every cloud, to the platform's floor
+ * (inside the wall's two rows, where a new cloud on the feet has a block up still behind the wall). Breaks only pillar
+ * blocks; true when it went down.
+ */
+async function settleDown(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const base = END_PLATFORM.y + 1;
+  let went = false;
+  for (let n = 0; n < PLATFORM_RISE_MAX; n++) {
+    const fy = await standingLevel(rt);
+    if (fy <= base) break;
+    const me = await rt.body.self();
+    if (breathAt(await breathClouds(rt), { ...me, y: fy - 1 })) break;
+    const [under] = await rt.body.blocks([{ x: Math.floor(me.x), y: fy - 1, z: Math.floor(me.z) }]);
+    if (!under || !PILLAR_BLOCK.test(under.id ?? "") || (await digDownHere(rt, ctx, 1)) === 0) break;
+    went = true;
+  }
+  return went;
+}
+
+/**
+ * How long a breath cloud may still lie (ms): a fireball's grows from 3 to 7 over its 30 s, so its radius tells its
+ * age; the sitting dragon's flame leaves one of radius 5 for 10 s. The longer of the two, and a little more.
+ */
+function breathLeftMs(c: NearbyEntity): number {
+  const r = c.radius ?? 3;
+  const fireball = Math.max(0, ((7 - r) / 4) * 30_000);
+  return Math.min(BREATH_WAIT_MS, Math.max(fireball, 10_000) + 3_000);
+}
+
+/**
+ * Wait, out of the breath, until no cloud lies on the platform's level round `at` (the way out, the bridge, or where
+ * the player stands), for as long as the cloud's radius says it may still lie (BREATH_WAIT_MS at most); a carried
+ * shield is raised toward the dragon meanwhile, and a new cloud on the player sends it up or down again.
  */
 async function waitBreathOff(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<void> {
   const level = { x: at.x, y: END_PLATFORM.y + 1, z: at.z };
   const first = breathAt(await breathClouds(rt), level, PLATFORM_BREATH_EDGE + 1);
   if (!first) return;
-  ctx.log(`the dragon's breath lies on the platform's level at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}): waiting out of it for it to go`);
+  const until = Date.now() + breathLeftMs(first);
+  ctx.log(`the dragon's breath lies on the platform's level at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}, up to ${Math.round((until - Date.now()) / 1000)} s left): waiting out of it for it to go`);
   ctx.progress("on the End platform, out of the dragon's breath: waiting for it to go");
-  const gone = await waitFor(ctx, async () => {
-    await dodgeBreath(rt, ctx);
-    return !breathAt(await breathClouds(rt), level, PLATFORM_BREATH_EDGE + 1);
-  }, BREATH_WAIT_MS, 250);
-  if (!gone) ctx.log(`the dragon's breath stayed on the platform's level for ${BREATH_WAIT_MS / 1000} s: going on anyway`);
+  const shield = await shieldToOffhand(rt, ctx).catch(() => false);
+  let raised = false;
+  const raise = async () => {
+    if (!shield || raised) return;
+    await equipWeapon(rt).catch(() => undefined);
+    raised = await rt.body.startUsing().then(() => true, () => false);
+  };
+  try {
+    await raise();
+    let gone = false;
+    while (Date.now() < until) {
+      ctx.checkpoint();
+      const clouds = await breathClouds(rt);
+      if (!breathAt(clouds, level, PLATFORM_BREATH_EDGE + 1)) {
+        gone = true;
+        break;
+      }
+      const me = await rt.body.self();
+      const fy = await standingLevel(rt);
+      const under = fy > END_PLATFORM.y + 1 && !breathAt(clouds, { ...me, y: fy - 1 });
+      if (breathAt(clouds, { ...me, y: fy }) || under) {
+        // Shield down: the use key would place the block put in hand (or break with the weapon).
+        if (raised) await rt.body.stopUsing().catch(() => undefined);
+        raised = false;
+        if (!(await dodgeBreath(rt, ctx)) && under) await settleDown(rt, ctx);
+        await raise();
+      }
+      const drag = raised ? await dragonAt(rt) : undefined;
+      if (drag) await rt.body.lookAt({ x: drag.x, y: drag.y, z: drag.z }).catch(() => undefined);
+      await ctx.sleep(250);
+    }
+    if (gone) {
+      if (raised) await rt.body.stopUsing().catch(() => undefined);
+      raised = false;
+      await settleDown(rt, ctx);
+      ctx.log(`the dragon's breath has gone from the platform's level: now at ${fmtPos(await rt.body.self())}`);
+    }
+    else ctx.log(`the dragon's breath was still on the platform's level after ${Math.round(breathLeftMs(first) / 1000)} s: going on anyway`);
+  } finally {
+    if (raised) await rt.body.stopUsing().catch(() => undefined);
+  }
 }
 
 /** The End platform's guard against the dragon's breath, as a job of its own (see watchEndArrival). */
 export async function escapeEndBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  await endShelterHere(rt, ctx, await rt.body.self());
   const moved = await dodgeBreath(rt, ctx);
+  const me0 = await rt.body.self();
+  if (breathAt(await breathClouds(rt), me0)) {
+    return `still in the dragon's breath on the End platform at ${fmtPos(me0)}, health ${me0.health.toFixed(1)} (see the log): get out of it at once — a block up (jump and place one under you) or off the platform's level`;
+  }
+  // Over it (or beside it) until it has gone from the platform's level.
+  await waitBreathOff(rt, ctx, me0);
   const me = await rt.body.self();
-  const clear = !breathAt(await breathClouds(rt), me);
-  if (moved && clear) return `got out of the dragon's breath on the End platform: now at ${fmtPos(me)}, health ${me.health.toFixed(1)}. Its cloud lasts up to 30 s; travel_to the island waits for it to go from the platform's level`;
-  if (clear) return `out of the dragon's breath on the End platform at ${fmtPos(me)}`;
-  return `still in the dragon's breath on the End platform at ${fmtPos(me)}, health ${me.health.toFixed(1)} (see the log): get out of it at once — a block up (jump and place one under you) or off the platform's level`;
+  if (moved) return `got out of the dragon's breath on the End platform and waited over it until it went: now at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
+  return `out of the dragon's breath on the End platform at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
 }
 
 /**
@@ -619,52 +792,97 @@ export async function escapeEndBreath(rt: AgentRuntime, ctx: JobContext): Promis
 export async function wallEndPlatform(rt: AgentRuntime, ctx: JobContext): Promise<string> {
   const s0 = await rt.body.self();
   if (!onEndPlatform(s0)) return `not on the End's arrival platform (at ${fmtPos(s0)}): no wall built`;
+  await endShelterHere(rt, ctx, s0);
+  // Come through the portal into a cloud left on the platform (D1 12-29 19:06): a block up before anything else.
+  const first = breathAt(await breathClouds(rt), s0);
+  if (first && (await riseOneBlock(rt, ctx))) {
+    ctx.log(`came through the portal into the dragon's breath (a cloud of radius ${(first.radius ?? 3).toFixed(1)} at ${fmtPos(first)}), health ${s0.health.toFixed(1)}: a block up first`);
+  }
   await rt.body.setMovement({ forward: false, back: false, left: false, right: false, jump: false, sprint: false, sneak: true });
   // Out of the dragon's breath first, in the 3x3 inside: a cloud can lie on the platform as the player comes through
   // the portal (D1 12-29 19:04 died 4 s after), and the wall cannot keep a fireball's off (see breathAt).
   const me = await rt.body.self();
   const inside = Math.abs(Math.floor(me.x) - END_PLATFORM.x) <= 1 && Math.abs(Math.floor(me.z) - END_PLATFORM.z) <= 1;
   const breathNow = breathAt(await breathClouds(rt), me) !== undefined;
-  if ((!inside || !breathNow) && (Math.abs(me.x - PLATFORM_MIDDLE.x) > 1.2 || Math.abs(me.z - PLATFORM_MIDDLE.z) > 1.2)) await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
+  // Not off a block put under the feet: stepping down off it into the cloud, the next hit knocked the player off the
+  // platform (practice 12-29).
+  const raisedNow = (await standingLevel(rt)) > END_PLATFORM.y + 1;
+  if (!raisedNow && (!inside || !breathNow) && (Math.abs(me.x - PLATFORM_MIDDLE.x) > 1.2 || Math.abs(me.z - PLATFORM_MIDDLE.z) > 1.2)) await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
   await dodgeBreath(rt, ctx);
+  let hp = (await rt.body.self()).health;
+  let rose = false;
   let placed = 0;
   let high = 0;
-  for (const y of [END_PLATFORM.y + 1, END_PLATFORM.y + 2]) {
-    ctx.checkpoint();
-    const ring = platformRing(y);
-    const probes = await rt.body.blocks(ring);
-    const open = ring.filter((_, i) => probes[i]?.loaded && probes[i]?.air !== false);
-    // The side the dragon is on first: it can fling the player while the wall goes up.
-    const drag = await dragonAt(rt);
-    if (drag) open.sort((a, b) => horizontalDistance(centerOf(a), drag) - horizontalDistance(centerOf(b), drag));
-    const inv = await rt.body.inventory();
-    const have = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).reduce((n, b) => n + b.count, 0);
-    // The second row only with blocks to spare for the bridge.
-    if (y > END_PLATFORM.y + 1 && have - open.length < PLATFORM_BRIDGE_RESERVE) break;
-    if (open.length > 0 && have === 0) {
-      if (y === END_PLATFORM.y + 1) return `no blocks to wall the End platform in (cobblestone, dirt...): ${placed} placed`;
-      break;
-    }
-    for (const cell of open) {
+  for (let pass = 0; pass < 2; pass++) {
+    high = 0;
+    const missed: string[] = [];
+    for (const y of [END_PLATFORM.y + 1, END_PLATFORM.y + 2]) {
       ctx.checkpoint();
-      // A fireball's cloud can come down on the player while the wall goes up (D1 12-29 19:01, at the 17th block).
-      await dodgeBreath(rt, ctx);
-      ctx.progress(`walling the End platform in against the dragon's wings: ${placed} blocks`);
-      const stack = pillarStack(await rt.body.inventory());
-      if (!stack) break;
-      await holdItem(rt, stack.id);
-      await rt.body.placeAt(cell, stack.id).catch(() => undefined);
-      if ((await rt.body.blocks([cell]))[0]?.air === false) placed++;
+      const ring = platformRing(y);
+      const probes = await rt.body.blocks(ring);
+      const open = ring.filter((_, i) => probes[i]?.loaded && probes[i]?.air !== false);
+      // The side the dragon is on first: it can fling the player while the wall goes up.
+      const drag = await dragonAt(rt);
+      if (drag) open.sort((a, b) => horizontalDistance(centerOf(a), drag) - horizontalDistance(centerOf(b), drag));
+      const inv = await rt.body.inventory();
+      const have = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id)).reduce((n, b) => n + b.count, 0);
+      // The second row only with blocks to spare for the bridge.
+      if (y > END_PLATFORM.y + 1 && have - open.length < PLATFORM_BRIDGE_RESERVE) break;
+      if (open.length > 0 && have === 0) {
+        if (y === END_PLATFORM.y + 1 && pass === 0) return `no blocks to wall the End platform in (cobblestone, dirt...): ${placed} placed`;
+        break;
+      }
+      for (const cell of open) {
+        ctx.checkpoint();
+        // A fireball's cloud can come down on the player while the wall goes up (D1 12-29 19:01, at the 17th block).
+        await dodgeBreath(rt, ctx);
+        // Hurt with no cloud in sight (one not seen yet, or seen too late): a block up first all the same, once.
+        const now = await rt.body.self();
+        // Dead (back at the spawn point): practice 12-29 went on walling in the Overworld.
+        if (!now.dimension.endsWith("the_end")) return `left the End while walling its platform in (died?): now at ${fmtPos(now)} in ${now.dimension}, ${placed} blocks placed`;
+        if (now.health < hp - 0.9 && !rose && Math.floor(now.y + 0.01) === END_PLATFORM.y + 1) {
+          rose = true;
+          const up = await riseOneBlock(rt, ctx);
+          ctx.log(`hurt while walling the End platform in (health ${hp.toFixed(1)} → ${now.health.toFixed(1)}): ${up ? "a block up first, out of any breath on the platform" : "could not get a block up"}`);
+        }
+        hp = (await rt.body.self()).health;
+        ctx.progress(`walling the End platform in against the dragon's wings: ${placed} blocks`);
+        const block = await pillarInHand(rt);
+        if (!block) break;
+        const r: { result: string; reachable?: string[] } = await rt.body.placeAt(cell, block).catch((err: Error) => ({ result: err.message }));
+        if ((await rt.body.blocks([cell]))[0]?.air === false) placed++;
+        else missed.push(`${fmtPos(cell)} ${r.result.slice(0, 30)}${r.reachable?.length ? ` (${shortId(block)} in hand, could place ${r.reachable.slice(0, 2).join(", ")})` : ""}`);
+      }
+      const after = await rt.body.blocks(ring);
+      if (after.every((b) => b.air === false)) high++;
+      else {
+        const me = await rt.body.self();
+        ctx.log(`the wall's row at y ${y} is not closed from ${me.x.toFixed(1)} ${me.y.toFixed(1)} ${me.z.toFixed(1)} (${after.filter((b) => b.air !== false).length} open; missed ${missed.slice(-3).join("; ") || "none"})`);
+        break;
+      }
     }
-    const after = await rt.body.blocks(ring);
-    if (after.every((b) => b.air === false)) high++;
-    else break;
+    // Inside the wall there is no edge to creep to: walk at full speed again (a partial wall keeps sneaking).
+    if (high > 0) await rt.body.setMovement({ sneak: false }).catch(() => undefined);
+    await dodgeBreath(rt, ctx);
+    // Over the breath (or beside it inside the wall) until it has gone from the platform's level, shield up: the model
+    // would otherwise step down into it.
+    const me1 = await rt.body.self();
+    if (breathAt(await breathClouds(rt), { ...me1, y: END_PLATFORM.y + 1 }, PLATFORM_BREATH_EDGE + 1)) await waitBreathOff(rt, ctx, me1);
+    // Up on a block on the wall's line (the breath's hits knocked the player out to the edge before it got up: practice
+    // 12-29), where the wall cannot go up round it, or the wall short of 2 high from a block off the middle (out of
+    // reach of the far side): down into the middle once the breath has gone, and finish the wall.
+    const me2 = await rt.body.self();
+    const onEdge = Math.abs(Math.floor(me2.x) - END_PLATFORM.x) === 2 || Math.abs(Math.floor(me2.z) - END_PLATFORM.z) === 2;
+    if (pass > 0 || (!onEdge && high >= 2) || breathAt(await breathClouds(rt), { ...PLATFORM_MIDDLE }, PLATFORM_BREATH_EDGE + 1)) break;
+    if (!onEdge && high === 0 && placed === 0) break;
+    ctx.log(onEdge
+      ? `up on the wall's line at ${fmtPos(me2)}: down into the middle of the platform to finish the wall`
+      : `the wall is ${high} high from ${fmtPos(me2)}: into the middle of the platform to finish it`);
+    await rt.body.setMovement({ sneak: true }).catch(() => undefined);
+    await walkOnPlatform(rt, ctx, PLATFORM_MIDDLE);
   }
-  // Inside the wall there is no edge to creep to: walk at full speed again (a partial wall keeps sneaking).
-  if (high > 0) await rt.body.setMovement({ sneak: false }).catch(() => undefined);
-  await dodgeBreath(rt, ctx);
   const end = await rt.body.self();
-  const raised = Math.floor(end.y + 0.01) > END_PLATFORM.y + 1 ? ` You stand on a block in the middle, over the dragon's breath (half a block high) that lies on the platform; its cloud lasts up to 30 s.` : "";
+  const raised = Math.floor(end.y + 0.01) > END_PLATFORM.y + 1 ? ` You stand on a block (out of the dragon's breath, which is half a block high, if it comes down on the platform).` : "";
   if (high === 0) return `walled the End platform in only partly (${placed} blocks placed): the dragon's wings can still fling you off.${raised}`;
   return `walled the End platform in, ${high} high (${placed} blocks placed): stand inside while the dragon is about; travel_to the island breaks out on its side and lays the bridge.${raised}`;
 }
@@ -818,11 +1036,10 @@ async function bridgeFromPlatform(rt: AgentRuntime, ctx: JobContext, minHealth: 
       return `bridged ${laid} block${laid === 1 ? "" : "s"} from the End platform: island ground at ${fmtPos(next)}`;
     }
     if (floor.air !== false) {
-      const stack = pillarStack(await rt.body.inventory());
-      if (!stack) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
-      await holdItem(rt, stack.id);
+      const block = await pillarInHand(rt);
+      if (!block) throw new JobFailure(`no blocks to bridge from the End platform to the island (cobblestone, dirt...): ${laid} laid`);
       ctx.progress(`bridging from the End platform: ${laid} blocks`);
-      const res = await rt.body.placeAt(next, stack.id).catch((err: Error) => ({ result: err.message, placed: false }));
+      const res = await rt.body.placeAt(next, block).catch((err: Error) => ({ result: err.message, placed: false }));
       if (!/^success/i.test(res.result) && (await rt.body.blocks([next]))[0]?.air !== false) {
         throw new JobFailure(`could not lay the bridge from the End platform at ${fmtPos(next)} (${res.result}): ${laid} laid`);
       }

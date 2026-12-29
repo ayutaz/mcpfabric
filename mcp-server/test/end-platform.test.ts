@@ -170,14 +170,17 @@ test("travel waits inside the wall while the dragon is near, and a hit on the br
  * The dragon's breath on the platform: a cloud's box is `radius` round its middle and 0.5 high from its y. Each block
  * placed (about 0.8 s in the game, a cloud hits once a second) while the player's box touches it costs 4 health, as
  * in D1 (12-29 19:01: 19.5 → 15.5 → 11.5 → 7.5, dead in 5 s). A jump lifts the player 1.15 until the next placeAt,
- * which lands it on the block put under it, or back down.
+ * which lands it on the block put under it, or back down; the walker's pillar step (nav.pathTo a block up with
+ * allowPillar) puts one under the feet and stands on it. state.order lists the pillar steps and blocks placed.
  */
 function breathWorld() {
   const env = endWorld();
   const { world } = env;
   const p = world.player;
+  world.gravity = true;
   let airborne: number | undefined;
-  const state = { dead: false, lowest: 20 };
+  const state = { dead: false, lowest: 20, fadeAfter: 8, order: [] as string[] };
+  let overLooks = 0;
   const inCloud = () => world.mobs.some((m) => /area_effect_cloud$/.test(m.type) && Math.hypot(m.x - p.x, m.z - p.z) <= (m.radius ?? 3) + 0.3 && m.y < p.y + 1.8 && m.y + 0.5 > p.y);
   const hurt = () => {
     if (!inCloud()) return;
@@ -192,8 +195,28 @@ function breathWorld() {
       airborne = Math.floor(p.y + 0.01);
       p.y = airborne + 1.15;
     }
-    if (method === "interact.placeAt") hurt();
+    // The walker's pillar step: up a block onto one put under the feet (half a second, before a fresh cloud's first hit).
+    if (method === "nav.pathTo" && params.allowPillar === true && Math.floor(Number(params.y)) === Math.floor(p.y + 0.01) + 1) {
+      state.order.push(`pillar ${Math.floor(Number(params.x))},${Math.floor(Number(params.y))},${Math.floor(Number(params.z))}`);
+      const cell = `${Math.floor(Number(params.x))},${Math.floor(p.y + 0.01)},${Math.floor(Number(params.z))}`;
+      if (!world.blocks.has(cell)) {
+        world.blocks.set(cell, "minecraft:cobblestone");
+      }
+      p.y = Math.floor(p.y + 0.01) + 1;
+      return { started: true, pathLength: 1 };
+    }
+    if (method === "interact.placeAt") {
+      hurt();
+      const at = params as { x?: number; y?: number; z?: number };
+      state.order.push(`place ${at.x},${at.y},${at.z}`);
+    }
+    // A cloud runs out once the wall stands and the player has been out of it for fadeAfter looks for entities: its 30 s.
+    if (method === "perception.entities" && world.mobs.some((m) => /area_effect_cloud$/.test(m.type)) && !inCloud() && ring(50).every((c) => world.blocks.has(c)) && ++overLooks >= state.fadeAfter) {
+      world.mobs = world.mobs.filter((m) => !/area_effect_cloud$/.test(m.type));
+      overLooks = 0;
+    }
     const out = await call(method, params);
+    if (method === "player.getState" && airborne !== undefined) Object.assign(out as object, { onGround: false });
     if (method === "interact.placeAt" && airborne !== undefined) {
       const under = world.blocks.get(`${Math.floor(p.x)},${airborne},${Math.floor(p.z)}`);
       p.y = under ? airborne + 1 : airborne;
@@ -212,12 +235,15 @@ test("a fireball's breath landing on the player while the wall goes up sends it 
   const { world, rt, state } = breathWorld();
   world.player.dimension = "minecraft:the_end";
   Object.assign(world.player, { x: 100.5, y: 49, z: 0.5 });
-  world.give("minecraft:cobblestone", 64, 4);
+  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_sword", 1, 1).give("minecraft:shield", 1, 7);
+  world.mobs.push({ uuid: "d1", type: "minecraft:ender_dragon", x: 130.5, y: 70, z: 0.5, health: 200 });
   let places = 0;
+  let raised = 0;
   const call = world.call.bind(world);
   world.call = (async (method: string, params: Record<string, unknown> = {}) => {
     // The cloud is put at the player's feet (within 4 blocks of the burst), as DragonFireball.onHit does.
     if (method === "interact.placeAt" && ++places === 17) world.mobs.push(cloudAt(world.player.x, world.player.y, world.player.z));
+    if (method === "control.startUsing") raised++;
     return call(method, params);
   }) as typeof world.call;
   const job = rt.jobs.start("end_wall", "test", (ctx) => wallEndPlatform(rt, ctx));
@@ -227,11 +253,15 @@ test("a fireball's breath landing on the player while the wall goes up sends it 
     assert.ok(!state.dead, `died in the breath\n${log}`);
     assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
     assert.match(log, /in the dragon's breath \(a cloud of radius 3\.0 at 101 49 1\), health 16\.0: a block up, out of it/, log);
-    assert.equal(world.player.y, 50, "stands a block up");
-    assert.equal(world.blocks.get("100,49,0"), "minecraft:cobblestone", "on a block in the middle");
+    assert.equal(world.player.y, 49, "back down on the floor once the breath has gone");
+    assert.ok(!world.blocks.has("100,49,0") && !world.blocks.has("101,49,0"), "the block under the feet taken back");
     assert.ok(state.lowest >= 16, `at most one hit (lowest ${state.lowest})`);
     for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
-    assert.match(String(j.result), /walled the End platform in, 2 high .*You stand on a block in the middle, over the dragon's breath/);
+    assert.match(String(j.result), /walled the End platform in, 2 high \(32 blocks placed\)/);
+    // Then over the breath, shield up toward the dragon, until it has gone.
+    assert.match(log, /the dragon's breath lies on the platform's level at 101 49 1 \(radius 3\.0, up to 33 s left\): waiting out of it for it to go/, log);
+    assert.match(log, /the dragon's breath has gone from the platform's level/, log);
+    assert.ok(raised > 0, "the shield went up");
   } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
@@ -241,12 +271,12 @@ test("a fireball's breath landing on the player while the wall goes up sends it 
 test("coming through the portal into breath that lies on the platform, the player goes a block up before walling", async () => {
   // D1 (12-29 19:04): died 4 s after arriving. Nobody was in the End for almost 3 minutes, so the cloud of the death
   // before had stood still there with 10 s of its 30 left.
-  const { world, rt, state, inputs } = breathWorld();
+  const { world, rt, state } = breathWorld();
   world.reflexes = true;
   world.give("minecraft:cobblestone", 64, 4);
   Object.assign(world.player, { dimension: "minecraft:overworld", x: 630.5, y: -21, z: 1367.5 });
   world.mobs.push(cloudAt(100.2, 49, 0.1, 5.7));
-  const stop = watchEndArrival(rt, 20, 20);
+  const stop = watchEndArrival(rt, 20);
   try {
     await new Promise((r) => setTimeout(r, 80));
     Object.assign(world.player, { dimension: "minecraft:the_end", x: 100.5, y: 49, z: 0.5 });
@@ -261,10 +291,9 @@ test("coming through the portal into breath that lies on the platform, the playe
     const log = done.log.join("\n");
     assert.ok(!state.dead, `died in the breath\n${log}`);
     assert.equal(done.state, "done", `${String(done.result)}\n${log}`);
-    const placed = inputs.filter((e) => e.place).map((e) => e.place!);
-    assert.equal(placed[0], "100,49,0", `the first block goes under the feet: ${placed.slice(0, 4).join(" ")}`);
+    assert.equal(state.order[0], "pillar 100,50,0", `a block up before the first block of the wall: ${state.order.slice(0, 4).join(" ")}`);
     assert.ok(state.lowest >= 16, `at most one hit (lowest ${state.lowest})`);
-    assert.equal(world.player.y, 50);
+    assert.equal(world.player.y, 49, "back down once it went");
     for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
   } finally {
     stop();
@@ -278,7 +307,7 @@ test("after the wall, breath coming down on the player starts end_breath, which 
   world.reflexes = true;
   world.give("minecraft:cobblestone", 64, 4);
   Object.assign(world.player, { dimension: "minecraft:overworld", x: 630.5, y: -21, z: 1367.5 });
-  const stop = watchEndArrival(rt, 20, 20);
+  const stop = watchEndArrival(rt, 20);
   try {
     await new Promise((r) => setTimeout(r, 80));
     Object.assign(world.player, { dimension: "minecraft:the_end", x: 100.5, y: 49, z: 0.5 });
@@ -301,8 +330,8 @@ test("after the wall, breath coming down on the player starts end_breath, which 
     const done = await waitJob(rt, job.id);
     assert.ok(!state.dead, "died in the breath");
     assert.equal(done.state, "done", String(done.result));
-    assert.match(String(done.result), /got out of the dragon's breath on the End platform: now at 101 50 1/);
-    assert.equal(world.player.y, 50);
+    assert.match(String(done.result), /got out of the dragon's breath on the End platform and waited over it until it went: now at 101 49 1/);
+    assert.equal(world.player.y, 49);
     // Out of it: no more jobs while it lies below.
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(rt.jobs.running(), undefined);
@@ -321,24 +350,47 @@ test("travel from the End platform waits over the breath on the platform's level
   world.noPath = (p, t) => p.x > 93 && Math.hypot(t.x - p.x, t.z - p.z) > 2;
   const cloud = cloudAt(100.5, 49, 0.5, 4);
   world.mobs.push(cloud);
-  // The cloud goes after 10 looks for entities once the wall stands (its 30 s run out).
-  let looks = 0;
-  const call = world.call.bind(world);
-  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
-    if (method === "perception.entities" && ring(50).every((c) => world.blocks.has(c)) && ++looks === 10) world.mobs.splice(world.mobs.indexOf(cloud), 1);
-    return call(method, params);
-  }) as typeof world.call;
   const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
   try {
     const j = await waitJob(rt, job.id, 30_000);
     const log = j.log.join("\n");
     assert.ok(!state.dead, `died in the breath\n${log}`);
     assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
-    assert.match(log, /a block up, out of it/, log);
-    assert.match(log, /the dragon's breath lies on the platform's level at 101 49 1 \(radius 4\.0\): waiting out of it for it to go/, log);
+    assert.match(log, /a block up, out of it|into the dragon's breath .*: a block up first/, log);
+    assert.match(log, /the dragon's breath lies on the platform's level at 101 49 1 \(radius 4\.0, up to 26 s left\): waiting out of it for it to go/, log);
     assert.ok(log.indexOf("waiting out of it") < log.indexOf("bridged"), log);
     assert.match(log, /bridged 5 blocks from the End platform: island ground at 92 48 0/, log);
     assert.ok(state.lowest >= 16, `at most one hit (lowest ${state.lowest})`);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("hurt while walling with no cloud in sight, the player goes a block up first and finishes the wall", async () => {
+  // A cloud the look missed, or one seen too late: D1 (12-29 19:06) took 19.8 → 6.3 in the first 6 s, 3 blocks laid.
+  const { world, rt, state } = breathWorld();
+  world.player.dimension = "minecraft:the_end";
+  Object.assign(world.player, { x: 100.5, y: 49, z: 0.5 });
+  world.give("minecraft:cobblestone", 64, 4);
+  let places = 0;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "interact.placeAt" && ++places === 3) world.player.health -= 4;
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("end_wall", "test", (ctx) => wallEndPlatform(rt, ctx));
+  try {
+    const j = await waitJob(rt, job.id);
+    const log = j.log.join("\n");
+    assert.ok(!state.dead);
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /hurt while walling the End platform in \(health 20\.0 → 16\.0\): a block up first/, log);
+    assert.equal(world.player.y, 50);
+    assert.equal(places, 32, "the 32 of the wall");
+    assert.deepEqual(state.order.filter((o) => o.startsWith("pillar")), ["pillar 100,50,0"], "one block up, after the third block");
+    assert.equal(state.order.indexOf("pillar 100,50,0"), 3, state.order.slice(0, 5).join(" "));
+    for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
   } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
