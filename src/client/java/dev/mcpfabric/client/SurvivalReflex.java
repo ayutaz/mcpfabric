@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.AbstractSkeleton;
@@ -188,6 +189,10 @@ final class SurvivalReflex {
 		}
 		int food = p.getFoodData().getFoodLevel();
 		boolean wantFood = food < 20 && (health <= EAT_HEALTH || food <= EAT_FOOD);
+		// Not in a lingering cloud (the dragon's breath): eating does not stop its hits, and the item in use slowed the
+		// player to a crawl and kept the block for getting up out of it out of hand (D1 12-30 00:26, dead on the End
+		// platform with the walker's pillar step "still going" while it ate).
+		if (wantFood && inCloud(mc.level, p)) return;
 		if (wantFood && (nearestEnemy(mc.level, p, 3.5) == null || health <= DESPERATE_HEALTH)) {
 			startEat(mc, p, health <= EAT_HEALTH ? "hurt" : "hungry");
 		}
@@ -217,11 +222,30 @@ final class SurvivalReflex {
 			end(mc, p, ticks > EAT_MAX_TICKS ? "timeout" : "ate");
 			return;
 		}
+		if (inCloud(mc.level, p)) {
+			end(mc, p, "cloud");
+			return;
+		}
 		mc.options.keyUse.setDown(true);
 		Creeper creeper = nearestCreeper(mc.level, p);
 		if (creeper != null && creeper.getSwelling(1.0F) > 0.0F && p.distanceTo(creeper) < CREEPER_FLEE) {
 			end(mc, p, "creeper");
 		}
+	}
+
+	/**
+	 * In an area effect cloud, or a block over one: its box is its radius round and half a block high, and a player
+	 * a block up from it is out of reach of its hits only once standing there.
+	 */
+	static boolean inCloud(Level level, LocalPlayer p) {
+		AABB box = p.getBoundingBox().inflate(0.6, 0.0, 0.6).expandTowards(0.0, -1.0, 0.0);
+		for (AreaEffectCloud c : level.getEntitiesOfClass(AreaEffectCloud.class, box.inflate(8.0, 1.0, 8.0))) {
+			double r = c.getRadius() + 0.6;
+			double dx = c.getX() - p.getX();
+			double dz = c.getZ() - p.getZ();
+			if (dx * dx + dz * dz <= r * r && c.getY() < box.maxY && c.getY() + 0.5 > box.minY) return true;
+		}
+		return false;
 	}
 
 	private static int foodSlot(LocalPlayer p) {

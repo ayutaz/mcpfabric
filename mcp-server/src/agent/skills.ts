@@ -552,7 +552,8 @@ async function placePillar(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promis
     const block = await pillarInHand(rt);
     if (!block) return { result: "no pillar blocks" };
     r = { ...(await rt.body.placeAt(cell, block).catch((err: Error) => ({ result: err.message }))), block };
-    if (!/main hand holds no block/i.test(r.result)) return r;
+    // "Pass[...]": the click came while the reflex ate (an item in use), and did nothing.
+    if (!/main hand holds no block|^pass/i.test(r.result)) return r;
     await waitFor(ctx, async () => !(await rt.body.self()).reflex?.startsWith("survival_eat"), 3000, 100);
   }
   return r;
