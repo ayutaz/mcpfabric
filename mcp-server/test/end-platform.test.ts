@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { watchEndArrival } from "../src/agent/end-arrival.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
-import { travel, wallEndPlatform } from "../src/agent/skills.js";
+import { escapeEndBreath, travel, wallEndPlatform } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 type Input = Record<string, unknown>;
@@ -601,6 +601,25 @@ test("travel hits off a mob that stands where its pillar step puts the block, th
     assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
     assert.match(log, /an enderman at 91 49 1 stands in the way of the pillar step: fighting it first/, log);
     assert.ok(world.calls.includes("attack:em"), "hit it");
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("out of the breath, the player never breaks a pillar block with nothing under it", async () => {
+  // A walker's bridge step on the way to the island leaves blocks over the void: breaking one to get a level down
+  // out of a cloud is a fall.
+  const { world, rt } = endWorld();
+  world.give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
+  world.set({ x: 95, y: 52, z: 0 }, "minecraft:cobblestone");
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 95.5, y: 53, z: 0.5 });
+  world.mobs.push(cloudAt(95.5, 53, 0.5));
+  const job = rt.jobs.start("end_breath", "test", (ctx) => escapeEndBreath(rt, ctx));
+  try {
+    await waitJob(rt, job.id, 15_000);
+    assert.equal(world.blocks.get("95,52,0"), "minecraft:cobblestone", "the block over the void is still there");
+    assert.ok(world.player.y >= 53, `still on it (y ${world.player.y})`);
   } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
