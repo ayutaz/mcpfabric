@@ -56,7 +56,7 @@ function fountain(headX: 1 | -1) {
   return { world, rt, bedBomb };
 }
 
-test("bed_bomb goes round to the side of a head turned away from its wall, eating first for the health it wants", async () => {
+test("bed_bomb goes round to the side of a head turned away from its wall, eats first, and walls the side spot before the bed", async () => {
   // E1 (12-31 02:13-02:19): three perches with the head away from the wall spot, health 16 and food 17 (no healing by
   // itself), and the job only re-announced the side spot ("faces away from 11 63 1: to its side, -15 63 2") for 5.5
   // minutes without a bed; the model cancelled it and finished the dragon with the sword.
@@ -71,11 +71,13 @@ test("bed_bomb goes round to the side of a head turned away from its wall, eatin
   };
   try {
     const out = await bedBomb({ maxSeconds: 40, waitSeconds: 50 });
-    assert.match(out, /faces away from 12 64 1: ate cooked_beef for the health a bed on its side wants \(16 of 18\)/, out);
+    assert.match(out, /faces away from 12 64 1: ate cooked_beef before going round to its side \(health 16\)/, out);
     assert.match(out, /faces away from 12 64 1: going round to its side \(the bed from -9 64 1, waiting at -15 64 1\)/, out);
     assert.match(out, /bed 1 at -[67] 6\d 0[^\n]*: dragon 40 → 0/, out);
     assert.match(out, /\[done\][\s\S]*the dragon is dead \(the exit portal is lit\): 1 bed set off in 1 perch/, out);
     assert.ok(Math.min(...xs) < -8, `it went round to the west side: lowest x ${Math.min(...xs).toFixed(1)}`);
+    // Walled on the fountain's side first, as home is: a bed there without it took 20 → 2 in diamond (practice 12-31).
+    for (const z of [-1, 0, 1]) for (const y of [64, 65]) assert.match(String(world.blocks.get(`-9,${y},${z}`)), /cobblestone/, `the side spot's wall at -9 ${y} ${z}`);
   } finally {
     rt.close();
   }

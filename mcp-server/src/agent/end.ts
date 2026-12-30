@@ -898,7 +898,11 @@ const BOMB_HEALTH = 14;
  * between the landing (or a flame's end) and the next flame, and a dash out leaves the blast's fire behind.
  */
 const SAFE_OUT = 16.5;
-/** Health a bed needs from the head's side, with no wall there (the blast's 6-8 in diamond). */
+/**
+ * Health below which the job eats before going round to the head's side (a flame or two in the open on the way, and
+ * the wall to put up there): a bed on that side without a wall took 20 → 2 in diamond (practice 12-31), so none goes
+ * off there before the wall is up.
+ */
 const AWAY_HEALTH = 18;
 /** How far out from the fountain the job waits for its health: off the perch, its push and most of its breath. */
 const RETREAT_R = 24;
@@ -992,6 +996,14 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     return undefined;
   };
 
+  /** The wall of a bed spot: the cells of the ring round it that face the fountain (bearing ux uz out), two high. */
+  const wallCells = (w: { x: number; z: number }, gy: number, ux: number, uz: number): Pos[] => {
+    const cells: Pos[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      if ((dx || dz) && (dx * -ux + dz * -uz) / Math.hypot(dx, dz) > 0.5) cells.push({ x: w.x + dx, y: gy, z: w.z + dz }, { x: w.x + dx, y: gy + 1, z: w.z + dz });
+    }
+    return cells;
+  };
   // The waiting spot: BOMB_FROM out on the player's side, ground under it and under the head's place on that line.
   let wait: Pos | undefined;
   let shieldCells: Pos[] = [];
@@ -1017,19 +1029,18 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       bearing = [ux, uz];
       const gs = groundIn(m, sc.x, sc.z, portalY + 4, portalY - 4);
       safe = gs === undefined ? wait : { x: sc.x + 0.5, y: gs, z: sc.z + 0.5 };
-      // The wall: the cells of the ring round the spot that face the fountain, two high.
-      shieldCells = [];
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        if ((dx || dz) && (dx * -ux + dz * -uz) / Math.hypot(dx, dz) > 0.5) shieldCells.push({ x: w.x + dx, y: gw, z: w.z + dz }, { x: w.x + dx, y: gw + 1, z: w.z + dz });
-      }
+      shieldCells = wallCells(w, gw, ux, uz);
       return true;
     }
     return false;
   };
   if (!(await pickHome(self0)) || !wait) throw new JobFailure(`no ground to stand on ${BOMB_FROM} blocks out from the fountain with ground under the dragon's head: travel_to 0 64 0 and retry`);
   let home: Pos = wait;
+  /** Bed spots on the head's side when it faces away from the wall spot, walled as home is before a bed goes off there. */
+  interface SideSpot { bomb: Pos; wait: Pos; wall: Pos[]; walled: boolean }
+  const sides: SideSpot[] = [];
   /** The bed spot and the waiting spot on the bearing of the head (when it faces away from the wall), with ground. */
-  const sideSpots = async (head: Pos): Promise<{ bomb: Pos; wait: Pos } | undefined> => {
+  const sideSpots = async (head: Pos): Promise<SideSpot | undefined> => {
     const d = Math.hypot(head.x - 0.5, head.z - 0.5) || 1;
     const [ux, uz] = [(head.x - 0.5) / d, (head.z - 0.5) / d];
     const b = { x: Math.floor(0.5 + ux * BOMB_FROM), z: Math.floor(0.5 + uz * BOMB_FROM) };
@@ -1040,7 +1051,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     const gb = groundIn(m, b.x, b.z, portalY + 3, portalY - 3);
     const gw = groundIn(m, w.x, w.z, portalY + 4, portalY - 4);
     if (gb === undefined || gw === undefined) return undefined;
-    return { bomb: { x: b.x + 0.5, y: gb, z: b.z + 0.5 }, wait: { x: w.x + 0.5, y: gw, z: w.z + 0.5 } };
+    return { bomb: { x: b.x + 0.5, y: gb, z: b.z + 0.5 }, wait: { x: w.x + 0.5, y: gw, z: w.z + 0.5 }, wall: wallCells(b, gb, ux, uz), walled: false };
   };
   /**
    * The exit portal lit round the fountain: the dragon is dead. A sitting dragon a bed kills skips the death flight's
@@ -1051,7 +1062,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     (await rt.body.blocks([{ x: 1, y: portalY, z: 0 }, { x: -1, y: portalY, z: 0 }, { x: 0, y: portalY, z: 1 }, { x: 0, y: portalY, z: -1 }]).catch(() => [] as BlockProbe[]))
       .some((b) => /end_portal$/.test(b.id ?? ""));
   /** The next point toward `to` on the circle SAFE_OUT round the fountain: out first, then at most 30 degrees round. */
-  const arcHop = (me: Pos, to: Pos): Pos => {
+  const arcHop = (me: Pos, to: Pos, otherWay = false): Pos => {
     const r = Math.hypot(me.x - 0.5, me.z - 0.5);
     const am = Math.atan2(me.z - 0.5, me.x - 0.5);
     if (r < SAFE_OUT - 2) return { x: 0.5 + Math.cos(am) * SAFE_OUT, y: me.y, z: 0.5 + Math.sin(am) * SAFE_OUT };
@@ -1059,13 +1070,22 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     while (d > Math.PI) d -= 2 * Math.PI;
     while (d < -Math.PI) d += 2 * Math.PI;
     if (Math.abs(d) <= 0.55) return to;
-    const a = am + Math.sign(d) * 0.5;
+    const a = am + (otherWay ? -1 : 1) * Math.sign(d) * 0.5;
     return { x: 0.5 + Math.cos(a) * SAFE_OUT, y: me.y, z: 0.5 + Math.sin(a) * SAFE_OUT };
   };
   const near = (me: Pos, p: Pos, r = 1.5) => Math.hypot(me.x - p.x, me.z - p.z) <= r;
-  const dash = async (to: Pos) => {
-    await rt.body.pathTo(to, { reachRadius: 0.6, timeoutSeconds: 4, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
-    await waitNavigation(rt, ctx, 4_000);
+  /** The point at the ground's height in its column near the portal's (undefined over the void or in a wall). */
+  const groundAt = async (p: Pos): Promise<Pos | undefined> => {
+    const [x, z] = [Math.floor(p.x), Math.floor(p.z)];
+    const cells: Pos[] = [];
+    for (let y = portalY - 5; y <= portalY + 6; y++) cells.push({ x, y, z });
+    const g = groundIn(await probe(cells), x, z, portalY + 4, portalY - 4);
+    return g === undefined ? undefined : { x: x + 0.5, y: g, z: z + 0.5 };
+  };
+  /** A sprint there by the path finder, at most 4 s: what the walk said. */
+  const dash = async (to: Pos): Promise<string> => {
+    const err = await rt.body.pathTo(to, { reachRadius: 0.6, timeoutSeconds: 4, allowDig: false, allowPillar: false, sprint: true }).then(() => "", (e: unknown) => (e instanceof Error ? e.message : String(e)));
+    return err || (await waitNavigation(rt, ctx, 4_000));
   };
   /** The dragon's head now, from its parts: null when it is off the fountain, undefined when its parts are out of sight. */
   const headNow = async (): Promise<Pos | null | undefined> => {
@@ -1219,11 +1239,12 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       if (!(await outOfBreath(s2))) await ctx.sleep(500);
     }
   };
-  const shieldUp = async () => {
-    if (opts.shield === false || !shieldCells.length) return;
-    const m = await probe(shieldCells);
-    const gaps = shieldCells.filter((c) => free(m.get(k3(c.x, c.y, c.z))));
-    if (!gaps.length) return;
+  /** The wall up (home's, or a side spot's): the number of its cells left open. */
+  const shieldUp = async (cells: Pos[] = shieldCells): Promise<number> => {
+    if (opts.shield === false || !cells.length) return 0;
+    const m = await probe(cells);
+    const gaps = cells.filter((c) => free(m.get(k3(c.x, c.y, c.z))));
+    if (!gaps.length) return 0;
     const inv = await rt.body.inventory();
     const totals = new Map<string, number>();
     for (const st of [...inv.hotbar, ...inv.main]) if (SHIELD_BLOCK.test(st.id) || PILLAR_BLOCK.test(st.id)) totals.set(st.id, (totals.get(st.id) ?? 0) + st.count);
@@ -1232,12 +1253,12 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     if (!block) {
       if (!shieldNoted) ctx.log("no blocks for the wall (cobblestone, end stone...): waiting without it");
       shieldNoted = true;
-      return;
+      return gaps.length;
     }
     let put = 0;
     const failed: string[] = [];
     // A blast's crater under the wall: its floor first (BB1 12-29: "could not wall 9 63 -2 NO_SUPPORT").
-    const base = Math.min(...shieldCells.map((c) => c.y));
+    const base = Math.min(...cells.map((c) => c.y));
     const under = gaps.filter((c) => c.y === base).map((c) => ({ x: c.x, y: c.y - 1, z: c.z }));
     const um = await probe(under);
     const fill = under.filter((c) => free(um.get(k3(c.x, c.y, c.z))));
@@ -1250,6 +1271,8 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     if (put) ctx.log(`walled the waiting spot's side toward the fountain: ${put} ${shortId(block)} (a shield from the blast)`);
     if (failed.length && !shieldNoted) ctx.log(`could not wall ${failed.slice(0, 3).join("; ")}`);
     if (failed.length) shieldNoted = true;
+    const m2 = await probe(cells);
+    return cells.filter((c) => free(m2.get(k3(c.x, c.y, c.z)))).length;
   };
 
   /** Out to the waiting spot, beyond the reach of the flame. */
@@ -1314,7 +1337,11 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     await douse(me);
     const still = last ? Math.hypot(drag.x - last.x, drag.y - last.y, drag.z - last.z) < 0.6 : false;
     last = { x: drag.x, y: drag.y, z: drag.z };
-    const perched = still && Math.hypot(drag.x - 0.5, drag.z - 0.5) <= PERCH_NEAR && Math.abs(drag.y - perchY) <= 3;
+    // Still to start a perch (not one flying over the fountain), on the fountain to go on with it: a sitting dragon
+    // seen from the client shifts a block now and then (practice 12-31: "perched" twice in one perch), and each break
+    // sent the walk round to the head's side back to the waiting spot.
+    const onFountain = Math.hypot(drag.x - 0.5, drag.z - 0.5) <= PERCH_NEAR && Math.abs(drag.y - perchY) <= 3;
+    const perched = onFountain && (still || perchedSince > 0);
     if (!perched) {
       perchedSince = 0;
       lastHead = undefined;
@@ -1335,8 +1362,10 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         }
       } else if (!near(me, safe!)) {
         // Round the circle from the far side, not across by the fountain.
+        // At the ground's height there: practice (12-31) stood by the fountain under a hovering dragon for minutes,
+        // the path finder asked for a point in the ground ("No path found").
         const hop = arcHop(me, safe!);
-        if (hop !== safe) await dash(hop);
+        if (hop !== safe) await dash((await groundAt(hop)) ?? hop);
         else await toSafe();
         continue;
       }
@@ -1345,7 +1374,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         continue;
       }
       // Below 18 food the health does not come back by itself: E1 (12-31) waited out three perches at health 16, food
-      // 17, a bed by a head turned away wanting AWAY_HEALTH.
+      // 17, a bed by a head turned away wanting 18.
       if (me.health < 20 && (me.health < 16 ? me.food < 20 : me.food < 18) && drag.distance > 40) {
         const food = await eatBest(rt, ctx);
         if (food) ate++;
@@ -1381,58 +1410,101 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       continue;
     }
     // From the bed spot behind the wall; with the head turned another way (it lands facing where it came from and turns
-    // a few degrees a scan: BB1's ninth practice waited out three whole perches for it), from the same two spots on
-    // the head's side, without the wall, at full health only. Never in its flame: the dash goes in between two flames
-    // (the cloud is gone, 3 s until the next) or right after the landing.
+    // about 25 degrees a flame toward the player: BB1's ninth practice waited out three whole perches for it, E1 on
+    // 12-31 three more), from a spot on the head's side, walled first like home: a bed there without the wall took
+    // 20 → 2 in diamond (practice 12-31). Never in its flame: the dash goes in between two flames (the cloud is gone,
+    // 3 s until the next) or right after the landing.
     let bombAt = home, waitAt = safe!;
-    /** A bed by the head in reach from where the player stands now (on the way round, or where a dash ended). */
-    let here: BedSpot | undefined;
     if (!(await bedSpot(head, drag, { ...me, x: home.x, y: home.y, z: home.z }))) {
-      const side = await sideSpots(head);
       const say = (note: string) => {
         if (note !== reachNote) ctx.log(note);
         reachNote = note;
       };
+      // A side spot walled at an earlier perch that reaches the head, else a new one on the head's bearing.
+      let side: SideSpot | undefined;
+      for (const s of sides) if (await bedSpot(head, drag, { ...me, x: s.bomb.x, y: s.bomb.y, z: s.bomb.z })) side ??= s;
+      side ??= await sideSpots(head);
       if (!side) {
         say(`the head at ${fmtPos(head)} is out of reach from ${fmtPos(home)}: waiting for it to turn`);
         if (!near(me, safe!) && !inBreath(safe!)) await dash(safe!);
         else await ctx.sleep(200);
         continue;
       }
-      // No wall on the head's side: AWAY_HEALTH for the blast. Below 18 food the health never comes back by itself,
-      // and E1 (12-31) re-announced the side spot for three perches at health 16, food 17, never going: eat for it,
-      // and with nothing to eat go at bombHealth + 2 rather than never.
+      // The walk round and the wall take a flame or two in the open: bombHealth + 2. Below 18 food the health never
+      // comes back by itself, and E1 (12-31) re-announced the side spot for three perches at health 16, food 17,
+      // never going: eat for it.
       if (me.health < AWAY_HEALTH) {
         const food = me.food < 20 && !inBreathNow(me) ? await eatBest(rt, ctx) : undefined;
         if (food) {
           ate++;
-          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: ate ${shortId(food)} for the health a bed on its side wants (${Math.floor(me.health)} of ${AWAY_HEALTH})`);
+          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: ate ${shortId(food)} before going round to its side (health ${Math.floor(me.health)})`);
           continue;
         }
-        if (me.food >= 18 || me.health < bombHealth + 2) {
-          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: waiting for the health to come back to ${AWAY_HEALTH} before a bed on its side`);
+        if (me.health < bombHealth + 2) {
+          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: waiting for the health to come back to ${bombHealth + 2} before going round to its side`);
           if (!near(me, safe!) && !inBreath(safe!)) await dash(safe!);
           else await ctx.sleep(200);
           continue;
         }
       }
       [bombAt, waitAt] = [side.bomb, side.wait];
-      say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: going round to its side (the bed from ${fmtPos(bombAt)}, waiting at ${fmtPos(waitAt)})`);
-      here = inBreathNow(me) ? undefined : await bedSpot(head, drag, me);
-      if (!here && !near(me, bombAt, 0.9) && !near(me, waitAt, 2)) {
+      say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: going round to its side (the bed from ${fmtPos(bombAt)}${side.walled ? ", walled" : ""}, waiting at ${fmtPos(waitAt)})`);
+      if (!near(me, bombAt, 0.9) && !near(me, waitAt, 2)) {
         // Round the circle out of the flame's reach, a hop at a time with the breath looked at between hops: the path
         // finder's way across the island (BB1's tenth practice, 12-29) went through the flame, 16 → 1 in 6 s.
-        const hop = arcHop(me, waitAt);
-        if (!inBreath(hop)) await dash(hop);
-        else await ctx.sleep(200);
+        // The short way's next hop in a fireball's cloud (one by the waiting spot lasts 30 s): the long way round.
+        // Each hop at the ground's height there (the player's own height asked the path finder for a point in the
+        // ground on the island's slopes: practice 12-31 stood out a whole perch on "No path found").
+        let moved = false;
+        const tried: string[] = [];
+        for (const q of [arcHop(me, waitAt), arcHop(me, waitAt, true)]) {
+          const g = await groundAt(q);
+          if (!g || inBreath(g)) {
+            tried.push(`${fmtPos(q)} ${g ? "in the breath" : "no ground"}`);
+            continue;
+          }
+          const why = await dash(g);
+          const now = await rt.body.self();
+          if (Math.hypot(now.x - me.x, now.z - me.z) >= 1) {
+            moved = true;
+            break;
+          }
+          tried.push(`${fmtPos(g)} ${why.slice(0, 60)}`);
+        }
+        if (!moved) {
+          say(`could not walk round to the head's side from ${fmtPos(me)}: ${tried.join("; ")}`);
+          await ctx.sleep(200);
+        }
         continue;
       }
+      if (!side.walled) {
+        // The wall first, between two flames, then the bed if the flame is still off.
+        if (inBreath(bombAt)) {
+          await ctx.sleep(150);
+          continue;
+        }
+        if (!near(me, bombAt, 0.9)) {
+          await dash(bombAt);
+          // Short of the spot (the walk cut off), the wall is out of reach from here (practice 12-31: OUT_OF_REACH
+          // on all six, and the perch went by): again from the top of the loop.
+          if (!near(await rt.body.self(), bombAt, 1.2)) continue;
+        }
+        const open = await shieldUp(side.wall);
+        side.walled = open === 0;
+        if (!sides.includes(side)) sides.push(side);
+        if (!side.walled) {
+          say(`could not wall the bed spot ${fmtPos(bombAt)} on the head's side (${open} open): no bed there without the wall`);
+          await dash(waitAt);
+          continue;
+        }
+        me = await rt.body.self();
+      }
     }
-    if (!here && inBreath(bombAt)) {
+    if (inBreath(bombAt)) {
       await ctx.sleep(150);
       continue;
     }
-    if (!here && !near(me, bombAt, 0.9)) {
+    if (!near(me, bombAt, 0.9)) {
       await dash(bombAt);
       me = await rt.body.self();
       // The head again after the dash (up to 4 s): it turns after the player, and the bed goes by where it is now.
@@ -1440,7 +1512,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       if (now === null) continue;
       if (now) head = now;
     }
-    const spot = here ?? (await bedSpot(head, drag, me));
+    const spot = await bedSpot(head, drag, me);
     if (!spot) {
       await ctx.sleep(150);
       continue;
