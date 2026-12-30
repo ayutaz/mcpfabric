@@ -1067,6 +1067,14 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     await rt.body.pathTo(to, { reachRadius: 0.6, timeoutSeconds: 4, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
     await waitNavigation(rt, ctx, 4_000);
   };
+  /** The dragon's head now, from its parts: null when it is off the fountain, undefined when its parts are out of sight. */
+  const headNow = async (): Promise<Pos | null | undefined> => {
+    const d = (await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+    if (!d || Math.hypot(d.x - 0.5, d.z - 0.5) > PERCH_NEAR || Math.abs(d.y - perchY) > 3) return null;
+    return dragonHead(d, (await rt.body.entities(32, ["other"]).catch(() => [] as NearbyEntity[])).filter((e) => /ender_dragon$/.test(e.type)));
+  };
+  /** Where the head was when the bed was clicked (for the line on a bed that did no harm). */
+  let clickHead: Pos | undefined;
 
   let used = 0;
   let retreats = 0;
@@ -1336,7 +1344,9 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         await recover(me, bombHealth);
         continue;
       }
-      if (me.health < 16 && me.food < 20 && drag.distance > 40) {
+      // Below 18 food the health does not come back by itself: E1 (12-31) waited out three perches at health 16, food
+      // 17, a bed by a head turned away wanting AWAY_HEALTH.
+      if (me.health < 20 && (me.health < 16 ? me.food < 20 : me.food < 18) && drag.distance > 40) {
         const food = await eatBest(rt, ctx);
         if (food) ate++;
       }
@@ -1375,20 +1385,41 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     // the head's side, without the wall, at full health only. Never in its flame: the dash goes in between two flames
     // (the cloud is gone, 3 s until the next) or right after the landing.
     let bombAt = home, waitAt = safe!;
+    /** A bed by the head in reach from where the player stands now (on the way round, or where a dash ended). */
+    let here: BedSpot | undefined;
     if (!(await bedSpot(head, drag, { ...me, x: home.x, y: home.y, z: home.z }))) {
       const side = await sideSpots(head);
-      const note = side
-        ? `the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: to its side, ${fmtPos(side.wait)}`
-        : `the head at ${fmtPos(head)} is out of reach from ${fmtPos(home)}: waiting for it to turn`;
-      if (note !== reachNote) ctx.log(note);
-      reachNote = note;
-      if (!side || me.health < AWAY_HEALTH) {
+      const say = (note: string) => {
+        if (note !== reachNote) ctx.log(note);
+        reachNote = note;
+      };
+      if (!side) {
+        say(`the head at ${fmtPos(head)} is out of reach from ${fmtPos(home)}: waiting for it to turn`);
         if (!near(me, safe!) && !inBreath(safe!)) await dash(safe!);
         else await ctx.sleep(200);
         continue;
       }
+      // No wall on the head's side: AWAY_HEALTH for the blast. Below 18 food the health never comes back by itself,
+      // and E1 (12-31) re-announced the side spot for three perches at health 16, food 17, never going: eat for it,
+      // and with nothing to eat go at bombHealth + 2 rather than never.
+      if (me.health < AWAY_HEALTH) {
+        const food = me.food < 20 && !inBreathNow(me) ? await eatBest(rt, ctx) : undefined;
+        if (food) {
+          ate++;
+          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: ate ${shortId(food)} for the health a bed on its side wants (${Math.floor(me.health)} of ${AWAY_HEALTH})`);
+          continue;
+        }
+        if (me.food >= 18 || me.health < bombHealth + 2) {
+          say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: waiting for the health to come back to ${AWAY_HEALTH} before a bed on its side`);
+          if (!near(me, safe!) && !inBreath(safe!)) await dash(safe!);
+          else await ctx.sleep(200);
+          continue;
+        }
+      }
       [bombAt, waitAt] = [side.bomb, side.wait];
-      if (!near(me, bombAt, 0.9) && !near(me, waitAt, 2)) {
+      say(`the head at ${fmtPos(head)} faces away from ${fmtPos(home)}: going round to its side (the bed from ${fmtPos(bombAt)}, waiting at ${fmtPos(waitAt)})`);
+      here = inBreathNow(me) ? undefined : await bedSpot(head, drag, me);
+      if (!here && !near(me, bombAt, 0.9) && !near(me, waitAt, 2)) {
         // Round the circle out of the flame's reach, a hop at a time with the breath looked at between hops: the path
         // finder's way across the island (BB1's tenth practice, 12-29) went through the flame, 16 → 1 in 6 s.
         const hop = arcHop(me, waitAt);
@@ -1397,20 +1428,25 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         continue;
       }
     }
-    if (inBreath(bombAt)) {
+    if (!here && inBreath(bombAt)) {
       await ctx.sleep(150);
       continue;
     }
-    if (!near(me, bombAt, 0.9)) {
+    if (!here && !near(me, bombAt, 0.9)) {
       await dash(bombAt);
       me = await rt.body.self();
+      // The head again after the dash (up to 4 s): it turns after the player, and the bed goes by where it is now.
+      const now = await headNow();
+      if (now === null) continue;
+      if (now) head = now;
     }
-    const spot = await bedSpot(head, drag, me);
+    const spot = here ?? (await bedSpot(head, drag, me));
     if (!spot) {
       await ctx.sleep(150);
       continue;
     }
     const before = drag.health;
+    clickHead = undefined;
     const myBefore = me.health;
     const why = await setOff(spot);
     if (why) {
@@ -1433,7 +1469,9 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       damages.push(before - after);
       dragonHp.last = after;
     }
-    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}${before !== undefined && after !== undefined && before - after < 1 && dragAfter ? ` (no harm to it: the dragon then at ${fmtPos(dragAfter)}${headAfter ? `, its head at ${headAfter.x.toFixed(1)} ${headAfter.y.toFixed(1)} ${headAfter.z.toFixed(1)}` : ""})` : ""}`);
+    // Set inside setOff (the control flow here does not see it).
+    const atClick = clickHead as Pos | undefined;
+    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}${before !== undefined && after !== undefined && before - after < 1 && dragAfter ? ` (no harm to it: ${atClick ? `its head at the click ${atClick.x.toFixed(1)} ${atClick.y.toFixed(1)} ${atClick.z.toFixed(1)}, ` : ""}the dragon then at ${fmtPos(dragAfter)}${headAfter ? `, its head at ${headAfter.x.toFixed(1)} ${headAfter.y.toFixed(1)} ${headAfter.z.toFixed(1)}` : ""})` : ""}`);
     if (after === 0) return summary("the dragon is dead (the exit portal is lit)");
     if (after !== undefined && after <= 1) return summary("the dragon is dying (its death flight takes 10 seconds)");
   }
@@ -1520,6 +1558,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     // Clicked with the sword in hand, not a block: the bridge then waits no longer than a click takes.
     const sword = inv.hotbar.find((i) => /_sword$/.test(i.id));
     if (sword) await rt.body.selectHotbar(sword.slot).catch(() => undefined);
+    clickHead = (await headNow()) ?? undefined;
     // The click needs no sight of the bed (the wall stands between): the game checks only the reach.
     for (const c of [s.foot, s.head]) {
       await rt.body.lookAt(centerOf(c)).catch(() => undefined);
