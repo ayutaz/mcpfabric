@@ -587,6 +587,25 @@ export function breathAt(clouds: NearbyEntity[], p: Pos, margin = PLATFORM_BREAT
   return clouds.find((c) => horizontalDistance(c, p) <= (c.radius ?? 3) + margin && c.y < p.y + 1.8 && c.y + 0.5 > p.y + 0.01);
 }
 
+/** How long the walker's pillar step gets to put its block in before the rise jumps and puts it there itself. */
+const RISE_WALKER_MS = 1000;
+/** How long the rise jumps and tries to put the block under the feet itself, after the walker's step. */
+const RISE_JUMP_MS = 2000;
+
+/**
+ * The columns under the body (at the corners of its 0.6 box) that hold up a block put there, nearest the platform's
+ * middle first: knocked off a block on the inner side, the player comes down on the platform, not over the void.
+ */
+function riseColumns(me: { x: number; z: number }, supported: (x: number, z: number) => boolean): { x: number; z: number }[] {
+  const cols: { x: number; z: number }[] = [];
+  for (const [dx, dz] of [[0, 0], [-0.29, -0.29], [-0.29, 0.29], [0.29, -0.29], [0.29, 0.29]]) {
+    const c = { x: Math.floor(me.x + dx!), z: Math.floor(me.z + dz!) };
+    if (supported(c.x, c.z) && !cols.some((o) => o.x === c.x && o.z === c.z)) cols.push(c);
+  }
+  const off = (c: { x: number; z: number }) => Math.hypot(c.x + 0.5 - (END_PLATFORM.x + 0.5), c.z + 0.5 - (END_PLATFORM.z + 0.5));
+  return cols.sort((a, b) => off(a) - off(b));
+}
+
 /**
  * Jump and put a pillar block under the feet: true when the player stands a block higher. The block goes under the
  * column the player is over at the top of the jump: each hit of the breath knocks the player aside (in practice on
@@ -613,13 +632,12 @@ async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
     const home = { x: Math.floor(me.x), z: Math.floor(me.z) };
     const supported = (x: number, z: number) =>
       fy === END_PLATFORM.y + 1 ? Math.abs(x - END_PLATFORM.x) <= 2 && Math.abs(z - END_PLATFORM.z) <= 2 : x === home.x && z === home.z;
-    const cols = [[0, 0], [-0.29, -0.29], [-0.29, 0.29], [0.29, -0.29], [0.29, 0.29]].map(([dx, dz]) => ({ x: Math.floor(me.x + dx!), z: Math.floor(me.z + dz!) }));
-    const col = cols.find((c) => supported(c.x, c.z)) ?? home;
+    const col = riseColumns(me, supported)[0] ?? home;
     const t1 = Date.now();
     let why = "";
     try {
       await rt.body.pathTo({ x: col.x, y: fy + 1, z: col.z }, { reachRadius: 0.5, timeoutSeconds: 3, allowDig: false, allowPillar: true, allowSwim: false });
-      while (Date.now() - t1 < 2500) {
+      while (Date.now() - t1 < RISE_WALKER_MS) {
         ctx.checkpoint();
         const st = await rt.body.navStatus();
         if (!st.active) {
@@ -634,17 +652,93 @@ async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
     } finally {
       await rt.body.navStop().catch(() => undefined);
     }
-    const ok = await waitFor(ctx, async () => {
-      const s = await rt.body.self();
-      return s.onGround !== false && s.y >= fy + 0.99 && s.y < fy + 1.3;
-    }, 600, 50);
-    if (ok) return true;
+    // With its block in, the step comes down on it; else not worth waiting for.
+    const [put] = await rt.body.blocks([{ x: col.x, y: fy, z: col.z }]).catch(() => [] as { air?: boolean }[]);
+    const landed = () =>
+      waitFor(ctx, async () => {
+        const s = await rt.body.self();
+        return s.onGround !== false && s.y >= fy + 0.99 && s.y < fy + 1.3;
+      }, put?.air === false ? 600 : 100, 50);
+    if (await landed()) return true;
+    const walked = `${((Date.now() - t1) / 1000).toFixed(1)} s`;
+    if (!(await rt.body.self()).dimension.endsWith("the_end")) break; // dead
+    // The walker's step had no block in after a second: jump and put it under the feet from here. E1 (12-30 21:42):
+    // the step was "still going, navigating pillar 1 nodes" for 3.4 s in a cloud left on the platform, and the hits
+    // knocked the player off the platform's edge to the void.
+    const jumped = await jumpAndPlace(rt, ctx, fy, supported, RISE_JUMP_MS);
+    if (jumped === true) {
+      ctx.log(`the walker's pillar step had no block in after ${walked} (${why || "still going"}): jumped and put one under the feet`);
+      return true;
+    }
     const self = await rt.body.self();
-    misses.push(`from level ${fy} at ${col.x} ${col.z} in ${((Date.now() - t1) / 1000).toFixed(1)} s (the walker: ${why || "still going"}; then at ${self.x.toFixed(1)} ${self.y.toFixed(2)} ${self.z.toFixed(1)}${self.reflex ? `, reflex ${self.reflex}` : ""})`);
+    misses.push(`from level ${fy} at ${col.x} ${col.z} (the walker in ${walked}: ${why || "still going"}; then jumping: ${jumped}; then at ${self.x.toFixed(1)} ${self.y.toFixed(2)} ${self.z.toFixed(1)}${self.reflex ? `, reflex ${self.reflex}` : ""})`);
     if (!self.dimension.endsWith("the_end")) break; // dead
   }
   ctx.log(`could not get a block up: ${misses.join("; ")}`);
   return false;
+}
+
+/**
+ * Jump, holding the key, and put a pillar block under the feet near the top of the jump (from 0.7 up while rising,
+ * or from 1.0), in the column under the body `supported` holds up, nearest the platform's middle; again when the
+ * server takes it back. True when the player stands a block over `fy`, else what happened.
+ */
+async function jumpAndPlace(rt: AgentRuntime, ctx: JobContext, fy: number, supported: (x: number, z: number) => boolean, budgetMs: number): Promise<true | string> {
+  const block = await pillarInHand(rt);
+  if (!block) return "no pillar blocks";
+  const slot = (await rt.body.inventory()).selectedSlot;
+  await rt.body.setMovement({ forward: false, back: false, left: false, right: false, jump: true }).catch(() => undefined);
+  let jumping = true;
+  let prevY = -1e9;
+  let top = -9;
+  let cell: Pos | undefined;
+  const tries: string[] = [];
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < budgetMs) {
+      ctx.checkpoint();
+      const me = await rt.body.self();
+      const up = me.y - fy;
+      const rising = me.y > prevY + 0.01;
+      prevY = me.y;
+      top = Math.max(top, up);
+      if (me.onGround !== false && up >= 0.99 && up < 1.3) return true;
+      if (cell) {
+        const [there] = await rt.body.blocks([cell]);
+        if (there?.air === false) {
+          // In: let go of the key, so as not to jump off it.
+          if (jumping) await rt.body.setMovement({ jump: false }).catch(() => undefined);
+          jumping = false;
+          await ctx.sleep(25);
+          continue;
+        }
+        tries.push(`${fmtPos(cell)} taken back`);
+        cell = undefined;
+      }
+      if (!jumping) {
+        await rt.body.setMovement({ jump: true }).catch(() => undefined);
+        jumping = true;
+      }
+      if (!(up >= 1.0 || (rising && up >= 0.7))) {
+        await ctx.sleep(10);
+        continue;
+      }
+      const want = riseColumns(me, supported)[0];
+      if (!want) {
+        if (tries.length < 12) tries.push(`no column under the body at ${me.x.toFixed(1)} ${me.z.toFixed(1)}`);
+        await ctx.sleep(10);
+        continue;
+      }
+      if (me.selectedSlot !== slot) await rt.body.selectHotbar(slot).catch(() => undefined);
+      const at = { x: want.x, y: fy, z: want.z };
+      const r = await rt.body.placeAt(at, block).catch((err: Error) => ({ result: err.message }));
+      if (/^success/i.test(r.result)) cell = at;
+      else if (tries.length < 12) tries.push(`${r.result.slice(0, 16)} at +${up.toFixed(2)}`);
+    }
+  } finally {
+    if (jumping) await rt.body.setMovement({ jump: false }).catch(() => undefined);
+  }
+  return `highest +${top.toFixed(2)}${tries.length ? `; ${tries.slice(-3).join(", ")}` : ""}`;
 }
 
 /**

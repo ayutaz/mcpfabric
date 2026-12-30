@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Getting a block up out of the dragon's breath on the End platform no longer waits on the walker's pillar step for more than a second: when it has put no block in by then, the player jumps and puts one under its feet itself. The block goes in the column under the body nearest the platform's middle, so a hit that knocks the player off it puts it down on the platform, not over the void. In a cloud left on the platform the walker's step had kept "navigating pillar" for 3.4 s while the hits knocked the player off the edge.
+
 - The End arrival watch walls the platform in also when it starts with the player already on it: the MCP server of a model session that began on arrival saw no change of dimension, and no wall went up.
 
 - The survival reflex does not start to eat in a lingering cloud (the dragon's breath) or a block over one, and stops a meal when the player comes into one: eating does not stop its hits, and the item in use slowed the player to a crawl and kept the block for getting up out of it out of hand. The End platform's wall and bridge also put a block again when a click came while the reflex ate ("Pass[...]").

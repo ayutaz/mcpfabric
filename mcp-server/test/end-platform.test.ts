@@ -180,7 +180,9 @@ function breathWorld() {
   world.gravity = true;
   let airborne: number | undefined;
   // hurtOnPoll: each nav.status poll of a walk in a cloud costs 4 too (a walk of a block takes about a second).
-  const state = { dead: false, lowest: 20, fadeAfter: 8, order: [] as string[], hurtOnPoll: false };
+  // walkerStuck: the walker's pillar step never puts its block in, "navigating pillar" until stopped (E1 12-30 21:42).
+  const state = { dead: false, lowest: 20, fadeAfter: 8, order: [] as string[], hurtOnPoll: false, walkerStuck: false };
+  let stuck = false;
   let overLooks = 0;
   const inCloud = () => world.mobs.some((m) => /area_effect_cloud$/.test(m.type) && Math.hypot(m.x - p.x, m.z - p.z) <= (m.radius ?? 3) + 0.3 && m.y < p.y + 1.8 && m.y + 0.5 > p.y);
   const hurt = () => {
@@ -197,6 +199,13 @@ function breathWorld() {
       p.y = airborne + 1.15;
     }
     // The walker's pillar step: up a block onto one put under the feet (half a second, before a fresh cloud's first hit).
+    if (method === "nav.pathTo" && params.allowPillar === true && Math.floor(Number(params.y)) === Math.floor(p.y + 0.01) + 1 && state.walkerStuck) {
+      state.order.push(`pillar stuck ${Math.floor(Number(params.x))},${Math.floor(Number(params.y))},${Math.floor(Number(params.z))}`);
+      stuck = true;
+      return { started: true, pathLength: 1 };
+    }
+    if (method === "nav.status" && stuck) return { active: true, state: "navigating", move: "pillar", remainingNodes: 1 };
+    if (method === "nav.stop") stuck = false;
     if (method === "nav.pathTo" && params.allowPillar === true && Math.floor(Number(params.y)) === Math.floor(p.y + 0.01) + 1) {
       state.order.push(`pillar ${Math.floor(Number(params.x))},${Math.floor(Number(params.y))},${Math.floor(Number(params.z))}`);
       const cell = `${Math.floor(Number(params.x))},${Math.floor(p.y + 0.01)},${Math.floor(Number(params.z))}`;
@@ -299,6 +308,57 @@ test("coming through the portal into breath that lies on the platform, the playe
     for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
   } finally {
     stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("when the walker's pillar step puts no block in within a second, the player jumps and puts one under its feet", async () => {
+  // E1 (12-30 21:42): in a cloud left on the platform the walker's step was "still going, navigating pillar 1 nodes"
+  // for 3.4 s, and the hits knocked the player off the platform's edge to the void.
+  const { world, rt, state } = breathWorld();
+  state.walkerStuck = true;
+  world.give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 100.5, y: 49, z: 0.5 });
+  world.mobs.push(cloudAt(100.2, 49, 0.1, 5.7));
+  const t0 = Date.now();
+  let upAfter: number | undefined;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    const out = await call(method, params);
+    if (upAfter === undefined && world.player.y >= 50) upAfter = Date.now() - t0;
+    return out;
+  }) as typeof world.call;
+  const job = rt.jobs.start("end_wall", "test", (ctx) => wallEndPlatform(rt, ctx));
+  try {
+    const j = await waitJob(rt, job.id);
+    const log = j.log.join("\n");
+    assert.ok(!state.dead, `died in the breath\n${log}`);
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.deepEqual(state.order.slice(0, 2), ["pillar stuck 100,50,0", "place 100,49,0"], state.order.slice(0, 4).join(" "));
+    assert.match(log, /the walker's pillar step had no block in after 1\.\d s \(still going, navigating pillar 1 nodes\): jumped and put one under the feet/, log);
+    assert.match(log, /came through the portal into the dragon's breath .*: a block up first/, log);
+    assert.ok(upAfter !== undefined && upAfter < 2000, `a block up within 2 s (${upAfter} ms)`);
+    for (const cell of [...ring(49), ...ring(50)]) assert.equal(world.blocks.get(cell), "minecraft:cobblestone", cell);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("knocked to the platform's edge, the block up goes in the column nearer the middle", async () => {
+  // Knocked off a block on the inner side, the player comes down on the platform, not over the void.
+  const { world, rt, state } = breathWorld();
+  world.give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 102.1, y: 49, z: 0.5 });
+  world.mobs.push(cloudAt(102, 49, 0.5, 3));
+  const job = rt.jobs.start("end_wall", "test", (ctx) => wallEndPlatform(rt, ctx));
+  try {
+    const j = await waitJob(rt, job.id);
+    const log = j.log.join("\n");
+    assert.ok(!state.dead, `died in the breath\n${log}`);
+    assert.equal(state.order[0], "pillar 101,50,0", state.order.slice(0, 4).join(" "));
+  } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
   }
