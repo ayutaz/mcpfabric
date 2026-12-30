@@ -672,3 +672,116 @@ test("travel with breathStop off (bed_bomb's walks) does not stop for the breath
     rt.close();
   }
 });
+
+/** The watch on, the player idle on the island's top (y 63) with a fireball's cloud at its feet. */
+function idleInBreath(x: number) {
+  const env = endWorld();
+  const { world } = env;
+  raiseIsland(world);
+  world.reflexes = true;
+  Object.assign(world.player, { dimension: "minecraft:the_end", x, y: 63, z: 0.5 });
+  world.mobs.push(cloudAt(x, 63, 0.5));
+  // Where the player stood at each movement key pressed.
+  const run: { x: number; z: number }[] = [];
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    const out = await call(method, params);
+    if (method === "control.setInput" && params.forward) run.push({ x: world.player.x, z: world.player.z });
+    return out;
+  }) as typeof world.call;
+  return { ...env, run };
+}
+
+async function breathJob(rt: AgentRuntime) {
+  let job = rt.jobs.running();
+  for (let i = 0; i < 100 && !job; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    job = rt.jobs.running() ?? rt.jobs.get(undefined);
+  }
+  return job;
+}
+
+test("idle on the island with a cloud coming down under the player, the watch runs it out of the cloud", async () => {
+  // E1 (12-31 02:11): idle on the island while the model thought, a fireball's cloud there killed the player from
+  // health 20 in 11 s; the watch looked for the breath only on the arrival platform.
+  const { world, rt, run } = idleInBreath(75.5);
+  const stop = watchEndArrival(rt, 20);
+  try {
+    const job = await breathJob(rt);
+    assert.ok(job, "a job started");
+    assert.equal(job.kind, "end_breath");
+    const done = await waitJob(rt, job.id);
+    const out = Math.hypot(world.player.x - 75.5, world.player.z - 0.5);
+    assert.ok(out > 3.6, `out of the cloud's reach (${out.toFixed(1)} off): ${String(done.result)}`);
+    assert.match(String(done.result), /ran out of the dragon's breath \(a cloud of radius 3\.0 at 76 63 1\).*out of the dragon's breath at/);
+    assert.ok(run.length > 0, "by the movement keys");
+    assert.equal(world.player.y, 63);
+  } finally {
+    stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("at the island's rim, the run out of the breath goes inland, never toward the void", async () => {
+  // The island's top ends at x 90: east of it is the void.
+  const { world, rt, run } = idleInBreath(89.5);
+  const stop = watchEndArrival(rt, 20);
+  try {
+    const job = await breathJob(rt);
+    assert.equal(job?.kind, "end_breath");
+    const done = await waitJob(rt, job.id);
+    assert.ok(run.length > 0, String(done.result));
+    assert.ok(Math.max(...run.map((p) => p.x)) < 90.7, `kept off the rim: ${run.map((p) => p.x.toFixed(1)).join(" ")}`);
+    assert.ok(world.player.x < 88 && Math.hypot(world.player.x - 89.5, world.player.z - 0.5) > 3.6, `inland and out of its reach (${world.player.x.toFixed(1)} ${world.player.z.toFixed(1)}): ${String(done.result)}`);
+  } finally {
+    stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("the run out of the breath stops at a drop that opens ahead", async () => {
+  // A blast's crater in the way once the run has started: it stops short of it rather than run on into it.
+  const { world, rt, run } = idleInBreath(89.5);
+  let opened = false;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "control.setInput" && params.forward && !opened) {
+      opened = true;
+      for (let x = 84; x <= 87; x++) for (let z = -8; z <= 8; z++) world.blocks.delete(`${x},62,${z}`);
+    }
+    return call(method, params);
+  }) as typeof world.call;
+  const stop = watchEndArrival(rt, 20);
+  try {
+    const job = await breathJob(rt);
+    assert.equal(job?.kind, "end_breath");
+    const done = await waitJob(rt, job.id);
+    assert.ok(opened, "the run started");
+    assert.match(String(done.result), /a drop ahead at 87 62 /, String(done.result));
+    assert.ok(Math.min(...run.map((p) => p.x), world.player.x) >= 88, `stopped short of it: ${run.map((p) => p.x.toFixed(1)).join(" ")} → ${world.player.x.toFixed(1)}`);
+  } finally {
+    stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("the watch leaves the breath to a job that is running (it never takes the keys from one)", async () => {
+  const { rt, run } = idleInBreath(75.5);
+  const job = rt.jobs.start("bed_bomb", "test", async (ctx) => {
+    await ctx.sleep(600);
+    return "done";
+  });
+  const stop = watchEndArrival(rt, 20);
+  try {
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(rt.jobs.running()?.id, job.id, "the job runs on");
+    assert.equal(run.length, 0, "no movement keys from the watch");
+  } finally {
+    stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});

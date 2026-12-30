@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- In the End away from the arrival platform, with no job running, a cloud of the dragon's breath at the feet starts an end_breath job that runs the player out of it on foot: to the nearest point past its radius whose straight way has floor under every block (a step up or down at most) and ground 1.5 blocks round its end, never toward the void, stopping at once on a drop ahead. The player had stood idle on the island while the model thought, and a fireball's cloud there killed it from health 20 in 11 s; the watch looked for the breath only on the platform.
+
 - bed_bomb logs where the dragon and its head were when a bed did it no harm: two beds in a run went off 0.6 from where its head had been seen and did nothing to it, where others as close took 65.
 
 - travel_to in the End no longer stops for the dragon's breath when the player is in a cloud already, and walks on: a cloud that came down on the player on the island stopped the walk there, and it stood in it until it died, since a block up or down is what gets out of one only on the platform's level. bed_bomb's own walks do not stop for the breath at all (it keeps out of it itself).

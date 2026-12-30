@@ -7,10 +7,11 @@
  * void. With the mod's reflexes on, the runtime reads the player four times a second; on arriving in the End on the platform
  * it starts an `end_wall` job once nothing else holds the body (a script that walked through the portal, a job).
  * After that, on the platform, it looks for the dragon's breath as often: a fireball's cloud lands on the
- * player inside the wall too, and takes 4 a second (D1 12-29 19:01, dead in 5 s).
+ * player inside the wall too, and takes 4 a second (D1 12-29 19:01, dead in 5 s). Anywhere else in the End too, while
+ * no job runs: E1 (12-31 02:11) stood idle on the island while the model thought, and a cloud there killed it in 11 s.
  */
 import type { AgentRuntime } from "./runtime.js";
-import { breathAt, breathClouds, escapeEndBreath, onEndPlatform, wallEndPlatform } from "./skills.js";
+import { breathAt, breathClouds, escapeEndBreath, leaveEndBreath, onEndPlatform, wallEndPlatform } from "./skills.js";
 
 /**
  * How often the watch reads the player (ms). A cloud left on the platform hits as the player comes through the portal
@@ -44,7 +45,18 @@ export function watchEndArrival(rt: AgentRuntime, everyMs = EVERY_MS): () => voi
     if (dim) lastDim = dim;
     const onPlatform = onEndPlatform(s);
     if (arrivedAt !== undefined && (Date.now() - arrivedAt > TRY_MS || !/the_end$/.test(dim ?? ""))) arrivedAt = undefined;
-    if (!onPlatform || rt.jobs.running()) return;
+    if (rt.jobs.running()) return;
+    if (!onPlatform) {
+      // Off the platform in the End, idle: out of a cloud on foot (see leaveEndBreath).
+      if (!/the_end$/.test(dim ?? "") || Date.now() - breathJobAt < BREATH_RETRY_MS || !breathAt(await breathClouds(rt), s)) return;
+      try {
+        rt.jobs.start(END_BREATH_JOB, "get out of the dragon's breath in the End (started when it came down on you)", (ctx) => leaveEndBreath(rt, ctx));
+        breathJobAt = Date.now();
+      } catch {
+        // a script holds the body
+      }
+      return;
+    }
     if (arrivedAt !== undefined) {
       try {
         rt.jobs.start(END_WALL_JOB, "wall the End's arrival platform in against the dragon's wings (started on arrival)", (ctx) => wallEndPlatform(rt, ctx));

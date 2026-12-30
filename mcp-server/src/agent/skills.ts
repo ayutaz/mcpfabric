@@ -962,6 +962,133 @@ async function waitOutBreath(rt: AgentRuntime, ctx: JobContext): Promise<string>
   return `the dragon's breath lay on the way at ${fmtPos(first)}: still there after ${Math.round((Date.now() - t0) / 1000)} s, going on (at ${fmtPos(me)}, health ${me.health.toFixed(1)})`;
 }
 
+/** How far past a cloud's radius the run out of it goes (blocks). */
+const LEAVE_BREATH_PAST = 2;
+/** The run out of a cloud gives up after this long (ms). */
+const LEAVE_BREATH_MS = 3000;
+
+/**
+ * Where to run out of `c` on foot: the nearest of 16 points LEAVE_BREATH_PAST past its radius whose straight way
+ * from the player has floor under every block of it (a step up or down of one at most, and room for the body), and
+ * whose own ground reaches 1.5 blocks round it, so a hit's knock-back there does not take the player over an edge.
+ * Never toward the void: a point with no floor on the way is not taken. Undefined when none will do.
+ */
+async function breathExit(rt: AgentRuntime, me: Pos, c: NearbyEntity, clouds: NearbyEntity[]): Promise<Pos | undefined> {
+  const fy = Math.floor(me.y + 0.01);
+  const d = (c.radius ?? 3) + PLATFORM_BREATH_EDGE + LEAVE_BREATH_PAST;
+  const cands = Array.from({ length: 16 }, (_, k) => {
+    const a = (k * Math.PI) / 8;
+    return { x: c.x + Math.cos(a) * d, y: fy, z: c.z + Math.sin(a) * d };
+  }).filter((q) => !breathAt(clouds, q, PLATFORM_BREATH_EDGE + 1));
+  cands.sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me));
+  const cols = (q: Pos) => {
+    const n = Math.max(1, Math.ceil(horizontalDistance(q, me) / 0.5));
+    const way = Array.from({ length: n }, (_, i) => ({ x: me.x + ((q.x - me.x) * (i + 1)) / n, z: me.z + ((q.z - me.z) * (i + 1)) / n }));
+    const round = Array.from({ length: 8 }, (_, k) => ({ x: q.x + Math.cos((k * Math.PI) / 4) * 1.5, z: q.z + Math.sin((k * Math.PI) / 4) * 1.5 }));
+    return { way, round };
+  };
+  const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+  const cells = new Map<string, Pos>();
+  for (const q of cands.slice(0, 8)) {
+    const { way, round } = cols(q);
+    for (const p of [...way, ...round]) {
+      for (let y = fy - 3; y <= fy + 2; y++) cells.set(key(Math.floor(p.x), y, Math.floor(p.z)), { x: Math.floor(p.x), y, z: Math.floor(p.z) });
+    }
+  }
+  const list = [...cells.values()];
+  // One call takes at most 512 positions.
+  const bs: BlockProbe[] = [];
+  for (let i = 0; i < list.length; i += 500) {
+    const part = list.slice(i, i + 500);
+    bs.push(...(await rt.body.blocks(part).catch(() => part.map(() => ({}) as BlockProbe))));
+  }
+  const solid = new Map<string, boolean>();
+  list.forEach((p, i) => solid.set(key(p.x, p.y, p.z), bs[i]?.loaded !== false && bs[i]?.air === false && (bs[i]?.height ?? 1) > 0.2));
+  const at = (x: number, y: number, z: number) => solid.get(key(Math.floor(x), y, Math.floor(z)));
+  for (const q of cands.slice(0, 8)) {
+    const { way, round } = cols(q);
+    let level = fy;
+    let ok = true;
+    for (const p of way) {
+      // The floor under this block of the way: level, a step up (room over it), or a step down; else a drop or a wall.
+      if (at(p.x, level - 1, p.z) && !at(p.x, level, p.z) && !at(p.x, level + 1, p.z)) continue;
+      if (at(p.x, level, p.z) && !at(p.x, level + 1, p.z) && !at(p.x, level + 2, p.z) && level + 1 <= fy + 1) {
+        level++;
+        continue;
+      }
+      if (!at(p.x, level - 1, p.z) && at(p.x, level - 2, p.z) && !at(p.x, level, p.z) && level - 1 >= fy - 1) {
+        level--;
+        continue;
+      }
+      ok = false;
+      break;
+    }
+    // Ground round where it ends (within two blocks down), so it is not on an edge.
+    if (ok && round.every((p) => at(p.x, level - 1, p.z) || at(p.x, level - 2, p.z) || at(p.x, level - 3, p.z))) return { x: q.x, y: level, z: q.z };
+  }
+  return undefined;
+}
+
+/**
+ * Out of the dragon's breath in the End away from the arrival platform, as a job of its own (see watchEndArrival):
+ * a run on foot (sprinting, not the path finder, which took seconds to start) to the nearest clear point round the
+ * cloud that has floor all the way (see breathExit), stopping at once on a drop ahead. E1 (12-31 02:11) stood idle on
+ * the island while the model thought, and a fireball's cloud there killed it from health 20 in 11 s.
+ */
+export async function leaveEndBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const steps: string[] = [];
+  for (let tries = 0; tries < 3; tries++) {
+    ctx.checkpoint();
+    const me = await rt.body.self();
+    const clouds = await breathClouds(rt);
+    const c = breathAt(clouds, me);
+    if (!c) return steps.length ? `${steps.join("; ")}: out of the dragon's breath at ${fmtPos(me)}, health ${me.health.toFixed(1)}` : `not in the dragon's breath (at ${fmtPos(me)})`;
+    const out = await breathExit(rt, me, c, clouds);
+    if (!out) {
+      // On the platform's level (its bridge), a block up gets out of it where no way on foot is clear of the void.
+      if (Math.abs(Math.floor(me.y + 0.01) - (END_PLATFORM.y + 1)) <= PLATFORM_RISE_MAX && (await dodgeBreath(rt, ctx))) {
+        steps.push("a block up or down");
+        continue;
+      }
+      return `in the dragon's breath (a cloud of radius ${(c.radius ?? 3).toFixed(1)} at ${fmtPos(c)}) at ${fmtPos(me)}, health ${me.health.toFixed(1)}: no way out of it on foot with floor all the way (an edge round it) — a block up (jump and place one under you), or walk out of it with care`;
+    }
+    const t0 = Date.now();
+    let p: SelfState = me;
+    let why = "out of its reach";
+    try {
+      while (Date.now() - t0 < LEAVE_BREATH_MS) {
+        ctx.checkpoint();
+        // The block ahead along the way: no floor within two under it is a drop, and the run stops there.
+        const dx = out.x - p.x;
+        const dz = out.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.6) break;
+        const ahead = { x: Math.floor(p.x + (dx / dist) * 0.8), z: Math.floor(p.z + (dz / dist) * 0.8) };
+        const fy = Math.floor(p.y + 0.01);
+        const under = await rt.body.blocks([fy - 1, fy - 2, fy - 3, fy].map((y) => ({ x: ahead.x, y, z: ahead.z }))).catch(() => [] as BlockProbe[]);
+        const floor = under.slice(0, 3).some((b) => b.air === false);
+        const stepUp = under[3]?.air === false;
+        if (!floor && !stepUp) {
+          why = `a drop ahead at ${ahead.x} ${fy - 1} ${ahead.z}`;
+          break;
+        }
+        await rt.body.lookAt({ x: out.x, y: p.y + 1.62, z: out.z }).catch(() => undefined);
+        await rt.body.setMovement({ forward: true, sprint: true, jump: stepUp }).catch(() => undefined);
+        await ctx.sleep(100);
+        p = await rt.body.self();
+        if (horizontalDistance(p, c) > (c.radius ?? 3) + PLATFORM_BREATH_EDGE + 0.5 && !breathAt(await breathClouds(rt), p)) break;
+      }
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
+    steps.push(`ran out of the dragon's breath (a cloud of radius ${(c.radius ?? 3).toFixed(1)} at ${fmtPos(c)}) toward ${fmtPos(out)}, to ${fmtPos(p)} in ${((Date.now() - t0) / 1000).toFixed(1)} s (${why})`);
+    if (/a drop ahead/.test(why)) break;
+  }
+  const me = await rt.body.self();
+  const still = breathAt(await breathClouds(rt), me);
+  return `${steps.join("; ")}${still ? `: still in the dragon's breath at ${fmtPos(me)}, health ${me.health.toFixed(1)} — get out of it at once` : `: out of it at ${fmtPos(me)}, health ${me.health.toFixed(1)}`}`;
+}
+
 /** The End platform's guard against the dragon's breath, as a job of its own (see watchEndArrival). */
 export async function escapeEndBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
   await endShelterHere(rt, ctx, await rt.body.self());
