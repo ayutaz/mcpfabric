@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The End arrival watch walls the platform in also when it starts with the player already on it: the MCP server of a model session that began on arrival saw no change of dimension, and no wall went up.
+
 - The survival reflex does not start to eat in a lingering cloud (the dragon's breath) or a block over one, and stops a meal when the player comes into one: eating does not stop its hits, and the item in use slowed the player to a crawl and kept the block for getting up out of it out of hand. The End platform's wall and bridge also put a block again when a click came while the reflex ate ("Pass[...]").
 - `travel_to`'s bridge from the End platform looks for the dragon's breath while it walks onto each block and stops there to go up out of it (two hits before the next look pushed the player off the bridge's end), and it, like the platform's wall, takes a block in hand again when the client's eat reflex took food in hand before the click ("The main hand holds no block").
 - `travel_to`'s bridge from the End platform, hit by the dragon's breath before it saw the cloud, goes a block up out of it there instead of walking back inside the wall through the cloud.

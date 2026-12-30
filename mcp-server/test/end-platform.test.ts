@@ -462,3 +462,28 @@ test("the bridge goes on when the eat reflex takes food in hand between holding 
     rt.close();
   }
 });
+
+test("a watch that starts with the player already on the End platform walls it in", async () => {
+  // E1 (12-30 21:39): the milestone for entering the End was done on arrival and the next model session's MCP server
+  // started with the player on the platform: its watch saw no change of dimension and no wall went up.
+  const { world, rt } = endWorld();
+  world.reflexes = true;
+  world.give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 99.7, y: 49, z: 0.5 });
+  const stop = watchEndArrival(rt, 20);
+  try {
+    let job = rt.jobs.running();
+    for (let i = 0; i < 100 && !job; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      job = rt.jobs.running() ?? rt.jobs.get(undefined);
+    }
+    assert.ok(job, "a job started");
+    assert.equal(job.kind, "end_wall");
+    const done = await waitJob(rt, job.id);
+    assert.match(String(done.result), /walled the End platform in, 2 high/);
+  } finally {
+    stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});

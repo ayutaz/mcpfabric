@@ -37,6 +37,10 @@ export function watchEndArrival(rt: AgentRuntime, everyMs = EVERY_MS): () => voi
     const s = await rt.body.self();
     const dim = s.dimension;
     if (dim && lastDim && dim !== lastDim && /the_end$/.test(dim)) arrivedAt = Date.now();
+    // Started with the player already on the platform: the MCP server of the next model session, which the arrival
+    // itself began (E1 12-30 21:39: a milestone done on arriving, the new session's watch saw no change of dimension,
+    // no wall went up, and the dragon knocked the player off a minute later). The wall job ends at once if it stands.
+    if (dim && lastDim === undefined && /the_end$/.test(dim) && onEndPlatform(s)) arrivedAt = Date.now();
     if (dim) lastDim = dim;
     const onPlatform = onEndPlatform(s);
     if (arrivedAt !== undefined && (Date.now() - arrivedAt > TRY_MS || !/the_end$/.test(dim ?? ""))) arrivedAt = undefined;
