@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- travel_to in the End no longer stops for the dragon's breath when the player is in a cloud already, and walks on: a cloud that came down on the player on the island stopped the walk there, and it stood in it until it died, since a block up or down is what gets out of one only on the platform's level. bed_bomb's own walks do not stop for the breath at all (it keeps out of it itself).
+
 - travel_to in the End stops short of the dragon's breath at the feet or up to three blocks over them (the reach of a pillar step's jump), gets out of a cloud it is in, and waits while one lies round the feet or on the climb above, then walks on (three times a walk at most). From the bridge it had pillared up into a cloud lying on its climb at the island's cliff, was knocked back down, and climbed into it again until it died. A pillar step that fails with a mob standing in its column (an enderman by the cliff failed every step) now hits the mob off before trying again.
 
 - Getting a block up out of the dragon's breath on the End platform no longer waits on the walker's pillar step for more than a second: when it has put no block in by then, the player jumps and puts one under its feet itself. The block goes in the column under the body nearest the platform's middle, so a hit that knocks the player off it puts it down on the platform, not over the void. In a cloud left on the platform the walker's step had kept "navigating pillar" for 3.4 s while the hits knocked the player off the edge.

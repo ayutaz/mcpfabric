@@ -1153,7 +1153,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     const fires = (await rt.body.blocks(cells).catch(() => [] as BlockProbe[])).filter((b) => FIRE_BLOCK.test(b.id ?? ""));
     if (!fires.length) return;
     try {
-      await travel(rt, ctx, home, { reach: 3, minHealth: 1, allowPillar: false });
+      await travel(rt, ctx, home, { reach: 3, minHealth: 1, allowPillar: false, breathStop: false });
     } catch (err) {
       if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
     }
@@ -1167,7 +1167,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
   const toHome = async () => {
     try {
       await clearHome();
-      await travel(rt, ctx, home, { reach: 0.8, minHealth: 1, allowPillar: false });
+      await travel(rt, ctx, home, { reach: 0.8, minHealth: 1, allowPillar: false, breathStop: false });
     } catch (err) {
       if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
       ctx.log(`could not get to the waiting spot ${fmtPos(home)}: ${err.message.slice(0, 120)}`);
@@ -1198,7 +1198,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     ctx.log(`health ${me.health.toFixed(0)} with a full food bar: back to ${fmtPos(back)} until it is ${want}`);
     retreats++;
     try {
-      await travel(rt, ctx, back, { reach: 3, minHealth: 1, allowPillar: false });
+      await travel(rt, ctx, back, { reach: 3, minHealth: 1, allowPillar: false, breathStop: false });
     } catch (err) {
       if (!(err instanceof JobFailure)) throw err;
     }
@@ -1247,7 +1247,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
   /** Out to the waiting spot, beyond the reach of the flame. */
   const toSafe = async () => {
     try {
-      await travel(rt, ctx, safe!, { reach: 1, minHealth: 1, allowPillar: false });
+      await travel(rt, ctx, safe!, { reach: 1, minHealth: 1, allowPillar: false, breathStop: false });
     } catch (err) {
       if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
     }

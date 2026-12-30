@@ -220,7 +220,9 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
       const clouds = await breathClouds(rt);
       if (clouds.length) {
         const me = await rt.body.self().catch(() => undefined);
-        if (me && [0, 1, 2, 3].some((k) => breathAt(clouds, { ...me, y: me.y + k }))) {
+        // Not when the player is in one already: stopping there leaves it standing in the cloud (E1 12-31 01:21 and
+        // 01:26: a cloud came down on the player on the island and the walk stood in it until it died); walk on.
+        if (me && !breathAt(clouds, me, 0) && [0, 1, 2, 3].some((k) => breathAt(clouds, { ...me, y: me.y + k }))) {
           await rt.body.navStop();
           return "breath";
         }
@@ -402,6 +404,11 @@ export interface TravelOptions extends NavMoves {
    * leads closer, as over water).
    */
   surface?: boolean;
+  /**
+   * In the End, stop short of the dragon's breath on the way and wait for it to go (default on). Off for jobs that
+   * keep out of it themselves between their walks (bed_bomb).
+   */
+  breathStop?: boolean;
 }
 
 /** The walker's move flags, all on unless the caller turned one off. */
@@ -940,6 +947,11 @@ async function waitOutBreath(rt: AgentRuntime, ctx: JobContext): Promise<string>
     if (!ahead(clouds, at)) {
       return `the dragon's breath lay on the way at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}): waited out of it until it went, now at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
     }
+    // Reached by it off the platform's level, where a block up or down does not get out of it: back to the walk,
+    // which goes on out of it (E1 12-31 01:21: the wait stood in the cloud there until the player died).
+    if (breathAt(clouds, at) && Math.abs(at.y - (END_PLATFORM.y + 1)) > PLATFORM_RISE_MAX) {
+      return `the dragon's breath (a cloud at ${fmtPos(first)}) reached the player at ${fmtPos(me)}, health ${me.health.toFixed(1)}: walking on out of it`;
+    }
     if (breathAt(clouds, at) && dodged < 3) {
       dodged++;
       await dodgeBreath(rt, ctx);
@@ -1403,7 +1415,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     const handoff = !draining && started.pos !== target ? started.reach + HANDOFF : undefined;
     let end: string;
     try {
-      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, breath: /the_end$/.test(self.dimension), ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, breath: opts.breathStop !== false && /the_end$/.test(self.dimension), ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
     } catch (err) {
       // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
       // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,

@@ -625,3 +625,50 @@ test("out of the breath, the player never breaks a pillar block with nothing und
     rt.close();
   }
 });
+
+/** The island's top where the fountain stands is at y 63, far over the platform's level (y 49). */
+function raiseIsland(world: FakeWorld) {
+  for (let x = 60; x <= 90; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 62, z }, "minecraft:end_stone");
+}
+
+test("a cloud that comes down on the player on the island does not stop the walk there", async () => {
+  // E1 (12-31 01:21): a cloud came down on the player on the island, the walk stopped for it and stood in it
+  // ("could not get out of it", 20 → 3.5), twice over, until it died.
+  const { world, rt } = endWorld();
+  world.give("minecraft:cobblestone", 64, 4);
+  raiseIsland(world);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 75.5, y: 63, z: 0.5 });
+  world.navPolls = 6;
+  world.mobs.push(cloudAt(75.5, 63, 0.5));
+  const t0 = Date.now();
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 62, y: 63, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.ok(Date.now() - t0 < 8000, `walked on (${Date.now() - t0} ms)\n${log}`);
+    assert.doesNotMatch(log, /could not get out of it|waited out of it/, log);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("travel with breathStop off (bed_bomb's walks) does not stop for the breath", async () => {
+  const { world, rt } = endWorld();
+  world.give("minecraft:cobblestone", 64, 4);
+  raiseIsland(world);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 75.5, y: 63, z: 0.5 });
+  world.navPolls = 6;
+  world.mobs.push(cloudAt(73.5, 65, 0.5));
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 62, y: 63, z: 0 }, { reach: 2, breathStop: false }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.doesNotMatch(log, /breath/, log);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
