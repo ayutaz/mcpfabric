@@ -236,6 +236,8 @@ export async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Pro
 
 /** find_fortress's estimate of the nearest spawner (nether.ts SPAWNER_GUESS_KEY), placed from bearings at three spots. */
 const SPAWNER_GUESS_KEY = "nether_search.spawner_guess";
+/** How close (blocks, horizontally) to that estimate a walk stopped by blazes takes it as the cage. */
+const GUESS_CAGE_R = 16;
 
 async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean }): Promise<Pos | undefined> {
   let heading: number | undefined;
@@ -1030,6 +1032,17 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
     return b && b.loaded && /spawner$/.test(b.id ?? "") ? { x: known.x, y: known.y, z: known.z } : undefined;
   };
+  const guessClose = async (): Promise<Pos | undefined> => {
+    let guess: (Pos & { at: number }) | undefined;
+    try {
+      guess = rt.kv.get<Pos & { at: number }>(world, SPAWNER_GUESS_KEY);
+    } catch {
+      guess = undefined;
+    }
+    const me = await rt.body.self();
+    if (!guess || Date.now() - guess.at > 3_600_000 || horizontalDistance(guess, me) > GUESS_CAGE_R || Math.abs(guess.y - me.y) > 8) return undefined;
+    return { x: guess.x, y: guess.y, z: guess.z };
+  };
   // Under its health limit at the start: the pocket right here, not back to the spawner found before nor on to its
   // stand (D1 12-17 08:56 started at health 4 by a crowd of 27, went for a tunnel away and was fireballed).
   if (!cage && !sealFirst) {
@@ -1043,14 +1056,14 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   let holdHere = sealFirst;
   // Walled in for a wither skeleton at arm's length: shut until it goes, then opened (see onThreat).
   let guardShut = false;
-  if (cage && !sealFirst && (opts.round ?? 1) === 1) {
+  const hordeAway = async (at: Pos): Promise<void> => {
     const crowd = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
     if (crowd >= HORDE_BLAZES) {
       ctx.log(`${crowd} blazes within 16 blocks of the spawner: not on in to the stand, nor out under their fire`);
       // Away under the floor instead, out of their sight: the spawner puts more out while a player is within 16
       // blocks and they despawn only with none within 32 (D4 12-17 02:30 held a pocket by it, 17 → 18 → 23 about).
       // Then back by the tunnel to the stand. Where the tunnel stops, a pocket where the player is.
-      if (await digAway(rt, ctx, cage, opts.thinOutSeconds ?? ESCAPE_WAIT_S)) {
+      if (await digAway(rt, ctx, at, opts.thinOutSeconds ?? ESCAPE_WAIT_S)) {
         ctx.log("back to the stand by the tunnel");
       } else {
         cage = undefined;
@@ -1058,7 +1071,10 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         holdHere = true;
       }
     }
-  }
+  };
+  if (cage && !sealFirst && (opts.round ?? 1) === 1) await hordeAway(cage);
+  /** The cage is find_fortress's estimate, not a spawner seen: with no stand beside it, the pocket where the player is. */
+  let guessed = false;
   if (!cage && !holdHere && (opts.round ?? 1) === 1) {
     // Blazes about here and the spawner found before far off: a pocket here, not the walk to it under their fire. R2
     // (12-20 01:28) hunted by a second spawner, the next blaze_stand went back to the first, 60 blocks off, was shot
@@ -1128,12 +1144,36 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     if (!cage) cage = await seekSpawner(rt, ctx, minHealth, stopped);
     if (cage) ctx.log(`spawner in sight at ${fmtPos(cage)}`);
     else if ((cage = await knownClose())) ctx.log(`the spawner found before is at ${fmtPos(cage)}, hidden from sight`);
+    // Stopped by the crowd short of the spawner find_fortress placed by its bearings: that estimate as the cage, so
+    // the stand goes beside it (under the floor with blazes about) and a horde is dug away from first. E1 (12-30
+    // 10:53-12:10) held pockets where the walk stopped, 10 to 15 blocks off the blazes about the spawner, which shot
+    // from there and never came into the sword: 2 rods in 78 minutes, two deaths, all 64 cooked beef eaten.
+    if (!cage && stopped.here) {
+      const guess = await guessClose();
+      if (guess) {
+        ctx.log(`stopped ${Math.round(horizontalDistance(guess, await rt.body.self()))} blocks from the spawner find_fortress placed at ${fmtPos(guess)}: a stand beside it, not a pocket here`);
+        cage = guess;
+        guessed = true;
+        stopped.here = false;
+        await hordeAway(guess);
+      }
+    }
   }
   if (cage) {
     try {
       rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
     } catch {
       // no memory database
+    }
+  }
+  let stands: Stand[] = [];
+  if (cage) {
+    const probes = new Map((await rt.body.blocks(standCells(cage))).map((b) => [key(b), b]));
+    stands = planStands(cage, (p) => probes.get(key(p)));
+    if (!stands.length && guessed) {
+      ctx.log(`no stand beside the estimate ${fmtPos(cage)}: a pocket where I stand`);
+      cage = undefined;
+      stopped.here = true;
     }
   }
   const pocket = !cage;
@@ -1143,12 +1183,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const started = Date.now();
   let stand: Stand;
   if (cage) {
-    const cells = standCells(cage);
-    const probes = new Map((await rt.body.blocks(cells)).map((b) => [key(b), b]));
-    const stands = planStands(cage, (p) => probes.get(key(p)));
     if (!stands.length) throw new JobFailure(`no stand beside the spawner at ${fmtPos(cage)}: no floor two blocks off it, or lava next to every one`);
     stand = stands.find((s) => s.fill.length <= have) ?? stands[0]!;
-    ctx.log(`spawner at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
+    ctx.log(`${guessed ? "the estimated spawner" : "spawner"} at ${fmtPos(cage)}; stand at ${fmtPos(stand.feet)} facing it, ${stand.fill.length} block${stand.fill.length === 1 ? "" : "s"} to place (${have} carried)`);
   } else {
     // No spawner in sight: a pocket right here, open toward the nearest blaze.
     const seen = async () => (await rt.body.entities(24, ["hostile"])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance);

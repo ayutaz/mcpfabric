@@ -1686,6 +1686,35 @@ test("blaze_stand tunnels under the floor to its stand when blazes are about the
   }
 });
 
+test("blaze_stand takes find_fortress's estimate as the spawner when blazes stop its walk short of it", async () => {
+  // E1 12-30: stopped by the crowd 8 blocks short, it held pockets 10 to 15 blocks off the blazes and killed few.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -3; x <= 20; x++) for (let z = -4; z <= 4; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // the cage walled in on every side: the scan does not show it, only its bearing
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: 14 + dx!, y: 64 + dy!, z: dz! }, "minecraft:nether_bricks");
+    rt.kv.set(await rt.world(), "nether_search.spawner_guess", { x: 13, y: 64, z: 1, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 2.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 5; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 11.5 + i, y: 67, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /could not walk on toward it: stopped: 5 blazes within 16 blocks/, log);
+    assert.match(log, /stopped \d+ blocks from the spawner find_fortress placed at 13 64 1: a stand beside it, not a pocket here/, log);
+    assert.match(log, /the estimated spawner at 13 64 1; stand at /, log);
+    assert.doesNotMatch(log, /a pocket where I stand/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand holds a pocket where its tunnel to the stand stopped under the floor", async () => {
   // R2 12-19 20:28: the tunnel stopped 5 under the cage, it walked on over the floor among the blazes and burned
   const h = setup();
