@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, awaySide, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, AVOID_R, awaySide, detourRoute, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -73,4 +73,26 @@ test("a time-boxed part of a job is cancelled at its limit, not the job", async 
   await quick.sub.sleep(5);
   assert.equal(quick.timedOut(), false);
   quick.done();
+});
+
+test("the walk back to a forest goes round blazes seen on the way, not round those at either end", () => {
+  const from = { x: 0, y: 60, z: 0 };
+  const to = { x: 360, y: 60, z: 50 };
+  // nothing in the way: straight there
+  assert.deepEqual(detourRoute(from, to, []), [to]);
+  // a fortress by the start (where blaze_stand was) and one by the forest: not gone round
+  assert.deepEqual(detourRoute(from, to, [{ x: 10, y: 60, z: 30 }, { x: 350, y: 60, z: 60 }]), [to]);
+  // E1 12-30: blazes at 93..99 55..60 42..54, about 30 blocks off the line east
+  const fort = { x: 96, y: 57, z: 48 };
+  const route = detourRoute(from, to, [fort]);
+  assert.equal(route.length, 2);
+  assert.deepEqual(route.at(-1), to);
+  // every leg keeps AVOID_R off the fortress
+  const legs: [typeof from, typeof from][] = [[from, route[0]!], [route[0]!, to]];
+  for (const [a, b] of legs) {
+    for (let i = 0; i <= 100; i++) {
+      const p = { x: a.x + ((b.x - a.x) * i) / 100, z: a.z + ((b.z - a.z) * i) / 100 };
+      assert.ok(Math.hypot(p.x - fort.x, p.z - fort.z) >= AVOID_R - 0.5, `${p.x} ${p.z}`);
+    }
+  }
 });

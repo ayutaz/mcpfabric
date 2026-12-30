@@ -7,6 +7,7 @@ import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
 import { bowElevation, breakCagedCrystals, dragonHead, shootCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
+import { netherSearch } from "../src/agent/nether.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -777,6 +778,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
     assert.match(out, /warped_nylium in sight at 226 63 2: the warped forest/, out);
     assert.match(out, /\[done\][\s\S]*in the warped forest, on warped nylium at 2\d\d 64 \d+\.[\s\S]*Endermen seen on the way: 3/, out);
+    // Back at the start (a death, the portal): the next run walks back to that forest, no new spiral.
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    out = await tool("find_warped_forest", { waitSeconds: 50 });
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
+    assert.match(out, /back to the warped forest found before at 2\d\d 64 \d+: 2\d\d blocks/, out);
+    assert.match(out, /\[done\][\s\S]*in the warped forest, on warped nylium at 2\d\d 64 \d+\./, out);
   },
   shoot_crystals: async ({ world, tool }) => {
     assert.match(await tool("shoot_crystals", { waitSeconds: 30 }), /\[failed\][\s\S]*crystals are in the End/);
@@ -1709,6 +1716,28 @@ test("blaze_stand takes find_fortress's estimate as the spawner when blazes stop
     assert.match(log, /stopped \d+ blocks from the spawner find_fortress placed at 13 64 1: a stand beside it, not a pocket here/, log);
     assert.match(log, /the estimated spawner at 13 64 1; stand at /, log);
     assert.doesNotMatch(log, /a pocket where I stand/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest gives up a step away from blazes that gets no farther while they burn the player down", async () => {
+  // E1 12-30 14:48: the step away was blocked at a drop, and the player stood under their fire from 20 to 4.8.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    for (const [i, z] of [-4, 0, 4].entries()) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: 10.5, y: 66, z: z + 0.5, health: 20 });
+    // the walk never gets anywhere; the fireballs land a moment after it starts
+    world.navPolls = 1_000_000;
+    setTimeout(() => (world.player.health = 12), 1500);
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: 60 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "failed", j.log.join("\n"));
+    assert.match(String(j.result), /stopped: health 12 under blaze fire with no way away from them/, j.log.join("\n"));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

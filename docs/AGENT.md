@@ -169,6 +169,9 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   tunnel that stops before lava, water and drops. find_fortress ends at a spawner's bearing or a blaze (blaze_stand
   takes it from there) or at the fortress's bricks; find_warped_forest ends on open warped nylium, or where endermen
   are close by on the way. The spiral is kept in `agent.db`: a second run goes on with the arm it was on.
+  find_warped_forest also keeps the forest it found and where blazes were seen: a later run walks back to that forest
+  (40 blocks or more round the blazes seen, fortresses) instead of a new spiral. A step away from blazes that gets no
+  farther while the health falls under 14 ends the job ("stopped: … under blaze fire …") rather than stand in their fire.
   With several spawners' bearings, two more looks 28 blocks to the side place them (the bearings carry no distance)
   and it walks to within 3 blocks of the nearest (climbing to the blazes' height when they fly over it); blaze_stand
   then follows the bearing toward that one first. Past a forest it cannot reach it searches on; a step that walks over

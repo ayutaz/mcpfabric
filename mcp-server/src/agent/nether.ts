@@ -15,7 +15,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
-import { pillarBlocksAtHand } from "./blaze.js";
+import { pillarBlocksAtHand, SPAWNER_KEY } from "./blaze.js";
 import type { NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -98,6 +98,10 @@ export interface SearchState {
   leg: number;
   /** Where a search stopped for endermen last (it does not stop again near there). */
   endermenAt?: Pos;
+  /** The warped forest found last (the nylium stood on): a later run walks back there instead of a new spiral. */
+  forest?: Pos;
+  /** Where blazes were seen (fortresses): the walk back to the forest goes round them. */
+  blazeSpots?: Pos[];
   /** Where the search last stood: a run that starts far from it (the model walked off) starts a new spiral. */
   last?: Pos;
   /** Forest seen but not reached (across lava, say): passed over by later looks. */
@@ -208,12 +212,52 @@ export interface NetherSearchOptions {
 const BLAZE_CROWD_STOP = /^stopped: \d+ blazes within \d+ blocks/;
 /** Longest walk of one step (STEP blocks) before it is given up as stuck. */
 export const STEP_MS = 45_000;
+/**
+ * The walk back to a forest found before passes blazes seen (fortresses) no closer than this. E1 12-30 14:49: a new
+ * spiral east from the portal went into a second fortress on the way to the forest found at 362 33 52 and burned.
+ */
+export const AVOID_R = 40;
+/** Health under which a step away from blazes that gets no farther from them is given up (E1: 20 to 4.8 standing). */
+const AWAY_HURT = 14;
+
+/** Distance of `p` from the segment a-b (horizontal), with the nearest point on it and where along it (0-1). */
+function offSegment(p: Pos, a: Pos, b: Pos): { d: number; t: number; at: Pos } {
+  const vx = b.x - a.x;
+  const vz = b.z - a.z;
+  const len2 = vx * vx + vz * vz;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.z - a.z) * vz) / len2));
+  const at = { x: a.x + vx * t, y: a.y, z: a.z + vz * t };
+  return { d: Math.hypot(p.x - at.x, p.z - at.z), t, at };
+}
+
+/**
+ * Waypoints from `from` to `to` (ending with `to`) that keep `r` blocks or more off every spot, by a corner beside each
+ * spot that lies on the way. Spots within `r` of either end are not gone round (the walk starts or ends by them).
+ */
+export function detourRoute(from: Pos, to: Pos, spots: Pos[], r = AVOID_R, depth = 0): Pos[] {
+  const far = spots.filter((s) => horizontalDistance(s, from) > r && horizontalDistance(s, to) > r);
+  const worst = far
+    .map((s) => ({ s, ...offSegment(s, from, to) }))
+    .filter((o) => o.d < r && o.t > 0 && o.t < 1)
+    .sort((a, b) => a.d - b.d)[0];
+  if (!worst || depth >= 3) return [to];
+  let nx = worst.at.x - worst.s.x;
+  let nz = worst.at.z - worst.s.z;
+  let n = Math.hypot(nx, nz);
+  if (n < 1) {
+    // Right on the line: the side to its left.
+    [nx, nz] = [-(to.z - from.z), to.x - from.x];
+    n = Math.hypot(nx, nz) || 1;
+  }
+  const corner = { x: Math.round(worst.s.x + (nx / n) * (r + 16)), y: from.y, z: Math.round(worst.s.z + (nz / n) * (r + 16)) };
+  return [...detourRoute(from, corner, spots, r, depth + 1), ...detourRoute(corner, to, spots, r, depth + 1)];
+}
 
 /**
  * `ctx` for a part of the job that ends at `ms`: cancelling it (or the job) throws JobCancelled inside. P3 12-29: a
  * step toward a spiral corner over a lava lake had travel at "11m to" for 335 s, and the model took over by hand.
  */
-export function timeBoxed(ctx: JobContext, ms: number): { sub: JobContext; timedOut: () => boolean; done: () => void } {
+export function timeBoxed(ctx: JobContext, ms: number): { sub: JobContext; timedOut: () => boolean; done: () => void; cut: () => void } {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), ms);
   const signal = AbortSignal.any([ctx.signal, ac.signal]);
@@ -239,7 +283,7 @@ export function timeBoxed(ctx: JobContext, ms: number): { sub: JobContext; timed
         signal.addEventListener("abort", on, { once: true });
       }),
   };
-  return { sub, timedOut: () => ac.signal.aborted && !ctx.signal.aborted, done: () => clearTimeout(timer) };
+  return { sub, timedOut: () => ac.signal.aborted && !ctx.signal.aborted, done: () => clearTimeout(timer), cut: () => ac.abort() };
 }
 
 const feetOf = (s: Pos) => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
@@ -276,6 +320,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   })();
   const save = () => {
+    if (state && blazesSeen.length) {
+      const spots = [...(state.blazeSpots ?? [])];
+      for (const b of blazesSeen) if (!spots.some((s) => horizontalDistance(s, b) < 16)) spots.push(b);
+      state.blazeSpots = spots.slice(-24);
+    }
     try {
       rt.kv.set(world, KEY(target), state);
     } catch {
@@ -331,6 +380,23 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
     const box = timeBoxed(ctx, STEP_MS);
+    // Away from blazes travel walks on whatever the health (it would stop among them otherwise). Hurt and no farther
+    // from them: given up, not stood under their fire (E1 12-30 14:48: a step away blocked by a drop, 20 to 4.8).
+    let hurt: { health: number; at: Pos } | undefined;
+    let watching = !!awayFrom;
+    const watch = (async () => {
+      const gap0 = awayFrom ? horizontalDistance(before, awayFrom) : 0;
+      while (watching) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (!watching) break;
+        const s = await rt.body.self().catch(() => undefined);
+        if (s && s.health < AWAY_HURT && s.health < before.health - 2 && horizontalDistance(s, awayFrom!) < gap0 + 4) {
+          hurt = { health: s.health, at: feetOf(s) };
+          box.cut();
+          break;
+        }
+      }
+    })();
     try {
       // At the height it is at (within LEVEL_MIN-LEVEL_MAX), not the map's guess of the ground there: P7 12-29 had
       // travel dig straight down toward a lower guess where it found no path, and died in lava at y 23.
@@ -339,6 +405,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       walked += Math.round(horizontalDistance(before, await rt.body.self()));
       return true;
     } catch (err) {
+      if (err instanceof JobCancelled && hurt && !ctx.signal.aborted) {
+        await rt.body.navStop().catch(() => undefined);
+        throw new JobFailure(`stopped: health ${hurt.health.toFixed(0)} under blaze fire with no way away from them at ${fmtPos(hurt.at)} — blaze_stand right here walls you in (eat inside it), or go back the way you came; then go round them, ${AVOID_R} blocks or more off`);
+      }
       if (err instanceof JobCancelled && box.timedOut()) {
         await rt.body.navStop().catch(() => undefined);
         const now = await rt.body.self();
@@ -359,6 +429,8 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       }
     } finally {
       box.done();
+      watching = false;
+      await watch;
     }
     const here = await rt.body.self();
     walked += Math.round(horizontalDistance(before, here));
@@ -406,6 +478,60 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     if (!endermenSeen.size) return "";
     const at = [...endermenSeen.values()].slice(0, 3).map(fmtPos).join(", ");
     return ` Endermen seen on the way: ${endermenSeen.size} (${at}${endermenSeen.size > 3 ? ", ..." : ""}).`;
+  };
+
+  /** Blazes seen in this world: by this search, the fortress search and blaze_stand's spawner. */
+  const blazeSpots = (): Pos[] => {
+    const out: Pos[] = [...(state?.blazeSpots ?? []), ...blazesSeen];
+    try {
+      out.push(...(rt.kv.get<SearchState>(world, KEY("fortress"))?.blazeSpots ?? []));
+      const cage = rt.kv.get<Pos>(world, SPAWNER_KEY);
+      if (cage) out.push(cage);
+    } catch {
+      // no memory database
+    }
+    return out;
+  };
+
+  /** Walks back toward the forest found before, STEP at a time, round the blazes seen; stops where a look shows it. */
+  const backToForest = async (forest: Pos): Promise<void> => {
+    let route = detourRoute(feetOf(await rt.body.self()), forest, blazeSpots());
+    const by = route.length > 1 ? `, round the blazes seen, by ${route.slice(0, -1).map(fmtPos).join(", ")}` : "";
+    ctx.log(`back to the warped forest found before at ${fmtPos(forest)}: ${Math.round(horizontalDistance(forest, self0))} blocks${by}`);
+    let stuck = 0;
+    while (route.length) {
+      ctx.checkpoint();
+      await guard.check();
+      await vitals(rt, minHealth);
+      if (Date.now() > deadline) return;
+      const seen = await look();
+      if (seen.some((s) => s.kind === "block" || s.kind === "biome")) return;
+      const me = await rt.body.self();
+      const wp = route[0]!;
+      if (horizontalDistance(me, wp) <= 12) {
+        route.shift();
+        continue;
+      }
+      const crowd = await blazeCrowd();
+      if (crowd && horizontalDistance(crowd, me) < BLAZES_NEAR) {
+        // New blazes on the way: away from them, then a way round them as well.
+        blazesSeen.push(crowd);
+        const d0 = Math.max(1, horizontalDistance(me, crowd));
+        const away = { x: Math.floor(me.x + ((me.x - crowd.x) / d0) * STEP), y: Math.floor(me.y), z: Math.floor(me.z + ((me.z - crowd.z) / d0) * STEP) };
+        ctx.log(`blazes about (round ${fmtPos(crowd)}) on the way back: ${STEP} blocks away from them, then round them`);
+        await stepToward(away, crowd);
+        route = detourRoute(feetOf(await rt.body.self()), forest, blazeSpots());
+        continue;
+      }
+      const k = Math.min(1, STEP / Math.max(1, horizontalDistance(me, wp)));
+      const to = { x: Math.floor(me.x + (wp.x - me.x) * k), y: Math.floor(me.y), z: Math.floor(me.z + (wp.z - me.z) * k) };
+      ctx.progress(`back to the warped forest at ${fmtPos(forest)}: to ${fmtPos(to)} (${tally()})`);
+      if (await stepToward(to)) stuck = 0;
+      else if (++stuck >= 3) {
+        ctx.log(`no way on toward the forest at ${fmtPos(forest)} from ${fmtPos(feetOf(await rt.body.self()))}: searching from here`);
+        return;
+      }
+    }
   };
 
   /** Found the forest's ground: walk onto open warped nylium there. */
@@ -539,8 +665,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     return `the nearest spawner is at about ${best.x} ${best.z} by its bearings from ${views.length} spots (${first.yaws.length} in the rendered chunks); now at ${fmtPos(now)}, ${Math.round(horizontalDistance(now, guess))} blocks from it.${up} Run blaze_stand now: it follows the bearing toward that spawner first. ${tally()}.`;
   };
 
+  // A forest found before: back there first, round the blazes seen, not a new spiral from the portal (E1 12-30 14:44
+  // ran find_warped_forest from the portal with the forest known 360 blocks east and burned in a fortress on the way).
+  if (!fortress && state?.forest && horizontalDistance(state.forest, self0) > 24) await backToForest(state.forest);
   // Where the spiral starts: the state of an earlier run in this world, else here.
-  const here0 = feetOf(self0);
+  const here0 = feetOf(await rt.body.self());
   // P7 12-29: walked 500 blocks off by travel_to, the next run went "on with the search from 10 60 41, arm 1", back
   // toward that arm's far corner.
   const offTrack = !!state && horizontalDistance(state.last ?? state.origin, here0) > 2 * STEP;
@@ -551,7 +680,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     // Not by the map's floor heights (team-lead 12-29: terrain known through walls): east, or away from blazes.
     const first = crowd ? awaySide(here0, crowd) : 0;
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
-    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable };
+    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots };
     ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${arm} blocks more each turn, a look every ${STEP}`);
     save();
   } else {
@@ -606,6 +735,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         save();
         const mobs = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /enderman$/.test(m.type));
         const near = mobs.length ? ` ${mobs.length} endermen within 32 blocks.` : "";
+        if (on) {
+          state.forest = feetOf(await rt.body.self());
+          save();
+        }
         if (on) return `in the warped forest, on warped nylium at ${on}.${near} Fight the endermen here in the open (fight with types ["enderman"]). ${tally()}.${endermenNote()}`;
         // Not reached (P2 12-29: fungus seen across the lava sea, the walk stopped 47 blocks short and the model went
         // round by hand into the lava twice): pass that part over and search on.
