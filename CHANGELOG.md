@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- bed_bomb logs where the dragon and its head were when a bed did it no harm: two beds in a run went off 0.6 from where its head had been seen and did nothing to it, where others as close took 65.
+
 - travel_to in the End no longer stops for the dragon's breath when the player is in a cloud already, and walks on: a cloud that came down on the player on the island stopped the walk there, and it stood in it until it died, since a block up or down is what gets out of one only on the platform's level. bed_bomb's own walks do not stop for the breath at all (it keeps out of it itself).
 
 - travel_to in the End stops short of the dragon's breath at the feet or up to three blocks over them (the reach of a pillar step's jump), gets out of a cloud it is in, and waits while one lies round the feet or on the climb above, then walks on (three times a walk at most). From the bridge it had pillared up into a cloud lying on its climb at the island's cliff, was knocked back down, and climbed into it again until it died. A pillar step that fails with a mob standing in its column (an enderman by the cliff failed every step) now hits the mob off before trying again.

@@ -1421,7 +1421,11 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     used++;
     // Out at once, past the flame's reach and away from the fire the blast left.
     await dash(waitAt);
-    let after = (await rt.body.entities(192, ["hostile"])).find((e) => /ender_dragon$/.test(e.type))?.health;
+    const dragAfter = (await rt.body.entities(192, ["hostile"])).find((e) => /ender_dragon$/.test(e.type));
+    let after = dragAfter?.health;
+    // Where its head was by then: two beds in E1 (12-30/31) went off 0.6 from where the head had been seen and did
+    // nothing to it (193 → 193, 45 → 45), where others as close took 65.
+    const headAfter = dragAfter ? dragonHead(dragAfter, (await rt.body.entities(32, ["other"]).catch(() => [] as NearbyEntity[])).filter((e) => /ender_dragon$/.test(e.type))) : undefined;
     if (after === undefined && (await waitFor(ctx, exitLit, 3_000, 300))) after = 0;
     me = await rt.body.self();
     lowest = Math.min(lowest, me.health);
@@ -1429,7 +1433,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       damages.push(before - after);
       dragonHp.last = after;
     }
-    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}`);
+    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}${before !== undefined && after !== undefined && before - after < 1 && dragAfter ? ` (no harm to it: the dragon then at ${fmtPos(dragAfter)}${headAfter ? `, its head at ${headAfter.x.toFixed(1)} ${headAfter.y.toFixed(1)} ${headAfter.z.toFixed(1)}` : ""})` : ""}`);
     if (after === 0) return summary("the dragon is dead (the exit portal is lit)");
     if (after !== undefined && after <= 1) return summary("the dragon is dying (its death flight takes 10 seconds)");
   }
