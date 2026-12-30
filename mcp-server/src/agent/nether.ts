@@ -106,6 +106,55 @@ export interface SearchState {
   last?: Pos;
   /** Forest seen but not reached (across lava, say): passed over by later looks. */
   unreachable?: Pos[];
+  /** Where the walk stood in a basalt delta: arms are not walked toward these. */
+  basalt?: Pos[];
+}
+
+/** Where endermen were seen in the Nether, by any job or tool (fight, surroundings, the searches). */
+export const ENDERMEN_KEY = "nether_search.endermen";
+export interface EndermenSpot extends Pos {
+  /** When they were seen there last (ms). */
+  at: number;
+  /** Most endermen seen there at once. */
+  n: number;
+}
+export interface EndermenSpots {
+  spots: EndermenSpot[];
+  /** `at` of the spot a search last walked back to: not walked to again until endermen are seen there anew. */
+  went?: number;
+}
+/** Sightings this close together are one spot. */
+const ENDERMEN_SPOT_R = 32;
+
+/**
+ * Notes endermen among `mobs` when in the Nether: one spot at their middle, merged with a spot within
+ * ENDERMEN_SPOT_R, the latest last. E1 12-30 17:00-17:12: the model fought endermen ~95 blocks north of the portal
+ * by itself (no search running), got a pearl and died; after it the search knew nothing of the place and went west.
+ */
+export async function noteEndermen(rt: AgentRuntime, dimension: string, mobs: { type: string; x: number; y: number; z: number }[], now = Date.now()): Promise<void> {
+  if (!/the_nether$/.test(dimension)) return;
+  const em = mobs.filter((m) => /enderman$/.test(m.type));
+  if (!em.length) return;
+  const n = em.length;
+  const at = { x: Math.floor(em.reduce((t, m) => t + m.x, 0) / n), y: Math.floor(em.reduce((t, m) => t + m.y, 0) / n), z: Math.floor(em.reduce((t, m) => t + m.z, 0) / n) };
+  try {
+    const world = await rt.world();
+    const old = rt.kv.get<EndermenSpots>(world, ENDERMEN_KEY) ?? { spots: [] };
+    const same = old.spots.find((s) => horizontalDistance(s, at) <= ENDERMEN_SPOT_R);
+    const spots = old.spots.filter((s) => s !== same);
+    spots.push({ ...at, at: now, n: Math.max(n, same?.n ?? 0) });
+    rt.kv.set(world, ENDERMEN_KEY, { ...old, spots: spots.slice(-8) });
+  } catch {
+    // no memory database
+  }
+}
+
+/** The spot a search walks back to first: the latest one seen since the last walk there, 24 to `max` blocks off. */
+export function endermenToGo(memory: EndermenSpots | undefined, from: Pos, max: number): EndermenSpot | undefined {
+  const s = memory?.spots[memory.spots.length - 1];
+  if (!s || s.at <= (memory?.went ?? 0)) return undefined;
+  const d = horizontalDistance(s, from);
+  return d > 24 && d <= max ? s : undefined;
 }
 
 /** The corner the spiral's arm `leg` ends at (arms 1, 1, 2, 2, 3, 3... times ARM long). */
@@ -196,7 +245,8 @@ export type Sighting =
   | { kind: "blaze"; at: Pos }
   | { kind: "block"; id: string; at: Pos }
   | { kind: "biome"; at: Pos }
-  | { kind: "endermen"; at: Pos; count: number };
+  | { kind: "endermen"; at: Pos; count: number }
+  | { kind: "basalt"; at: Pos };
 
 export interface NetherSearchOptions {
   target: NetherTarget;
@@ -244,6 +294,10 @@ const DROP_DEEP = 4;
 const DROP_NEAR = 6;
 /** Times one arm is turned back from a drop's edge before it is given up for the next. */
 const EDGE_SKIPS = 3;
+/** Basalt deltas (no route for travel in their pillars and ledges; E1 12-30 18:23 stuck at -79 57 -3). */
+const BASALT_BIOME = /basalt_deltas$/;
+/** A step does not head toward a spot stood on in a basalt delta this close. */
+const BASALT_NEAR = 48;
 
 /** Distance of `p` from the segment a-b (horizontal), with the nearest point on it and where along it (0-1). */
 function offSegment(p: Pos, a: Pos, b: Pos): { d: number; t: number; at: Pos } {
@@ -374,12 +428,14 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const [cx, cz] = [Math.floor(me.x / 16), Math.floor(me.z / 16)];
       const own = scan.chunks.find((c) => c.cx === cx && c.cz === cz);
       if (own && WARPED_BIOME.test(own.biome ?? "") && !skip(me)) out.push({ kind: "biome", at: feetOf(me) });
+      if (own && BASALT_BIOME.test(own.biome ?? "")) out.push({ kind: "basalt", at: feetOf(me) });
     }
     const mobs = await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[]);
     for (const m of mobs) {
       if (/enderman$/.test(m.type)) endermenSeen.set(m.uuid, { x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z) });
       if (/blaze$/.test(m.type) && !blazesSeen.some((b) => horizontalDistance(b, m) < 8)) blazesSeen.push({ x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z) });
     }
+    await noteEndermen(rt, me.dimension, mobs.filter((m) => Math.abs(m.y - me.y) <= ENDERMEN_DY));
     if (fortress) {
       const blaze = mobs.filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance)[0];
       if (blaze) out.push({ kind: "blaze", at: { x: Math.floor(blaze.x), y: Math.floor(blaze.y), z: Math.floor(blaze.z) } });
@@ -408,6 +464,9 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
    */
   const edges: Pos[] = [];
   const edgeSkips = { leg: -1, n: 0 };
+  /** Where the walk last stood outside a basalt delta, and how often it has turned back out of one in a row. */
+  let outside: Pos | undefined;
+  let basaltTries = 0;
   /** Off the edge of a drop just found: two blocks straight back from it, walking only (no dig, no pillar). */
   const offTheEdge = async (edge: Pos): Promise<void> => {
     const here = await rt.body.self();
@@ -423,15 +482,15 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     ctx.log(`off the edge of the drop at ${fmtPos(edge)}: back ${DIRS[k]!.name} to ${fmtPos(feetOf(await rt.body.self()))}`);
   };
   /** True when going from `from` toward `to` heads at a drop's edge found close by (within 60 degrees of it). */
-  const towardEdge = (from: Pos, to: Pos): Pos | undefined => {
+  const towardEdge = (from: Pos, to: Pos, spots: Pos[] = edges, near = DROP_NEAR): Pos | undefined => {
     const vx = to.x - from.x;
     const vz = to.z - from.z;
     const len = Math.hypot(vx, vz) || 1;
-    return edges.find((e) => {
+    return spots.find((e) => {
       const ex = e.x + 0.5 - from.x;
       const ez = e.z + 0.5 - from.z;
       const d = Math.hypot(ex, ez);
-      return d <= DROP_NEAR && (d < 0.5 || (vx * ex + vz * ez) / (len * d) > 0.5);
+      return d <= near && (d < 0.5 || (vx * ex + vz * ez) / (len * d) > 0.5);
     });
   };
   const waitNav = async (ms: number): Promise<void> => {
@@ -562,19 +621,43 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     return out;
   };
 
-  /** Walks back toward the forest found before, STEP at a time, round the blazes seen; stops where a look shows it. */
-  const backToForest = async (forest: Pos): Promise<void> => {
+  /** Endermen close by (as the searches' stop counts them), for the walk back to where they were seen. */
+  const endermenClose = async (): Promise<number> => {
+    const me = await rt.body.self();
+    const mobs = await rt.body.entities(ENDERMEN_NEAR, ["hostile"]).catch(() => [] as NearbyEntity[]);
+    return mobs.filter((m) => /enderman$/.test(m.type) && horizontalDistance(m, me) <= ENDERMEN_NEAR && Math.abs(m.y - me.y) <= ENDERMEN_DY).length;
+  };
+  /** The job's answer on finding endermen where they were seen before. */
+  const endermenBack = async (n: number, spot: Pos): Promise<string> => {
+    const here = feetOf(await rt.body.self());
+    if (state) {
+      state.endermenAt = here;
+      save();
+    }
+    return `${n} enderm${n > 1 ? "en" : "an"} within ${ENDERMEN_NEAR} blocks at ${fmtPos(here)}, back where they were seen before (${fmtPos(spot)}): fight them here on open ground (fight with types ["enderman"]), then run find_warped_forest again if you still need pearls. ${tally()}.`;
+  };
+  /**
+   * Walks back toward the forest found before (or where endermen were seen), STEP at a time, round the blazes seen;
+   * stops where a look shows the forest, or (endermen) where endermen are close by: the job's answer then.
+   */
+  const backTo = async (goal: Pos, what: "forest" | "endermen"): Promise<string | undefined> => {
+    const forest = goal;
+    const name = what === "forest" ? "the warped forest" : "where endermen were seen";
     let route = detourRoute(feetOf(await rt.body.self()), forest, blazeSpots());
     const by = route.length > 1 ? `, round the blazes seen, by ${route.slice(0, -1).map(fmtPos).join(", ")}` : "";
-    ctx.log(`back to the warped forest found before at ${fmtPos(forest)}: ${Math.round(horizontalDistance(forest, self0))} blocks${by}`);
+    ctx.log(`back to ${what === "forest" ? "the warped forest found before" : "where endermen were seen"} at ${fmtPos(forest)}: ${Math.round(horizontalDistance(forest, self0))} blocks${by}`);
     let stuck = 0;
     while (route.length) {
       ctx.checkpoint();
       await guard.check();
       await vitals(rt, minHealth);
-      if (Date.now() > deadline) return;
+      if (Date.now() > deadline) return undefined;
       const seen = await look();
-      if (seen.some((s) => s.kind === "block" || s.kind === "biome")) return;
+      if (seen.some((s) => s.kind === "block" || s.kind === "biome")) return undefined;
+      if (what === "endermen") {
+        const n = await endermenClose();
+        if (n > 0) return endermenBack(n, forest);
+      }
       const me = await rt.body.self();
       const wp = route[0]!;
       if (horizontalDistance(me, wp) <= 12) {
@@ -594,13 +677,19 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       }
       const k = Math.min(1, STEP / Math.max(1, horizontalDistance(me, wp)));
       const to = { x: Math.floor(me.x + (wp.x - me.x) * k), y: Math.floor(me.y), z: Math.floor(me.z + (wp.z - me.z) * k) };
-      ctx.progress(`back to the warped forest at ${fmtPos(forest)}: to ${fmtPos(to)} (${tally()})`);
+      ctx.progress(`back to ${name} at ${fmtPos(forest)}: to ${fmtPos(to)} (${tally()})`);
       if (await stepToward(to)) stuck = 0;
       else if (++stuck >= 3) {
-        ctx.log(`no way on toward the forest at ${fmtPos(forest)} from ${fmtPos(feetOf(await rt.body.self()))}: searching from here`);
-        return;
+        ctx.log(`no way on toward ${name} at ${fmtPos(forest)} from ${fmtPos(feetOf(await rt.body.self()))}: searching from here`);
+        return undefined;
       }
     }
+    if (what === "endermen") {
+      const n = await endermenClose();
+      if (n > 0) return endermenBack(n, forest);
+      ctx.log(`no endermen where they were seen at ${fmtPos(forest)} now: searching from here`);
+    }
+    return undefined;
   };
 
   /** Found the forest's ground: walk onto open warped nylium there. */
@@ -736,7 +825,26 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
 
   // A forest found before: back there first, round the blazes seen, not a new spiral from the portal (E1 12-30 14:44
   // ran find_warped_forest from the portal with the forest known 360 blocks east and burned in a fortress on the way).
-  if (!fortress && state?.forest && horizontalDistance(state.forest, self0) > 24) await backToForest(state.forest);
+  if (!fortress && state?.forest && horizontalDistance(state.forest, self0) > 24) await backTo(state.forest, "forest");
+  else if (!fortress && !state?.forest) {
+    // Else where endermen were seen last (by the model's own fight or surroundings too), once per new sighting.
+    let memory: EndermenSpots | undefined;
+    try {
+      memory = rt.kv.get<EndermenSpots>(world, ENDERMEN_KEY);
+    } catch {
+      // no memory database
+    }
+    const spot = endermenToGo(memory, self0, maxDistance);
+    if (spot && memory) {
+      try {
+        rt.kv.set(world, ENDERMEN_KEY, { ...memory, went: spot.at });
+      } catch {
+        // no memory database
+      }
+      const said = await backTo(spot, "endermen");
+      if (said) return said;
+    }
+  }
   // Where the spiral starts: the state of an earlier run in this world, else here.
   const here0 = feetOf(await rt.body.self());
   // P7 12-29: walked 500 blocks off by travel_to, the next run went "on with the search from 10 60 41, arm 1", back
@@ -752,7 +860,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const first = crowd ? awaySide(here0, crowd) : (seen?.first ?? 0);
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
     else if (seen?.middle) ctx.log(`blazes seen before round ${fmtPos(seen.middle)} (${seen.n} spots): the first arm goes ${DIRS[first]!.name}, away from them`);
-    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots };
+    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots, basalt: state?.basalt };
     ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${arm} blocks more each turn, a look every ${STEP}`);
     save();
   } else {
@@ -828,6 +936,22 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         return `${endermen.count} endermen within ${ENDERMEN_NEAR} blocks at ${fmtPos(endermen.at)} (no warped forest in sight yet): fight them here on open ground (fight with types ["enderman"]), then run find_warped_forest again if you still need pearls (it does not stop for endermen near here again). ${tally()}.`;
       }
     }
+    // In a basalt delta: give the arm up and walk back out the way it came (twice; then on through it).
+    if (!seen.some((s) => s.kind === "basalt")) {
+      outside = me;
+      basaltTries = 0;
+    } else if (basaltTries < 2) {
+      basaltTries++;
+      state.basalt = [...(state.basalt ?? []).filter((b) => horizontalDistance(b, me) >= 16), me].slice(-20);
+      state.leg++;
+      save();
+      ctx.log(`in a basalt delta at ${fmtPos(me)}: arm ${state.leg} given up${outside ? `, back out to ${fmtPos(outside)}` : ""}`);
+      if (outside && horizontalDistance(outside, me) > 4) await stepToward({ ...outside, y: level });
+      state.last = feetOf(await rt.body.self());
+      continue;
+    } else if (basaltTries++ === 2) {
+      ctx.log(`could not get out of the basalt delta at ${fmtPos(me)}: searching on through it`);
+    }
 
     if (Date.now() > deadline) {
       save();
@@ -868,13 +992,15 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
     }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
-    const edge = crowd ? undefined : towardEdge(feetOf(from), to);
+    const dropEdge = crowd ? undefined : towardEdge(feetOf(from), to);
+    const delta = crowd || dropEdge || basaltTries > 2 ? undefined : towardEdge(feetOf(from), to, state.basalt ?? [], BASALT_NEAR);
+    const edge = dropEdge ?? delta;
     if (edge) {
-      ctx.log(`not on toward ${fmtPos(to)}: the drop's edge at ${fmtPos(edge)} lies that way`);
+      ctx.log(dropEdge ? `not on toward ${fmtPos(to)}: the drop's edge at ${fmtPos(edge)} lies that way` : `not on toward ${fmtPos(to)}: the basalt delta at ${fmtPos(edge)} lies that way`);
       // Round it to one side and back to the other between two drops: the drops lie across this arm.
       if (edgeSkips.leg !== state.leg) Object.assign(edgeSkips, { leg: state.leg, n: 0 });
       if (++edgeSkips.n >= EDGE_SKIPS) {
-        ctx.log(`drops across this arm (${edgeSkips.n} times turned back from one): on to the next arm`);
+        ctx.log(`${dropEdge ? "drops" : "a basalt delta"} across this arm (${edgeSkips.n} times turned back): on to the next arm`);
         state.leg++;
         save();
         continue;
@@ -894,6 +1020,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const near = towardEdge(here, side);
         if (near) {
           ctx.log(`blocked on the way to ${fmtPos(to)}: not a step ${DIRS[k]!.name}, toward the drop's edge at ${fmtPos(near)}`);
+          continue;
+        }
+        const basalt = basaltTries > 2 ? undefined : towardEdge(here, side, state.basalt ?? [], BASALT_NEAR);
+        if (basalt) {
+          ctx.log(`blocked on the way to ${fmtPos(to)}: not a step ${DIRS[k]!.name}, toward the basalt delta at ${fmtPos(basalt)}`);
           continue;
         }
         ctx.log(`blocked on the way to ${fmtPos(to)}: a step ${DIRS[k]!.name} round it`);

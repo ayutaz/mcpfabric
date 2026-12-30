@@ -7,7 +7,7 @@ import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
 import { bowElevation, breakCagedCrystals, dragonHead, shootCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
-import { netherSearch } from "../src/agent/nether.js";
+import { ENDERMEN_KEY, netherSearch, type EndermenSpots } from "../src/agent/nether.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -1785,8 +1785,71 @@ test("find_warped_forest backs off the edge of a deep drop its tunnel stopped at
     assert.match(log, /off the edge of the drop at 41 63 \d+: back west to 38 64 \d+/, log);
     assert.match(log, /not on toward \S+ \S+ \S+: the drop's edge at 41 63 \d+ lies that way/, log);
     assert.match(log, /a step (south|north) round it/, log);
-    assert.match(log, /drops across this arm \(3 times turned back from one\): on to the next arm/, log);
+    assert.match(log, /drops across this arm \(3 times turned back\): on to the next arm/, log);
     assert.ok(east < 41, `never over the drop: ${east}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest goes back first to where endermen were seen by surroundings, and ends there when they are about", async () => {
+  // E1 12-30 17:00-17:12: the model fought endermen ~95 blocks north of the portal by itself and got a pearl; after
+  // its death the search knew nothing of the place and went west into a basalt delta.
+  const h = setup();
+  try {
+    const { world, rt, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    world.player = { ...world.player, x: 0.5, y: 64, z: -89.5 };
+    for (const [i, x] of [-3, 0, 3].entries()) world.mobs.push({ uuid: `e${i}`, type: "minecraft:enderman", x: x + 0.5, y: 64, z: -99.5, health: 40 });
+    await tool("surroundings", { radius: 24 });
+    const memory = rt.kv.get<EndermenSpots>(await rt.world(), ENDERMEN_KEY);
+    assert.equal(memory?.spots.length, 1, JSON.stringify(memory));
+    assert.deepEqual({ x: memory!.spots[0]!.x, z: memory!.spots[0]!.z, n: memory!.spots[0]!.n }, { x: 0, z: -100, n: 3 });
+    // back at the portal (a death): the search walks there first, and hands over to the fight
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: 30 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /back to where endermen were seen at 0 64 -100: 10[01] blocks/, log);
+    assert.match(String(j.result), /3 endermen within 24 blocks at -?\d+ 64 -\d+, back where they were seen before \(0 64 -100\): fight them/, log);
+    assert.doesNotMatch(log, /a new search for a warped forest/, log);
+    // the next run there does not walk back again for the same sighting
+    assert.ok(rt.kv.get<EndermenSpots>(await rt.world(), ENDERMEN_KEY)?.went, "went noted");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
+  // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    for (let cx = 2; cx <= 6; cx++) for (let cz = -3; cz <= 1; cz++) world.biomes.set(`${cx},${cz}`, "minecraft:basalt_deltas");
+    let east = 0;
+    // the delta: chunks 2-6 by -3-1 (x 32-111, z -48-31); how far into it the walk got
+    const watch = setInterval(() => {
+      if (world.player.z >= -48 && world.player.z < 32) east = Math.max(east, world.player.x);
+    }, 20);
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 8 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const log = seen.join("\n");
+    assert.match(log, /a new search for a warped forest from 0 64 0: a square spiral, first arm east/, log);
+    assert.match(log, /in a basalt delta at (3[2-9]|4\d|5\d|6\d) 64 -?\d+: arm 1 given up, back out to -?\d+ 64 -?\d+/, log);
+    assert.ok(east < 40, `not on into the delta: ${east}\n${log}`);
+    assert.equal(log.match(/in a basalt delta at/g)?.length, 1, log);
+    assert.match(log, /not on toward \S+ \S+ \S+: the basalt delta at 33 64 0 lies that way/, log);
+    const state = rt.kv.get<{ basalt?: unknown[] }>(await rt.world(), "nether_search.warped_forest");
+    assert.ok(state?.basalt?.length, JSON.stringify(state));
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

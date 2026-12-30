@@ -3457,6 +3457,12 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
         gone++;
         ctx.log(`${shortId(target.type)} killed or out of range`);
+        // An enderman in the Nether: where it was is a place to come back to for pearls (find_warped_forest goes there
+        // first after a death). E1 12-30 17:12: killed by hand ~95 blocks north of the portal, then forgotten.
+        if (/enderman$/.test(target.type)) {
+          const { noteEndermen } = await import("./nether.js");
+          await noteEndermen(rt, (await rt.body.self()).dimension, [target]);
+        }
         // An animal's meat (or wool) falls where it died: walk over it. A fish's floats up to the surface and drifts
         // off: R2 (12-15 01:05) killed 15 salmon in one hunt and came away with one, the drops 5 blocks over the
         // spots and out of the 4-block window.

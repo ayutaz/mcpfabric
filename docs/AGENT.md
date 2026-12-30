@@ -176,6 +176,11 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   blazes seen within 200 blocks, east only when there are none. A tunnel stopped at a drop 4 or more deep backs off its
   edge 2 blocks first, and no step (the arm's or one round it) heads toward an edge found within 6 blocks; turned back
   from one 3 times on an arm, it goes on to the next arm.
+  Endermen seen in the Nether by any tool (surroundings, a fight's kill, the searches' looks) are kept in `agent.db`
+  (`nether_search.endermen`, spots 32 blocks apart, the latest last): with no forest found yet, a run walks back to the
+  latest spot first (round the blazes seen, once per new sighting) and ends there when endermen are within 24 blocks.
+  Standing in a basalt delta (the chunk's biome), it gives the arm up and walks back out the way it came, and no step
+  heads toward a spot it stood on in one within 48 blocks (after two tries it searches on through it).
   With several spawners' bearings, two more looks 28 blocks to the side place them (the bearings carry no distance)
   and it walks to within 3 blocks of the nearest (climbing to the blazes' height when they fly over it); blaze_stand
   then follows the bearing toward that one first. Past a forest it cannot reach it searches on; a step that walks over

@@ -33,7 +33,7 @@ import { SPAWNER_KEY, blazeStand, leaveSpawner, noteBlazes } from "./blaze.js";
 import { enderPocket } from "./ender.js";
 import { bedBomb, breakCagedCrystals, findStronghold, locateStronghold, shootCrystals } from "./end.js";
 import { exploreStronghold } from "./stronghold.js";
-import { netherSearch } from "./nether.js";
+import { netherSearch, noteEndermen } from "./nether.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -409,6 +409,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 
       const entities = (await rt.body.entities(args.radius)).sort((a, b) => a.distance - b.distance);
       await noteBlazes(rt, self.dimension, entities.filter((e) => e.kind === "hostile"));
+      await noteEndermen(rt, self.dimension, entities.filter((e) => e.kind === "hostile" && Math.abs(e.y - self.y) <= 8));
       const groups: [string, typeof entities][] = [
         ["hostile", entities.filter((e) => e.kind === "hostile")],
         ["players", entities.filter((e) => e.kind === "player")],

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, AVOID_R, awaySide, detourRoute, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, AVOID_R, awaySide, detourRoute, endermenToGo, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -111,4 +111,18 @@ test("spotsAway turns a new spiral's first arm from the blazes seen before, east
   assert.equal(spotsAway(portal, [{ x: 0, y: 60, z: -60 }]).first, 1);
   // all round (their middle here): east as before
   assert.equal(spotsAway(portal, [{ x: 46, y: 60, z: 11 }, { x: -54, y: 60, z: 11 }]).first, 0);
+});
+
+test("endermenToGo walks back to the latest endermen spot once per sighting, 24 blocks off or more", () => {
+  const here = { x: 0, y: 64, z: 0 };
+  const old = { x: 200, y: 60, z: 0, at: 1000, n: 2 };
+  const north = { x: 0, y: 60, z: -90, at: 2000, n: 3 };
+  assert.equal(endermenToGo(undefined, here, 480), undefined);
+  assert.deepEqual(endermenToGo({ spots: [old, north] }, here, 480), north);
+  // walked there since: not again until seen there anew
+  assert.equal(endermenToGo({ spots: [old, north], went: 2000 }, here, 480), undefined);
+  assert.deepEqual(endermenToGo({ spots: [old, { ...north, at: 3000 }], went: 2000 }, here, 480)?.at, 3000);
+  // standing by it, or past maxDistance: no walk
+  assert.equal(endermenToGo({ spots: [north] }, { x: 5, y: 64, z: -80 }, 480), undefined);
+  assert.equal(endermenToGo({ spots: [north] }, here, 60), undefined);
 });
