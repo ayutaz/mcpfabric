@@ -200,7 +200,7 @@ export class PackStop extends JobFailure {
  * `digStepMs`, one dig or pillar step that takes longer than that is `stuck` (else only the walker's 45 s step limit
  * ends it).
  */
-export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos; handoff?: number; digStepMs?: number } = {}): Promise<string> {
+export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos; handoff?: number; digStepMs?: number; breath?: boolean } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
   let best = Infinity;
@@ -209,8 +209,23 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
   let stepNodes: number | undefined;
   let stepAt = Date.now();
   let looked = 0;
+  let breathLooked = 0;
   for (;;) {
     await ctx.sleep(250);
+    // In the End, the dragon's breath at the feet or up to three blocks over them (a pillar step's jump takes the
+    // head that high): stop short of it. In practice on E1's world (12-30) the walker pillared up from the bridge
+    // into a cloud on its climb, was knocked back down to the bridge, and climbed into it again until it died.
+    if (opts.breath && Date.now() - breathLooked >= 250) {
+      breathLooked = Date.now();
+      const clouds = await breathClouds(rt);
+      if (clouds.length) {
+        const me = await rt.body.self().catch(() => undefined);
+        if (me && [0, 1, 2, 3].some((k) => breathAt(clouds, { ...me, y: me.y + k }))) {
+          await rt.body.navStop();
+          return "breath";
+        }
+      }
+    }
     if (opts.stopForPacks && Date.now() - looked >= 1000) {
       looked = Date.now();
       // Walking on past melee mobs that hit hard only hands them free hits: D1 (12-13) walked a travel_to through
@@ -897,6 +912,44 @@ async function waitBreathOff(rt: AgentRuntime, ctx: JobContext, at: Pos): Promis
   }
 }
 
+/** How many times one travel_to stops for the dragon's breath on its way before it hands the matter to the model. */
+const TRAVEL_BREATH_WAITS = 3;
+
+/**
+ * Stopped short of the dragon's breath on a walk in the End: out of the cloud's half-block band (down off a pillar
+ * block, or a block up) if the player is in it, and wait while a cloud lies round the feet or up to 6 blocks over
+ * them (the way up a climb), for as long as the first says it may still lie (BREATH_WAIT_MS at most). A hit knocks
+ * the player off its climb back down to the bridge, under the cloud: from there the walker climbed into it again
+ * (practice 12-30). Says what happened.
+ */
+async function waitOutBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const ahead = (clouds: NearbyEntity[], me: Pos) =>
+    clouds.find((c) => horizontalDistance(c, me) <= (c.radius ?? 3) + PLATFORM_BREATH_EDGE + 0.5 && c.y + 0.5 > me.y - 0.5 && c.y < me.y + 6);
+  const t0 = Date.now();
+  const me0 = await rt.body.self();
+  const first = ahead(await breathClouds(rt), { ...me0, y: await standingLevel(rt) });
+  if (!first) return `the dragon's breath on the way has gone (at ${fmtPos(me0)})`;
+  const until = Date.now() + breathLeftMs(first);
+  ctx.progress(`in the End: the dragon's breath lies on the way at ${fmtPos(first)}, waiting out of it for it to go`);
+  let dodged = 0;
+  while (Date.now() < until) {
+    ctx.checkpoint();
+    const clouds = await breathClouds(rt);
+    const me = await rt.body.self();
+    const at = { ...me, y: await standingLevel(rt) };
+    if (!ahead(clouds, at)) {
+      return `the dragon's breath lay on the way at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}): waited out of it until it went, now at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
+    }
+    if (breathAt(clouds, at) && dodged < 3) {
+      dodged++;
+      await dodgeBreath(rt, ctx);
+    }
+    await ctx.sleep(250);
+  }
+  const me = await rt.body.self();
+  return `the dragon's breath lay on the way at ${fmtPos(first)}: still there after ${Math.round((Date.now() - t0) / 1000)} s, going on (at ${fmtPos(me)}, health ${me.health.toFixed(1)})`;
+}
+
 /** The End platform's guard against the dragon's breath, as a job of its own (see watchEndArrival). */
 export async function escapeEndBreath(rt: AgentRuntime, ctx: JobContext): Promise<string> {
   await endShelterHere(rt, ctx, await rt.body.self());
@@ -1216,6 +1269,8 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let descended = false;
   let stairNote: string | undefined;
   let pillarFails = 0;
+  let breathWaits = 0;
+  let pillarFights = 0;
   let packFights = 0;
   let climbed = false;
   let dugDown = 0;
@@ -1348,7 +1403,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     const handoff = !draining && started.pos !== target ? started.reach + HANDOFF : undefined;
     let end: string;
     try {
-      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, breath: /the_end$/.test(self.dimension), ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
     } catch (err) {
       // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
       // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,
@@ -1379,6 +1434,13 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       rolling = started;
       continue;
     }
+    if (end === "breath") {
+      if (++breathWaits > TRAVEL_BREATH_WAITS) {
+        throw new JobFailure(`the dragon's breath lies on the way at ${fmtPos(await rt.body.self())} again and again (${TRAVEL_BREATH_WAITS} waits): wait out of it for it to go (it lasts up to 30 s), or go round it`);
+      }
+      ctx.log(await waitOutBreath(rt, ctx));
+      continue;
+    }
     if (end === "reached") {
       failures = 0;
     } else {
@@ -1399,6 +1461,20 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
           ctx.log(`dig_up: ${err.message.slice(0, 160)}`);
         }
         continue;
+      }
+      // A mob in the column the pillar step puts its block in (or stands in) keeps the block out: E1 (12-30 21:52)
+      // failed its pillar step at the island's cliff four times with an enderman 0.7 blocks off, and in practice an
+      // enderman there made every step fail. Hit it off first.
+      if (end === "pillar_failed" && pillarFights < 2) {
+        const me = await rt.body.self();
+        const inWay = (await rt.body.entities(3, ["hostile"]).catch(() => [] as NearbyEntity[])).find((m) => horizontalDistance(m, me) <= 1.3 && m.y < me.y + 2.5 && m.y > me.y - 3);
+        if (inWay) {
+          pillarFights++;
+          failures--;
+          ctx.log(`${/^[aeiou]/.test(shortId(inWay.type)) ? "an" : "a"} ${shortId(inWay.type)} at ${fmtPos(inWay)} stands in the way of the pillar step: fighting it first`);
+          ctx.log(await fight(rt, ctx, { types: [inWay.type], radius: 4, maxSeconds: 30, minHealth }).catch((err: unknown) => (err instanceof Error ? err.message : String(err))));
+          continue;
+        }
       }
       if (failures >= 4) throw new JobFailure(`navigation keeps failing near ${fmtPos(self)} (${end})`);
     }

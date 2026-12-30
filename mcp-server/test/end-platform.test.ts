@@ -547,3 +547,62 @@ test("a watch that starts with the player already on the End platform walls it i
     rt.close();
   }
 });
+
+test("travel in the End stops short of the dragon's breath on its climb and waits for it to go", async () => {
+  // Practice on E1's world (12-30): the walker pillared up from the bridge into a cloud lying on the climb at the
+  // island's cliff, was knocked back down, and climbed into it again until it died.
+  const { world, rt } = endWorld();
+  world.give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 90.5, y: 49, z: 0.5 });
+  world.navPolls = 8;
+  world.mobs.push({ ...cloudAt(88.5, 51, 0.5), uuid: "climb" });
+  let looks = 0;
+  let gone = false;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    // It lies there for a few looks after the walk stops, then runs out.
+    if (method === "perception.entities" && world.paths.length >= 1 && world.navState === "stopped" && ++looks >= 6 && !gone) {
+      world.mobs = world.mobs.filter((m) => m.uuid !== "climb");
+      gone = true;
+    }
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.ok(gone, "the walk waited for the cloud to go");
+    assert.match(log, /the dragon's breath lay on the way at 89 51 1 \(radius 3\.0\): waited out of it until it went, now at 91 49 1/, log);
+    assert.ok(world.paths.length >= 2, "walked on after it went");
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("travel hits off a mob that stands where its pillar step puts the block, then goes on", async () => {
+  // E1 (12-30 21:52): the pillar step at the island's cliff failed four times with an enderman 0.7 blocks off; in
+  // practice an enderman there made every step fail until it was hit off.
+  const { world, rt } = endWorld();
+  world.give("minecraft:diamond_sword", 1, 1).give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 90.5, y: 49, z: 0.5 });
+  world.mobs.push({ uuid: "em", type: "minecraft:enderman", kind: "hostile", x: 90.5, y: 49, z: 1.3, health: 14 });
+  world.navFail = "pillar_failed";
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "nav.pathTo" && !world.mobs.some((m) => m.uuid === "em")) world.navFail = undefined;
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /an enderman at 91 49 1 stands in the way of the pillar step: fighting it first/, log);
+    assert.ok(world.calls.includes("attack:em"), "hit it");
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
