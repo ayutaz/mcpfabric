@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, AVOID_R, awaySide, detourRoute, spiralCorner, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, AVOID_R, awaySide, detourRoute, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -95,4 +95,20 @@ test("the walk back to a forest goes round blazes seen on the way, not round tho
       assert.ok(Math.hypot(p.x - fort.x, p.z - fort.z) >= AVOID_R - 0.5, `${p.x} ${p.z}`);
     }
   }
+});
+
+test("spotsAway turns a new spiral's first arm from the blazes seen before, east when there are none", () => {
+  const portal = { x: -4, y: 65, z: 11 };
+  // E1 12-30 16:39: the blazes seen round the second fortress (south-east) and the first spawner
+  const e1 = [[72, 63, -39], [95, 58, 45], [105, 58, 59], [9, 58, 54], [24, 57, 42], [124, 57, 62], [105, 69, 81], [48, 57, 42], [138, 57, 52], [129, 70, 111], [9, 60, 43]].map(([x, y, z]) => ({ x: x!, y: y!, z: z! }));
+  const e = spotsAway(portal, e1);
+  assert.equal(e.first, 2, "west, away from them");
+  assert.equal(e.n, 11);
+  assert.deepEqual(spotsAway(portal, []), { first: 0, n: 0 });
+  // past SPOTS_R: not counted
+  assert.equal(spotsAway(portal, [{ x: 400, y: 60, z: 11 }]).first, 0);
+  // north of here: south
+  assert.equal(spotsAway(portal, [{ x: 0, y: 60, z: -60 }]).first, 1);
+  // all round (their middle here): east as before
+  assert.equal(spotsAway(portal, [{ x: 46, y: 60, z: 11 }, { x: -54, y: 60, z: 11 }]).first, 0);
 });

@@ -172,6 +172,10 @@ shooting from out of reach (blaze, skeleton, ghast), and lowers it to hit, eat o
   find_warped_forest also keeps the forest it found and where blazes were seen: a later run walks back to that forest
   (40 blocks or more round the blazes seen, fortresses) instead of a new spiral. A step away from blazes that gets no
   farther while the health falls under 14 ends the job ("stopped: … under blaze fire …") rather than stand in their fire.
+  A new forest spiral (the first, or after a respawn or a walk off it) turns its first arm away from the middle of the
+  blazes seen within 200 blocks, east only when there are none. A tunnel stopped at a drop 4 or more deep backs off its
+  edge 2 blocks first, and no step (the arm's or one round it) heads toward an edge found within 6 blocks; turned back
+  from one 3 times on an arm, it goes on to the next arm.
   With several spawners' bearings, two more looks 28 blocks to the side place them (the bearings carry no distance)
   and it walks to within 3 blocks of the nearest (climbing to the blazes' height when they fly over it); blaze_stand
   then follows the bearing toward that one first. Past a forest it cannot reach it searches on; a step that walks over

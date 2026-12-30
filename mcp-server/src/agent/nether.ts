@@ -219,6 +219,31 @@ export const STEP_MS = 45_000;
 export const AVOID_R = 40;
 /** Health under which a step away from blazes that gets no farther from them is given up (E1: 20 to 4.8 standing). */
 const AWAY_HURT = 14;
+/** Blazes seen this far off or nearer count for which way a new spiral's first arm goes. */
+export const SPOTS_R = 200;
+
+/**
+ * The first arm of a new warped-forest spiral from `at`: away from the middle of the blazes seen within SPOTS_R
+ * (fortresses), east when there are none. E1 12-30: every respawn started a new spiral from the portal with its first
+ * arm east, into the second fortress's blazes 50 blocks south-east, three times in an hour; at 16:38 it fell to lava there.
+ */
+export function spotsAway(at: Pos, spots: Pos[], r = SPOTS_R): { first: number; middle?: Pos; n: number } {
+  const near = spots.filter((s) => horizontalDistance(s, at) <= r);
+  if (!near.length) return { first: 0, n: 0 };
+  const n = near.length;
+  const middle = { x: Math.floor(near.reduce((t, s) => t + s.x, 0) / n), y: Math.floor(near.reduce((t, s) => t + s.y, 0) / n), z: Math.floor(near.reduce((t, s) => t + s.z, 0) / n) };
+  if (horizontalDistance(middle, at) < 8) return { first: 0, middle, n };
+  return { first: awaySide(at, middle), middle, n };
+}
+
+/** A tunnel stopped at the edge of a drop (dig_tunnel's words): where, and how deep when it said so. */
+const DROP_AHEAD = /a drop ahead at (-?\d+) (-?\d+) (-?\d+), (?:(\d+) blocks down|more than)/;
+/** A drop this deep or more is a fall to fear (A2 on: fall damage, the lava sea under it). */
+const DROP_DEEP = 4;
+/** A step round a drop found this close does not head toward it. */
+const DROP_NEAR = 6;
+/** Times one arm is turned back from a drop's edge before it is given up for the next. */
+const EDGE_SKIPS = 3;
 
 /** Distance of `p` from the segment a-b (horizontal), with the nearest point on it and where along it (0-1). */
 function offSegment(p: Pos, a: Pos, b: Pos): { d: number; t: number; at: Pos } {
@@ -376,6 +401,44 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     return { x: Math.floor(blazes.reduce((t, b) => t + b.x, 0) / n), y: Math.floor(blazes.reduce((t, b) => t + b.y, 0) / n), z: Math.floor(blazes.reduce((t, b) => t + b.z, 0) / n) };
   };
 
+  /**
+   * Edges of deep drops the tunnels stopped at in this run. E1 12-30 16:38: the tunnel east stopped at "a drop ahead at
+   * 55 49 63, 18 blocks down to lava", the player stood on the very edge, and the step round it (travel, "no path from
+   * 55 50 63") had it fall into the lava there.
+   */
+  const edges: Pos[] = [];
+  const edgeSkips = { leg: -1, n: 0 };
+  /** Off the edge of a drop just found: two blocks straight back from it, walking only (no dig, no pillar). */
+  const offTheEdge = async (edge: Pos): Promise<void> => {
+    const here = await rt.body.self();
+    const k = awaySide(here, { x: edge.x + 0.5, y: edge.y, z: edge.z + 0.5 });
+    const back = { x: Math.floor(here.x) + DIRS[k]!.x * 2 + 0.5, y: Math.floor(here.y), z: Math.floor(here.z) + DIRS[k]!.z * 2 + 0.5 };
+    try {
+      await rt.body.pathTo(back, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: false, allowPillar: false, allowSwim: false });
+      await waitNav(8000);
+    } catch {
+      // stays where it is
+    }
+    await rt.body.navStop().catch(() => undefined);
+    ctx.log(`off the edge of the drop at ${fmtPos(edge)}: back ${DIRS[k]!.name} to ${fmtPos(feetOf(await rt.body.self()))}`);
+  };
+  /** True when going from `from` toward `to` heads at a drop's edge found close by (within 60 degrees of it). */
+  const towardEdge = (from: Pos, to: Pos): Pos | undefined => {
+    const vx = to.x - from.x;
+    const vz = to.z - from.z;
+    const len = Math.hypot(vx, vz) || 1;
+    return edges.find((e) => {
+      const ex = e.x + 0.5 - from.x;
+      const ez = e.z + 0.5 - from.z;
+      const d = Math.hypot(ex, ez);
+      return d <= DROP_NEAR && (d < 0.5 || (vx * ex + vz * ez) / (len * d) > 0.5);
+    });
+  };
+  const waitNav = async (ms: number): Promise<void> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && (await rt.body.navStatus().catch(() => ({ active: false }))).active) await new Promise((r) => setTimeout(r, 200));
+  };
+
   /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
   const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
@@ -451,6 +514,12 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       tunnelled += n;
       walked += n;
       ctx.log(`the tunnel ${direction} stopped: ${err.message.slice(0, 120)}`);
+      const drop = DROP_AHEAD.exec(err.message);
+      if (drop && (drop[4] === undefined || Number(drop[4]) >= DROP_DEEP)) {
+        const edge = { x: Number(drop[1]), y: Number(drop[2]), z: Number(drop[3]) };
+        edges.push(edge);
+        await offTheEdge(edge);
+      }
       return n > 0;
     }
   };
@@ -678,8 +747,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const crowd = await blazeCrowd();
     // By a spawner: the first arm away from its blazes, not into them.
     // Not by the map's floor heights (team-lead 12-29: terrain known through walls): east, or away from blazes.
-    const first = crowd ? awaySide(here0, crowd) : 0;
+    // Else (a forest searched for) away from the blazes seen before in this world: not east into a fortress again.
+    const seen = !crowd && !fortress ? spotsAway(here0, blazeSpots()) : undefined;
+    const first = crowd ? awaySide(here0, crowd) : (seen?.first ?? 0);
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
+    else if (seen?.middle) ctx.log(`blazes seen before round ${fmtPos(seen.middle)} (${seen.n} spots): the first arm goes ${DIRS[first]!.name}, away from them`);
     state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots };
     ctx.log(`a new search for ${fortress ? "a fortress" : "a warped forest"} from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${arm} blocks more each turn, a look every ${STEP}`);
     save();
@@ -796,7 +868,19 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       to = { x: Math.floor(from.x + (corner.x - from.x) * k), y: level, z: Math.floor(from.z + (corner.z - from.z) * k) };
     }
     ctx.progress(`searching for ${fortress ? "a fortress" : "a warped forest"}: arm ${state.leg + 1} ${DIRS[(state.first + state.leg) % 4]!.name}, to ${fmtPos(to)} (${tally()})`);
-    let moved = await stepToward(to, crowd);
+    const edge = crowd ? undefined : towardEdge(feetOf(from), to);
+    if (edge) {
+      ctx.log(`not on toward ${fmtPos(to)}: the drop's edge at ${fmtPos(edge)} lies that way`);
+      // Round it to one side and back to the other between two drops: the drops lie across this arm.
+      if (edgeSkips.leg !== state.leg) Object.assign(edgeSkips, { leg: state.leg, n: 0 });
+      if (++edgeSkips.n >= EDGE_SKIPS) {
+        ctx.log(`drops across this arm (${edgeSkips.n} times turned back from one): on to the next arm`);
+        state.leg++;
+        save();
+        continue;
+      }
+    }
+    let moved = edge ? false : await stepToward(to, crowd);
     state.last = feetOf(await rt.body.self());
     // Blocked close to the corner (P7 12-29: a corner over a lava lake, 13 blocks short, tried for 25 minutes): the
     // corner counts as reached.
@@ -807,6 +891,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       for (const k of [(d + 1) % 4, (d + 3) % 4]) {
         const here = await rt.body.self();
         const side = { x: Math.floor(here.x + DIRS[k]!.x * STEP), y: level, z: Math.floor(here.z + DIRS[k]!.z * STEP) };
+        const near = towardEdge(here, side);
+        if (near) {
+          ctx.log(`blocked on the way to ${fmtPos(to)}: not a step ${DIRS[k]!.name}, toward the drop's edge at ${fmtPos(near)}`);
+          continue;
+        }
         ctx.log(`blocked on the way to ${fmtPos(to)}: a step ${DIRS[k]!.name} round it`);
         if ((moved = await stepToward(side))) break;
       }

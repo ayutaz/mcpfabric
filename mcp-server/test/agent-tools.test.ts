@@ -1744,6 +1744,55 @@ test("find_warped_forest gives up a step away from blazes that gets no farther w
   }
 });
 
+test("find_warped_forest starts a new spiral away from the blazes seen before, not east into them", async () => {
+  // E1 12-30: each respawn's spiral went east from the portal into the second fortress (16:38, a fall to lava there).
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    rt.kv.set(await rt.world(), "blaze_spawner", { x: 80, y: 60, z: 40, at: Date.now() });
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: 3 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /blazes seen before round 80 60 40 \(1 spots\): the first arm goes west, away from them/, log);
+    assert.match(log, /a new search for a warped forest from 0 64 0: a square spiral, first arm west/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest backs off the edge of a deep drop its tunnel stopped at, and steps round it, not toward it", async () => {
+  // E1 12-30 16:38: the tunnel stopped at "a drop ahead at 55 49 63, 18 blocks down to lava"; the player stood on the
+  // edge and the step round it had it fall into the lava there.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    // the ground ends at x and z 40 (more than 40 blocks of open air under it); no walk of more than a few blocks
+    world.noPath = (p, t) => Math.hypot(t.x - p.x, t.z - p.z) > 3;
+    let east = 0;
+    const watch = setInterval(() => (east = Math.max(east, world.player.x)), 20);
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 15 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const log = seen.join("\n");
+    assert.match(log, /the tunnel east stopped: a drop ahead at 41 63 \d+, more than \d+ blocks down/, log);
+    assert.match(log, /off the edge of the drop at 41 63 \d+: back west to 38 64 \d+/, log);
+    assert.match(log, /not on toward \S+ \S+ \S+: the drop's edge at 41 63 \d+ lies that way/, log);
+    assert.match(log, /a step (south|north) round it/, log);
+    assert.match(log, /drops across this arm \(3 times turned back from one\): on to the next arm/, log);
+    assert.ok(east < 41, `never over the drop: ${east}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand holds a pocket where its tunnel to the stand stopped under the floor", async () => {
   // R2 12-19 20:28: the tunnel stopped 5 under the cage, it walked on over the floor among the blazes and burned
   const h = setup();
