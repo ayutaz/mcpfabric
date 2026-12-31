@@ -588,6 +588,17 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     if (total(COBBLE) >= 8) return COBBLE;
     return stacks.map((s) => s.id).sort((a, b) => total(b) - total(a))[0];
   };
+  /**
+   * A block to put by hand (under the feet on a column, or a bridge's next block): the biggest stack of the walker's
+   * pillar blocks or of stone, stone bricks and the like (HAND_BLOCK). E2 2027-01-01 06:14: "out of blocks for the
+   * bridge" with 46 stone bricks in the pack and the walker's blocks used up.
+   */
+  const handBlock = async (): Promise<string | undefined> => {
+    const inv = await rt.body.inventory();
+    const stacks = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id) || HAND_BLOCK.test(b.id));
+    const total = (id: string) => stacks.filter((b) => b.id === id).reduce((n, b) => n + b.count, 0);
+    return stacks.map((b) => b.id).sort((a, b) => total(b) - total(a))[0];
+  };
   if (!(await pillarBlock()) && ![...inv0.hotbar, ...inv0.main].some((st) => HAND_BLOCK.test(st.id))) throw new JobFailure("needs cobblestone (or cobbled deepslate, netherrack, dirt...) to pillar up (about 50 per cage)");
   const steady = async () => vitals(rt, minHealth).catch(async (err) => {
     const food = await eatBest(rt, ctx);
@@ -693,10 +704,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const byHand = async (y: number, why: string): Promise<boolean> => {
       // By hand any full block of the biggest stack will do, stone and stone bricks too (the walker's pillar step takes
       // only its throwaway blocks, from the hotbar): holdItem brings it to the hotbar from the main inventory.
-      const inv = await rt.body.inventory();
-      const stacks = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id) || HAND_BLOCK.test(b.id));
-      const total = (id: string) => stacks.filter((b) => b.id === id).reduce((n, b) => n + b.count, 0);
-      const block = stacks.map((b) => b.id).sort((a, b) => total(b) - total(a))[0];
+      const block = await handBlock();
       if (!block) {
         ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}), and no block to put under the feet by hand`);
         return false;
@@ -899,7 +907,8 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         ctx.progress(`cage at ${fmtPos(c)}: bridging out, ${k} of ${steps}`);
         const [under] = await rt.body.blocks([cell]);
         if (under?.air !== false) {
-          const block = await pillarBlock();
+          // Laid by hand: stone and stone bricks too, brought to the hotbar by holdItem.
+          const block = await handBlock();
           if (!block) {
             ctx.log(`out of blocks for the bridge at ${fmtPos(cell)}`);
             return false;
@@ -950,7 +959,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         // the column's top goes (F1 12-28 14:31: "still 22 blocks above the ground", at -33.5 83 21.2 by the column -34 21).
         const first = { x: near.x + dx, y: cy - 1, z: near.z + dz };
         const [fb] = await rt.body.blocks([first], { tool: true });
-        if (fb && fb.air === false && PILLAR_BLOCK.test(fb.id ?? "")) {
+        if (fb && fb.air === false && (PILLAR_BLOCK.test(fb.id ?? "") || HAND_BLOCK.test(fb.id ?? ""))) {
           if (fb.bestSlot !== undefined) await rt.body.selectHotbar(fb.bestSlot).catch(() => undefined);
           await rt.body.lookAt(centerOf(first)).catch(() => undefined);
           await rt.body.breakBlock(first).catch(() => undefined);
