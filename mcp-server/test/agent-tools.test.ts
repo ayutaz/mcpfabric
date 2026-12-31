@@ -2947,21 +2947,43 @@ test("break_cages climbs by hand when the walker's hop up the column finds no pa
   }
 });
 
-test("break_cages climbs by hand on stone bricks from the main inventory when it has no block the walker pillars with", async () => {
+test("break_cages does not start with fewer than 30 pillar blocks per cage, stone bricks not counted", async () => {
+  // E2 2027-01-01 06:06: "out of pillar blocks" with 2 netherrack left; the model had mined stone and stone bricks.
   const h = setup();
   try {
     const { world, rt } = h;
     cageSetup(world);
     world.slots.delete(4); // no cobblestone
-    world.give("minecraft:stone_bricks", 64, 20);
-    const seen = cageJumps(world);
-    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
-    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    world.give("minecraft:netherrack", 2, 5).give("minecraft:stone_bricks", 64, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 30 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "failed", String(j.result));
+    assert.match(String(j.result), /needs about 30 cobblestone \/ cobbled deepslate \/ netherrack per cage \(has 2\): mine stone or deepslate first \(dig_tunnel \/ branch_mine near the portal room; stone and stone bricks are not pillar blocks\)/);
+    assert.equal(world.player.y, 64, "never climbed");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages stops with the same word when its pillar blocks run out on the way", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    const call = world.call.bind(world);
+    world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+      const r = await call(method, params);
+      if (method === "nav.pathTo" && params.allowPillar === true) world.slots.delete(4); // the last cobblestone gone
+      return r;
+    }) as typeof world.call;
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 30 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const j = rt.jobs.get(job.id)!;
     const log = j.log.join("\n");
-    assert.match(log, /got no higher \(no pillar blocks for the walker\): jumping and putting stone_bricks under the feet/, log + "\n" + String(j.result));
-    assert.ok(seen.topY >= 80, `got up to y ${seen.topY}:\n${log}\n${String(j.result)}`);
-    assert.ok([...world.slots.entries()].some(([slot, st]) => slot < 9 && st.id === "minecraft:stone_bricks"), "stone bricks brought to the hotbar");
+    assert.match(log, /out of pillar blocks/, log);
+    assert.match(String(j.result), /^stopped, out of pillar blocks: needs about 30 cobblestone \/ cobbled deepslate \/ netherrack per cage \(has 0\): mine stone or deepslate first/, `${String(j.result)}\n${log}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
