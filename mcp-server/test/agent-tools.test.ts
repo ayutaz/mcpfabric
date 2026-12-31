@@ -6067,3 +6067,41 @@ test("build_structure counts a block the click reported as not placed when the c
     h.rt.close();
   }
 });
+
+test("a hunt's search legs spiral out from where it began, a quarter turn and every second leg longer", async () => {
+  const h = setup(new FakeWorld({ radius: 200 }));
+  try {
+    const { rt, tool } = h;
+    const w = await rt.world();
+    rt.kv.set(w, "fight.seekHeading", 0);
+    await tool("fight", { types: ["sheep"], radius: 8, seek: 4, maxSeconds: 90, waitSeconds: 50 });
+    for (let i = 0; i < 400 && rt.jobs.get()!.state === "running"; i++) await new Promise((r) => setTimeout(r, 100));
+    const legs = rt.jobs.get()!.log.map((l) => /^leg (\d): (\d+) blocks at (\d+)° toward (-?\d+) -?\d+ (-?\d+)/.exec(l)).filter((m) => m) as RegExpExecArray[];
+    assert.deepEqual(legs.map((m) => [Number(m[2]), Number(m[3])]), [[64, 0], [64, 90], [128, 180], [128, 270]], rt.jobs.get()!.log.join(" / "));
+    const far = Math.max(...legs.map((m) => Math.hypot(Number(m[4]), Number(m[5]))));
+    assert.ok(far < 200, `stays near where it began (${far.toFixed(0)} blocks at most)`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hunt's first leg turns toward grassland on the map, away from desert", async () => {
+  const h = setup(new FakeWorld({ radius: 200 }));
+  try {
+    const { rt, tool } = h;
+    const w = await rt.world();
+    // desert all round except plains to the south (+z, heading 90)
+    const chunks = [];
+    for (let cx = -10; cx <= 10; cx++) for (let cz = -10; cz <= 10; cz++) chunks.push({ cx, cz, y: 64, biome: cz >= 2 && Math.abs(cx) <= 4 ? "minecraft:plains" : "minecraft:desert" });
+    rt.map.upsert(w, "minecraft:overworld", chunks);
+    rt.kv.set(w, "fight.seekHeading", 0);
+    await tool("fight", { types: ["sheep"], radius: 8, seek: 1, maxSeconds: 30, waitSeconds: 40 });
+    const log = rt.jobs.get()!.log.join(" / ");
+    assert.match(log, /leg 1: more open grassland another way, turning/);
+    assert.match(log, /leg 1: 64 blocks at 90°/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

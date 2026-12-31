@@ -3298,6 +3298,11 @@ const ANIMAL = /^minecraft:(cow|pig|sheep|chicken|rabbit|mooshroom|goat)$/;
 /** Raid mobs: they come in groups and pillagers shoot from range (death 59 and 62 of R2 on 12-13/12-14). */
 const RAIDER = /^minecraft:(pillager|vindicator|evoker|ravager|illusioner)$/;
 const SEEK_KEY = "fight.seekHeading";
+/** Each search leg turns this far (degrees) from the last: a square spiral about where the hunt began. */
+const SPIRAL_TURN = 90;
+/** Biomes where herds graze in the open, and ground with none (by the chunk map's biome). */
+const GRASSLAND = /(^|:)(plains|sunflower_plains|meadow|savanna|savanna_plateau|flower_forest|cherry_grove)$/;
+const BARREN = /(^|:)(desert|badlands|eroded_badlands|wooded_badlands|beach|snowy_beach|stony_shore|stony_peaks|jagged_peaks|frozen_peaks|ice_spikes|mangrove_swamp|dripstone_caves)$/;
 const EMPTY_KEY = "fight.emptySpots";
 const EMPTY_TTL = 2 * 3600_000;
 
@@ -4167,7 +4172,13 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           // ended in 15 s without moving), zigzagging a little about the heading; a blocked way turns it.
           // Not out to sea: turn from a heading whose leg the map shows over ocean or river (12-12: by the coast
           // half the legs of every hunt ended in water, and seven hunts in six hours found nothing).
-          const legEnd = (deg: number, f: number) => ({ x: here.x + Math.cos(deg * (Math.PI / 180)) * SEEK_LEG * f, y: 0, z: here.z + Math.sin(deg * (Math.PI / 180)) * SEEK_LEG * f });
+          // A square spiral about where the hunt began: each leg turns a quarter left of the last, and every second
+          // one is a leg longer (64, 64, 128, 128, ...). Straight legs took a3-dragon@E2's first two sheep hunts
+          // (12-31 21:24-21:31) 300 blocks east to the sea in seven minutes, and a hunt from the spawn after the
+          // night found the herds 200 blocks north; the plan wants the sheep within 150 blocks of the spawn.
+          if (legs > 1) heading = (heading + SPIRAL_TURN) % 360;
+          const legLen = SEEK_LEG * Math.ceil(legs / 2);
+          const legEnd = (deg: number, f: number) => ({ x: here.x + Math.cos(deg * (Math.PI / 180)) * legLen * f, y: 0, z: here.z + Math.sin(deg * (Math.PI / 180)) * legLen * f });
           const wet = (p: Pos) => {
             const { cx, cz } = chunkOf(p);
             return isWaterBiome(rt.map.get(world, here.dimension, cx, cz)?.biome);
@@ -4185,18 +4196,30 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           // that way weighs against it.
           const nearWet = (deg: number) => wet(legEnd(deg, 1)) || wet(legEnd(deg, 0.5));
           const seaAhead = (deg: number) => [1.5, 2, 3, 4, 5].filter((f) => wet(legEnd(deg, f))).length;
-          const score = (deg: number) => (nearWet(deg) ? 100 : 0) + 10 * searched(legEnd(deg, 1)) + 6 * seaAhead(deg);
+          // And never into desert, beach or bare rock; the first leg also toward open grassland, where the herds
+          // graze and are seen from afar. Only the first: the grassland the map knows is what the player has seen,
+          // so later legs would be drawn back over it (land the map has not seen counts as neither).
+          const biomeAt = (p: Pos) => {
+            const { cx, cz } = chunkOf(p);
+            return rt.map.get(world, here.dimension, cx, cz)?.biome ?? "";
+          };
+          const grass = (deg: number) => [0.5, 1, 1.5, 2].reduce((n, f) => {
+            const b = biomeAt(legEnd(deg, f));
+            return n + (GRASSLAND.test(b) && legs === 1 ? 1 : BARREN.test(b) ? -1 : 0);
+          }, 0);
+          const score = (deg: number) => (nearWet(deg) ? 100 : 0) + 10 * searched(legEnd(deg, 1)) + 6 * seaAhead(deg) - 4 * grass(deg);
           const turns = [0, 45, -45, 90, -90, 135, -135, 180];
           const best = turns.map((t, i) => ({ deg: (heading + t + 360) % 360, s: score((heading + t + 360) % 360) + i })).sort((a, b) => a.s - b.s)[0]!;
           if (best.deg !== heading) {
-            const why = nearWet(heading) ? "the map shows water that way" : searched(legEnd(heading, 1)) > 0 ? "searched ground that way" : "the sea further on that way";
+            const why = nearWet(heading) ? "the map shows water that way" : searched(legEnd(heading, 1)) > 0 ? "searched ground that way" : seaAhead(heading) > seaAhead(best.deg) ? "the sea further on that way" : "more open grassland another way";
             ctx.log(`leg ${legs}: ${why}, turning`);
             heading = best.deg;
           }
           const angle = (heading + (legs % 2 ? 25 : -25)) * (Math.PI / 180);
-          const flat = { x: Math.round(here.x + Math.cos(angle) * SEEK_LEG), z: Math.round(here.z + Math.sin(angle) * SEEK_LEG) };
+          const flat = { x: Math.round(here.x + Math.cos(angle) * legLen), z: Math.round(here.z + Math.sin(angle) * legLen) };
           const to = { ...flat, y: Math.max(Math.round(here.y), surfaceAt({ ...flat, y: 0 }) ?? -999) };
           ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: searching toward ${fmtPos(to)} (leg ${legs}/${opts.seek})`);
+          ctx.log(`leg ${legs}: ${legLen} blocks at ${Math.round(heading)}° toward ${fmtPos(to)}`);
           try {
             // On land only: R2 (12-18 08:13 and 09:23) swam on such legs by the coast, bare-handed, and drowned
             // killed it from full health; a leg that needs a swim ends there and the next turns.
