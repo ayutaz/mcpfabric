@@ -15,7 +15,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
-import { pillarBlocksAtHand, SPAWNER_KEY } from "./blaze.js";
+import { pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
 import type { NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -926,11 +926,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     if (!f || horizontalDistance(f, me) > 48) return undefined;
     // blaze_stand goes by the cage it is told of first: from a pocket its walls hide it (SA1 12-31 held 2 blocks
     // off this one as "no spawner in sight", then built the next stand by the older estimate 4 blocks away)
-    try {
-      rt.kv.set(world, SPAWNER_KEY, { x: f.x, y: f.y, z: f.z, at: Date.now() });
-    } catch {
-      // no memory database
-    }
+    rememberSpawner(rt, world, f);
     return { x: f.x, y: f.y, z: f.z };
   };
 

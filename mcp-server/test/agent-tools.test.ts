@@ -1659,6 +1659,32 @@ test("blaze_stand steps on to the middle of its stand when the walk ends on its 
   }
 });
 
+test("blaze_stand uses a spawner seen before close by when another was found last, far off", async () => {
+  // E2 01-01 01:16-01:53: 9 60 43 seen first, 59 62 50 found last; pockets 8 under 9 60 43 as "no spawner in sight"
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.lineOfSight = true;
+    for (let x = -6; x <= 10; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 4, y: 64, z: 0 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: 4 + dx!, y: 64 + dy!, z: dz! }, "minecraft:nether_bricks");
+    const w = await rt.world();
+    rt.kv.set(w, "blaze_spawners", [{ x: 60, y: 64, z: 40, at: Date.now() }, { x: 4, y: 64, z: 0, at: Date.now() - 60_000 }]);
+    rt.kv.set(w, "blaze_spawner", { x: 60, y: 64, z: 40, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /the spawner found before is at 4 64 0, hidden from sight/, log);
+    assert.doesNotMatch(log, /going back to the spawner found at 60 64 40/, log);
+    assert.deepEqual((rt.kv.get<{ x: number }[]>(w, "blaze_spawners") ?? []).map((p) => p.x), [4, 60], "the cage used first in the list");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand uses the spawner it found before when it is close but hidden from sight", async () => {
   const h = setup();
   try {

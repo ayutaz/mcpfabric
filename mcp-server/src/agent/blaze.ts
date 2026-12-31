@@ -39,6 +39,38 @@ export interface BlazeStandOptions {
 
 /** kv key: the blaze spawner found last ({x, y, z, at}). */
 export const SPAWNER_KEY = "blaze_spawner";
+/**
+ * kv key: every spawner block seen ({x, y, z, at}[], newest first). SPAWNER_KEY holds one: E2 (12-31) saw 9 60 43
+ * first, then 59 62 50 took its place, and for 2 hours blaze_stand went back to that far one (no way to its stand)
+ * and held pockets 8 blocks under 9 60 43 as "no spawner in sight" (1 rod in 45 minutes).
+ */
+export const SPAWNERS_KEY = "blaze_spawners";
+const SPAWNERS_MAX = 8;
+
+/** Remembers a spawner block seen: the one found last (SPAWNER_KEY) and in the list of all of them. */
+export function rememberSpawner(rt: AgentRuntime, world: string, at: Pos): void {
+  const p = { x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z), at: Date.now() };
+  try {
+    rt.kv.set(world, SPAWNER_KEY, p);
+    const old = rt.kv.get<(Pos & { at: number })[]>(world, SPAWNERS_KEY) ?? [];
+    rt.kv.set(world, SPAWNERS_KEY, [p, ...old.filter((o) => Math.hypot(o.x - p.x, o.y - p.y, o.z - p.z) > 2)].slice(0, SPAWNERS_MAX));
+  } catch {
+    // no memory database
+  }
+}
+
+/** The spawners seen in this world, nearest to `near` first (the list, and the one found last). */
+export function knownSpawners(rt: AgentRuntime, world: string, near: Pos): (Pos & { at: number })[] {
+  const out: (Pos & { at: number })[] = [];
+  try {
+    out.push(...(rt.kv.get<(Pos & { at: number })[]>(world, SPAWNERS_KEY) ?? []));
+    const last = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
+    if (last && !out.some((o) => Math.hypot(o.x - last.x, o.y - last.y, o.z - last.z) <= 2)) out.push(last);
+  } catch {
+    // no memory database
+  }
+  return out.sort((a, b) => horizontalDistance(a, near) - horizontalDistance(b, near));
+}
 /** Legs of SEEK_LEG blocks walked toward a spawner's bearing before giving up. */
 /** Mobs that shut a blaze stand's opening while they are by it, and how long to wait for one to go (s). */
 /** The walk stops that mean "wall in right here" (blaze fire at low health, a crowd of blazes): skills.ts waitNavigation. */
@@ -1121,17 +1153,16 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // that followed walked into the blazes (D4 12-16 07:52 held a pocket 2 blocks from the remembered cage as "no
   // spawner in sight", open toward a blaze 6 blocks up, and killed none in 180 s). The block itself tells.
   const knownClose = async (): Promise<Pos | undefined> => {
-    let known: Pos | undefined;
-    try {
-      known = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
-    } catch {
-      known = undefined;
-    }
     const me = await rt.body.self();
     // 16: D3 (08:45) held a pocket 10 blocks off the remembered cage, open toward a blaze 5 blocks up, 1 kill in 560 s.
-    if (!known || horizontalDistance(known, me) > 16 || Math.abs(known.y - me.y) > 8) return undefined;
-    const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
-    return b && b.loaded && /spawner$/.test(b.id ?? "") ? { x: known.x, y: known.y, z: known.z } : undefined;
+    // Any spawner seen, not only the last: E2 (01-01 01:16) held 8 blocks under 9 60 43 with 59 62 50 remembered.
+    for (const known of knownSpawners(rt, world, me)) {
+      if (horizontalDistance(known, me) > 16) break;
+      if (Math.abs(known.y - me.y) > 8) continue;
+      const [b] = await rt.body.blocks([known]).catch(() => [] as BlockProbe[]);
+      if (b && b.loaded && /spawner$/.test(b.id ?? "")) return { x: known.x, y: known.y, z: known.z };
+    }
+    return undefined;
   };
   const guessClose = async (): Promise<Pos | undefined> => {
     let guess: (Pos & { at: number }) | undefined;
@@ -1220,12 +1251,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // Blazes about here and the spawner found before far off: a pocket here, not the walk to it under their fire. R2
     // (12-20 01:28) hunted by a second spawner, the next blaze_stand went back to the first, 60 blocks off, was shot
     // from 20 to 0 on the way and burned.
-    let far: (Pos & { at: number }) | undefined;
-    try {
-      far = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
-    } catch {
-      far = undefined;
-    }
+    const far: (Pos & { at: number }) | undefined = knownSpawners(rt, world, self)[0];
     if (far && horizontalDistance(far, self) > THIN_FROM) {
       const near = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
       if (near >= TUNNEL_BLAZES) {
@@ -1236,13 +1262,8 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
   }
   if (!cage && !holdHere && (opts.round ?? 1) === 1) {
-    // The spawner found before: back to it.
-    let known: (Pos & { at: number }) | undefined;
-    try {
-      known = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
-    } catch {
-      known = undefined;
-    }
+    // The spawner found before (the nearest of them): back to it.
+    const known: (Pos & { at: number }) | undefined = knownSpawners(rt, world, self)[0];
     if (known && horizontalDistance(known, self) > 6 && horizontalDistance(known, self) <= 400) {
       ctx.log(`going back to the spawner found at ${fmtPos(known)}`);
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
@@ -1302,10 +1323,13 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
   }
   if (cage) {
-    try {
-      rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
-    } catch {
-      // no memory database
+    if (!guessed) rememberSpawner(rt, world, cage);
+    else {
+      try {
+        rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
+      } catch {
+        // no memory database
+      }
     }
   }
   let stands: Stand[] = [];
@@ -1657,11 +1681,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const real = await seenSpawner(rt, await rt.body.self());
     if (real && horizontalDistance(real, stand.feet) <= 16 && Math.hypot(real.x - cage.x, real.y - cage.y, real.z - cage.z) > 1.5) {
       ctx.log(`the spawner is in sight at ${fmtPos(real)} from the stand by the estimate: a stand beside it instead (${round + 1}/${POCKET_ROUNDS})`);
-      try {
-        rt.kv.set(world, SPAWNER_KEY, { x: real.x, y: real.y, z: real.z, at: Date.now() });
-      } catch {
-        // no memory database
-      }
+      rememberSpawner(rt, world, real);
       return blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000), round: round + 1 });
     }
   }
