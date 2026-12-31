@@ -2906,6 +2906,42 @@ test("break_cages climbs a column only once the dragon is well off", async () =>
   }
 });
 
+test("break_cages climbs by hand when the walker's hop up the column finds no path", async () => {
+  // E2 2027-01-01 05:43: every hop from the ground at -34 27 ended at once, the job gave up on the last cage, and the
+  // model then rose three blocks by hand on the same spot.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    world.noPathUp = true; // the walker finds no path up, pillar or not
+    let topY = 0;
+    const call = world.call.bind(world);
+    world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+      const p = world.player as typeof world.player & { onGround?: boolean };
+      // A jump: up 1.05, in the air; a block put under the feet then: standing on it.
+      if (method === "control.setInput" && params.jump === true && p.onGround !== false) Object.assign(p, { y: Math.floor(p.y) + 1.05, onGround: false });
+      const r = await call(method, params);
+      if (method === "interact.placeAt" && (r as { placed?: boolean }).placed === true && Number(params.y) === Math.floor(p.y) - 1 && p.onGround === false) {
+        Object.assign(p, { y: Number(params.y) + 1, onGround: true });
+      }
+      if (method === "control.setInput" && params.jump === false && p.onGround === false) Object.assign(p, { y: Math.floor(p.y), onGround: true });
+      topY = Math.max(topY, p.y);
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+      return r;
+    }) as typeof world.call;
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /the walker's hop up the column at \d+ -?\d+ got no higher \(no path\): jumping and putting blocks under the feet/, log);
+    assert.ok(topY >= 80, `got up to y ${topY}:\n${log}\n${String(j.result)}`);
+    assert.doesNotMatch(String(j.result), /gave up on the rest/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages starts with the cage tried least in earlier jobs", async () => {
   // E2 2027-01-01: each job after a death began again at the first cage in sight, the one it had been thrown off.
   const h = setup();

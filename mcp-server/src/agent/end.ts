@@ -7,7 +7,7 @@ import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, digDownHere, eatBest, holdItem, isNotFound, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, digDownHere, eatBest, holdItem, isNotFound, jumpAndPlace, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const EYE = "minecraft:ender_eye";
 const EYE_ENTITY = "minecraft:eye_of_ender";
@@ -684,6 +684,19 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     // its body, then dead from the fall, at full health).
     await dragonClear(`the column at ${col.x} ${col.z}`);
     let fails = 0;
+    let jumps = 0;
+    // When a walker's hop gets no higher (no path, or the same level after it), jump and put the block under the feet by
+    // hand: E2 (2027-01-01 05:43) gave up on the last cage after six hops from the ground at -34 27 that each ended at
+    // once, the model then rose three blocks by hand in three seconds on the same spot.
+    const byHand = async (y: number, why: string): Promise<boolean> => {
+      const r = await jumpAndPlace(rt, ctx, y, (x, z) => x === col.x && z === col.z, 2000);
+      if (r === true) {
+        if (jumps++ === 0) ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}): jumping and putting blocks under the feet`);
+        return true;
+      }
+      ctx.log(`could not put a block under the feet at ${col.x} ${y} ${col.z} by hand either: ${r}`);
+      return false;
+    };
     for (let hop = 0; hop < 40; hop++) {
       ctx.checkpoint();
       const s = await steady();
@@ -701,12 +714,17 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         await rt.body.pathTo({ x: col.x, y: Math.min(y + 3, top), z: col.z }, { reachRadius: 0.8, timeoutSeconds: 12, allowDig: false, allowPillar: true, allowSwim: false });
       } catch (err) {
         if (!isNotFound(err)) throw err;
+        if (standsOn(await rt.body.self(), col) && (await byHand(y, "no path"))) continue;
         if (++fails >= 3) break;
         continue;
       }
       // A hop is three blocks, a few seconds: in F1 (12-28) one column stood at "y 77 of 80" for two minutes of hops.
       await waitNavigation(rt, ctx, 15_000);
-      if (Math.floor((await rt.body.self()).y) <= y && ++fails >= 3) break;
+      const after = await rt.body.self();
+      if (Math.floor(after.y) <= y) {
+        if (Math.floor(after.y) === y && standsOn(after, col) && (await byHand(y, "the same level after it"))) continue;
+        if (++fails >= 3) break;
+      }
     }
     const end = await rt.body.self();
     // The walker's pillar moves can end the climb on a block beside the column (F1 12-28: "did not get up the column at
