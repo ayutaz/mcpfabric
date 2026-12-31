@@ -118,3 +118,28 @@ test("cook_food short of logs uses furnaces, cooks what its fuel burns, says how
     h.rt.close();
   }
 });
+
+test("cook_food first fetches the smokers an earlier cook left standing when its job was killed (nightfall), with the food in them", async () => {
+  // A3 12-31: the supervisor's night interrupt killed the MCP server at 13:14 with two smokers full of mutton
+  const h = field();
+  try {
+    const { world, rt, cook } = h;
+    const at = { x: 6, y: 64, z: 3 };
+    world.blocks.set(`${at.x},${at.y},${at.z}`, "minecraft:smoker");
+    world.containers.set(`${at.x},${at.y},${at.z}`, new Map([[0, { id: "minecraft:mutton", count: 4 }], [1, { id: "minecraft:oak_planks", count: 3 }], [2, { id: "minecraft:cooked_mutton", count: 17 }]]));
+    const w = await rt.world();
+    rt.memory.add(w, { kind: "place", title: "smoker set down by cook_food", tags: ["cook_food"], pos: { dim: "minecraft:overworld", ...at }, fingerprint: "minecraft:smoker" });
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.match(out, /fetched 1 station an earlier cook left standing/, out);
+    assert.equal(world.count("minecraft:cooked_mutton"), 21, `the 17 cooked and the 4 raw, cooked now: ${out}`);
+    assert.equal(world.count("minecraft:mutton"), 0, out);
+    assert.equal(world.blocks.get(`${at.x},${at.y},${at.z}`) ?? "minecraft:air", "minecraft:air", "the smoker was taken");
+    assert.ok(world.count("minecraft:smoker") >= 1, out);
+    assert.equal(rt.memory.inBox(w, "minecraft:overworld", -50, 50, -50, 50).filter((m) => m.tags.includes("cook_food")).length, 0, "nothing left to fetch");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+

@@ -10,7 +10,7 @@
 import { fmtItems, fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { craft, openContainerAt, pickUpDrops, placeNextToPlayer, TICK_SCALE, totalItems, waitFor } from "./skills.js";
+import { craft, openContainerAt, pickUpDrops, placeNextToPlayer, TICK_SCALE, totalItems, travel, waitFor } from "./skills.js";
 
 /** Raw food and what a smoker (or furnace) makes of it. */
 export const RAW_FOOD: Record<string, string> = {
@@ -83,10 +83,13 @@ const planksOf = (log: string) => log.replace(/_(log|stem)$/, "_planks").replace
 export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOptions = {}): Promise<string> {
   const t0 = Date.now();
   const deadline = t0 + (opts.maxSeconds ?? 240) * 1000;
+  // What an earlier cook left standing (its job was stopped, as by the supervisor at nightfall): take out what is in
+  // it and the station first (A3 12-31: two smokers left full at 13:14, opened by hand after the night).
+  const fetched = await collectLeft(rt, ctx);
   let counts = await rt.body.itemCounts();
   const raw: Record<string, number> = {};
   for (const id of Object.keys(RAW_FOOD)) if ((counts[id] ?? 0) > 0) raw[id] = counts[id]!;
-  if (Object.keys(raw).length === 0) return `nothing raw to cook${cookedNote(counts)}`;
+  if (Object.keys(raw).length === 0) return `${fetched ? `${fetched}; ` : ""}nothing raw to cook${cookedNote(counts)}`;
   const loads = planLoads(raw);
   const stations = loads.reduce((n, l) => n + l.shares.length, 0);
   const smelts = loads.reduce((n, l) => n + l.count, 0);
@@ -135,6 +138,7 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
     }
     ctx.log(`set down ${placed.length} of ${kinds.length}: ${err.message.slice(0, 100)}`);
   }
+  await rememberStations(rt, placed);
 
   // Load: the raw food, then just the fuel it needs (fuel goes in whole stacks, so make it to measure first).
   /** `burns`: the items its fuel cooks; `by`: when those should be done (a station with no fuel is done at once). */
@@ -216,7 +220,7 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
     const more = Object.keys(left).length
       ? `; still raw: ${fmtItems(left)} (${logsShort > 0 ? `short of fuel: get ${logsShort + 1} or more logs (collect_blocks oak_log or any log), then ` : ""}run cook_food again)`
       : "";
-    return `cooked ${Object.keys(made).length ? fmtItems(made) : "nothing"} in ${filled.length} ${filled.every((f) => f.kind === SMOKER) ? "smoker" : "station"}${filled.length === 1 ? "" : "s"} (${secs} s)${more}${cookedNote(counts)}; ${stationNote(counts)}`;
+    return `${fetched ? `${fetched}; ` : ""}cooked ${Object.keys(made).length ? fmtItems(made) : "nothing"} in ${filled.length} ${filled.every((f) => f.kind === SMOKER) ? "smoker" : "station"}${filled.length === 1 ? "" : "s"} (${secs} s)${more}${cookedNote(counts)}; ${stationNote(counts)}`;
   } finally {
     await rt.body.containerClose().catch(() => undefined);
     if (placed.length) await takeBack(rt, ctx, placed);
@@ -314,6 +318,81 @@ async function takeBack(rt: AgentRuntime, ctx: JobContext, placed: { at: Pos; ki
     }
   }
   if (broken.length) await pickUpDrops(rt, ctx, broken, carried, broken.length + 2).catch(() => false);
+  await forgetStations(rt, broken);
+}
+
+/** The memory tag of a station cook_food set down and has not taken back yet. */
+const LEFT_TAG = "cook_food";
+/** How far from the player a station left by an earlier cook is fetched. */
+const LEFT_RANGE = 32;
+
+/** Remember the stations set down, so a cook stopped before taking them back (the job killed) finds them again. */
+async function rememberStations(rt: AgentRuntime, placed: { at: Pos; kind: string }[]): Promise<void> {
+  if (!placed.length) return;
+  const world = await rt.world();
+  const dim = (await rt.body.self()).dimension;
+  for (const { at, kind } of placed) {
+    rt.memory.add(world, {
+      kind: "place",
+      title: `${shortId(kind)} set down by cook_food`,
+      body: "cooking: run cook_food again near it to take out the food and the station",
+      tags: [LEFT_TAG],
+      pos: { dim, ...at },
+      fingerprint: kind,
+      importance: 0.5,
+    });
+  }
+}
+
+async function forgetStations(rt: AgentRuntime, at: Pos[]): Promise<void> {
+  if (!at.length) return;
+  const world = await rt.world();
+  const dim = (await rt.body.self()).dimension;
+  for (const p of at) {
+    const m = rt.memory.findAt(world, { dim, ...p }, ["place"]);
+    if (m?.tags.includes(LEFT_TAG)) rt.memory.delete(world, m.id);
+  }
+}
+
+/** Fetch the stations an earlier cook left within LEFT_RANGE: walk to each, take all it holds, break and pick it up. */
+async function collectLeft(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  const world = await rt.world();
+  const me = await rt.body.self();
+  const left = rt.memory
+    .inBox(world, me.dimension, me.x - LEFT_RANGE, me.x + LEFT_RANGE, me.z - LEFT_RANGE, me.z + LEFT_RANGE)
+    .filter((m) => m.kind === "place" && m.tags.includes(LEFT_TAG) && m.pos);
+  if (!left.length) return "";
+  const got: Record<string, number> = {};
+  let back = 0;
+  for (const m of left) {
+    const at = { x: m.pos!.x, y: m.pos!.y, z: m.pos!.z };
+    try {
+      const [b] = await rt.body.blocks([at]);
+      if (!b?.loaded) continue;
+      if (b.id !== m.fingerprint) {
+        rt.memory.delete(world, m.id);
+        continue;
+      }
+      const self = await rt.body.self();
+      if (Math.hypot(self.x - (at.x + 0.5), self.y + 1.6 - (at.y + 0.5), self.z - (at.z + 0.5)) > 4) {
+        await travel(rt, ctx, at, { reach: 2 });
+      }
+      await openContainerAt(rt, ctx, at);
+      const r = await rt.body.containerTransfer("take");
+      for (const [id, n] of Object.entries(r.moved)) got[id] = (got[id] ?? 0) + n;
+      await rt.body.containerClose().catch(() => undefined);
+      const before = (await rt.body.itemCounts())[m.fingerprint!] ?? 0;
+      await takeBack(rt, ctx, [{ at, kind: m.fingerprint! }]);
+      if (((await rt.body.itemCounts())[m.fingerprint!] ?? 0) > before) back++;
+    } catch (err) {
+      await rt.body.containerClose().catch(() => undefined);
+      ctx.log(`the ${shortId(m.fingerprint ?? "station")} left at ${fmtPos(at)}: ${(err as Error).message.slice(0, 100)}`);
+    }
+  }
+  const took = Object.keys(got).length ? fmtItems(got) : "nothing";
+  const note = `fetched ${back} station${back === 1 ? "" : "s"} an earlier cook left standing (took ${took})`;
+  ctx.log(note);
+  return note;
 }
 
 function cookedNote(counts: Record<string, number>): string {
