@@ -2040,6 +2040,36 @@ test("blaze_stand walls its tunnel through an open gap under the floor", async (
   }
 });
 
+test("blaze_stand does not step on a tunnel floor the server refused over open space", async () => {
+  // E2 12-31 22:35 and 01-01 00:03: "walling the tunnel through it" over open space, the floor the client showed was
+  // not there, and the player fell from y 55 into the lava sea at y 31
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    for (let x = 5; x <= 6; x++) for (let y = 50; y <= 61; y++) world.refusedRemote.add(`${x},${y},0`);
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    let overGap = false;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 2 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const p = world.player;
+      overGap ||= Math.floor(p.x) >= 5 && Math.floor(p.x) <= 6 && p.y < 62 && !world.blocks.get(`${Math.floor(p.x)},${Math.floor(p.y) - 1},${Math.floor(p.z)}`);
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /tunnel stopped at open space at [56] 5\d 0 \(could not wall/, log);
+    assert.ok(!overGap, `stood over the open gap with no floor\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand puts back a tunnel floor that fell when the cell over it was dug", async () => {
   const h = setup();
   try {

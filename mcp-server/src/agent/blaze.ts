@@ -92,6 +92,8 @@ const HEAL_FIRST_S = 45;
 // From further than THIN_FROM, back out to THIN_AT if need be: R2 (12-16 21:53) walked to the fortress with
 // travel_to first and started blaze_stand 50 blocks off the spawner.
 const THIN_FROM = 24;
+/** Waits between the probes that confirm a tunnel floor or wall the server took (three of them). */
+const FLOOR_CONFIRM_MS = 150;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
 const THIN_LEFT = 4;
@@ -601,7 +603,16 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     if (!item) return false;
     if (!(await holdItem(rt, item.id).then(() => true, () => false))) return false;
     const r = await rt.body.placeAt(cell, item.id).catch(() => ({ result: "failed", placed: false }));
-    return /ok|success/i.test(r.result) || r.placed === true || solidProbe((await rt.body.blocks([cell]))[0]);
+    if (r.placed === true) return true;
+    // A dedicated server answers with the client's guess ("Success[...]", placed null), and the client shows the block
+    // until the server's refusal comes back: a floor only once a probe after that still finds it. E2 (12-31 22:35 and
+    // 01-01 00:03) walled the tunnel through open space at 104 55 77 and 100 55 75, stepped on and fell into the lava
+    // sea at y 31, the same in practice EB1 (120 31 93).
+    for (let i = 0; i < 3; i++) {
+      await ctx.sleep(FLOOR_CONFIRM_MS);
+      if (!solidProbe((await rt.body.blocks([cell]))[0])) return false;
+    }
+    return true;
   };
   const stop = (why: string) => {
     ctx.log(`tunnel stopped ${why}: walking on from here`);
