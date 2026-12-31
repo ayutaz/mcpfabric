@@ -1026,6 +1026,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const dugOver = await under.tool("sleep_in_bed", { waitSeconds: 50 });
     assert.match(dugOver, /\[done\][\s\S]*sleeping in the white_bed at 2 64 0[\s\S]*digging the dirt over the bed at 3 65 0/);
   },
+  cook_food: async ({ world, tool }) => {
+    // a smoker carried and the planks for its fuel: the mutton comes out cooked and the smoker back in the bag
+    world.give("minecraft:smoker", 1).give("minecraft:mutton", 4).give("minecraft:oak_planks", 3).give("minecraft:diamond_pickaxe", 1);
+    const out = await tool("cook_food", { waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*cooked cooked_mutton×4 in 1 smoker/);
+    assert.equal(world.count("minecraft:cooked_mutton"), 4);
+    assert.equal(world.count("minecraft:smoker"), 1);
+  },
   craft_item: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 2);
     const out = await tool("craft_item", { item: "stick", waitSeconds: 30 });

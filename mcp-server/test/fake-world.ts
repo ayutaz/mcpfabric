@@ -702,6 +702,7 @@ export class FakeWorld implements Bridge {
         const id = this.blockAt(a as P);
         if (id === "minecraft:crafting_table") this.open = { type: "minecraft:crafting", pos: a as P, grid: { result: null } };
         else if (id && /chest|barrel/.test(id)) this.open = { type: "minecraft:generic_9x3", pos: a as P };
+        else if (id === "minecraft:smoker" || id === "minecraft:furnace") this.open = { type: id, pos: a as P };
         return { result: "SUCCESS" };
       }
       case "container.state": {
@@ -712,6 +713,10 @@ export class FakeWorld implements Bridge {
         if (this.open.type === "minecraft:crafting") {
           const r = this.open.grid?.result;
           return { open: true, containerId: 1, type: this.open.type, size: 10, slots: r ? [{ slot: 0, ...r }] : [] };
+        }
+        if (this.isStation()) {
+          const st = this.cookStation();
+          return { open: true, containerId: 1, type: this.open.type, size: 3, slots: [...st].map(([slot, s]) => ({ slot, ...s })) };
         }
         const items = this.containers.get(key(this.open.pos!)) ?? new Map();
         if (this.containerLag > 0) {
@@ -725,6 +730,22 @@ export class FakeWorld implements Bridge {
         return "ok";
       case "container.transfer": {
         const moved: Record<string, number> = {};
+        if (this.isStation() && a.direction === "put") {
+          // quick_move as the game's furnace menu does it: what it can cook into the input, fuel into the fuel slot
+          const st = this.cookStation();
+          for (const [slot, s] of [...this.slots]) {
+            if (a.item && s.id !== a.item) continue;
+            const to = RAW_COOKED[s.id] ? 0 : /_planks$|_log$|^minecraft:(coal|charcoal)$/.test(s.id) ? 1 : -1;
+            if (to < 0) continue;
+            const cur = st.get(to);
+            if (cur && cur.id !== s.id) continue;
+            st.set(to, { id: s.id, count: (cur?.count ?? 0) + s.count });
+            this.slots.delete(slot);
+            moved[s.id] = (moved[s.id] ?? 0) + s.count;
+          }
+          return { moved };
+        }
+        if (this.isStation()) this.cookStation();
         if (this.open?.pos && a.direction === "take") {
           const items = this.containers.get(key(this.open.pos)) ?? new Map();
           for (const [slot, s] of [...items]) {
@@ -766,6 +787,28 @@ export class FakeWorld implements Bridge {
         return { placed: true };
       }
       case "container.click": {
+        if (this.isStation() && a.mode === "pickup") {
+          // a station's menu: 0 input, 1 fuel, 2 output, then the main inventory (3-29) and the hotbar (30-38)
+          const st = this.cookStation();
+          const slot = a.slot as number;
+          if (slot >= 3) {
+            const inv = slot >= 30 ? slot - 30 : slot - 3 + 9;
+            const s = this.slots.get(inv);
+            if (!this.cursor && s) {
+              const n = a.button === 1 ? Math.ceil(s.count / 2) : s.count;
+              this.cursor = { id: s.id, count: n };
+              if (s.count - n > 0) this.slots.set(inv, { id: s.id, count: s.count - n });
+              else this.slots.delete(inv);
+            } else if (this.cursor && !s) {
+              this.slots.set(inv, this.cursor);
+              this.cursor = null;
+            }
+          } else if (this.cursor && !st.get(slot) && a.button === 0) {
+            st.set(slot, this.cursor);
+            this.cursor = null;
+          }
+          return "ok";
+        }
         if (a.mode === "throw") {
           const table = this.open?.type === "minecraft:crafting";
           const slot = table ? (a.slot >= 37 ? a.slot - 37 : a.slot - 1) : a.slot >= 36 ? a.slot - 36 : a.slot;
@@ -787,7 +830,44 @@ export class FakeWorld implements Bridge {
   }
 
   inventoryGrid: { result: { id: string; count: number } | null } | null = null;
+  /** What a station's menu click holds on the cursor. */
+  cursor: { id: string; count: number } | null = null;
+
+  private isStation(): boolean {
+    return this.open?.type === "minecraft:smoker" || this.open?.type === "minecraft:furnace";
+  }
+
+  /** The open smoker or furnace, with all its input cooked that its fuel burns for (1.5 items a plank, 8 a coal). */
+  private cookStation(): Map<number, { id: string; count: number }> {
+    const k = key(this.open!.pos!);
+    let st = this.containers.get(k);
+    if (!st) this.containers.set(k, (st = new Map()));
+    const input = st.get(0);
+    const fuel = st.get(1);
+    if (input && fuel && RAW_COOKED[input.id]) {
+      const per = /coal|charcoal/.test(fuel.id) ? 8 : 1.5;
+      const n = Math.min(input.count, Math.floor(fuel.count * per));
+      if (n > 0) {
+        const burnt = Math.ceil(n / per);
+        if (fuel.count - burnt > 0) st.set(1, { id: fuel.id, count: fuel.count - burnt });
+        else st.delete(1);
+        if (input.count - n > 0) st.set(0, { id: input.id, count: input.count - n });
+        else st.delete(0);
+        const out = st.get(2);
+        st.set(2, { id: RAW_COOKED[input.id]!, count: (out?.count ?? 0) + n });
+      }
+    }
+    return st;
+  }
 }
+
+/** Raw food and what a smoker makes of it (the fake station's recipes). */
+const RAW_COOKED: Record<string, string> = {
+  "minecraft:beef": "minecraft:cooked_beef",
+  "minecraft:mutton": "minecraft:cooked_mutton",
+  "minecraft:porkchop": "minecraft:cooked_porkchop",
+  "minecraft:chicken": "minecraft:cooked_chicken",
+};
 
 /** Vanilla-like recipes for the planner and craft tests. */
 export function vanillaRecipes(): Recipe[] {

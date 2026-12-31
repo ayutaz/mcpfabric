@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { z } from "zod";
+
+import { menuSlot, planLoads } from "../src/agent/cook.js";
+import { AgentRuntime } from "../src/agent/runtime.js";
+import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
+import { FakeWorld, vanillaRecipes } from "./fake-world.js";
+
+const planks = ["minecraft:oak_planks", "minecraft:birch_planks", "minecraft:spruce_planks"];
+const cobble = ["minecraft:cobblestone"];
+
+/** A field with the start kit's cobblestone and logs, and the furnace and smoker recipes. */
+function field() {
+  const world = new FakeWorld();
+  world.recipes = [
+    ...vanillaRecipes(),
+    { ref: "c:1", known: true, type: "crafting", result: { id: "minecraft:furnace", count: 1 }, ingredients: Array.from({ length: 8 }, () => cobble), width: 3, height: 3 },
+    { ref: "c:2", known: true, type: "crafting", result: { id: "minecraft:smoker", count: 1 }, ingredients: [["minecraft:oak_log"], ["minecraft:oak_log"], ["minecraft:furnace"], ["minecraft:oak_log"], ["minecraft:oak_log"]], width: 3, height: 3 },
+  ];
+  void planks;
+  world.give("minecraft:diamond_sword", 1, 0).give("minecraft:diamond_pickaxe", 1, 1).give("minecraft:cobblestone", 64, 2).give("minecraft:oak_log", 28, 3).give("minecraft:cooked_beef", 55, 4);
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  const session = new AgentSession();
+  const def = AGENT_TOOLS.find((t) => t.name === "cook_food")!;
+  const cook = (args: Record<string, unknown>) => def.run(rt, session, z.object(def.inputSchema).parse(args));
+  return { world, rt, cook };
+}
+
+test("cook_food splits the biggest kind over two smokers and gives each kind its own", () => {
+  assert.deepEqual(planLoads({ "minecraft:mutton": 26, "minecraft:beef": 7 }), [
+    { raw: "minecraft:mutton", count: 26, shares: [13, 13] },
+    { raw: "minecraft:beef", count: 7, shares: [7] },
+  ]);
+  // three kinds fill the three: no split
+  assert.equal(planLoads({ "minecraft:mutton": 20, "minecraft:beef": 7, "minecraft:chicken": 2 }).every((l) => l.shares.length === 1), true);
+  // a small batch stays in one
+  assert.deepEqual(planLoads({ "minecraft:mutton": 6 })[0]!.shares, [6]);
+  // the furnace menu's player slots: main 9-35 at 3-29, hotbar 0-8 at 30-38
+  assert.equal(menuSlot(9, 3), 3);
+  assert.equal(menuSlot(35, 3), 29);
+  assert.equal(menuSlot(0, 3), 30);
+});
+
+test("cook_food makes smokers from the kit, cooks all the raw meat and carries the smokers away", async () => {
+  // E1 12-30: the beds' hunt left 26 raw mutton never cooked, and the kit's beef ran out in the blaze fights
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.give("minecraft:mutton", 26, 5).give("minecraft:beef", 7, 6);
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:cooked_mutton"), 26, out);
+    assert.equal(world.count("minecraft:cooked_beef"), 62, out);
+    assert.equal(world.count("minecraft:mutton") + world.count("minecraft:beef"), 0, "nothing left raw");
+    assert.equal(world.count("minecraft:smoker"), 3, `the three smokers came back: ${out}`);
+    assert.equal([...world.blocks.values()].filter((id) => /smoker|furnace|crafting_table/.test(id)).length, 0, "none left standing");
+    assert.match(out, /cooked food carried: 88/);
+    // logs: 3 smokers (12), fuel for 13 + 13 + 7 (9 + 9 + 5 planks, made in 4s), a table (1); some left
+    assert.ok(world.count("minecraft:oak_log") >= 4, `logs left: ${world.count("minecraft:oak_log")}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("cook_food uses the smokers carried and makes none", async () => {
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.give("minecraft:smoker", 2, 7).give("minecraft:porkchop", 5, 5).give("minecraft:chicken", 3, 6);
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:cooked_porkchop"), 5, out);
+    assert.equal(world.count("minecraft:cooked_chicken"), 3, out);
+    assert.equal(world.count("minecraft:smoker"), 2, out);
+    assert.equal(world.count("minecraft:oak_log"), 28 - 2, `only fuel was made (8 planks from 2 logs): ${out}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("cook_food with nothing raw says so", async () => {
+  const h = field();
+  try {
+    const out = await h.cook({ waitSeconds: 20 });
+    assert.match(out, /nothing raw to cook; cooked food carried: 55/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

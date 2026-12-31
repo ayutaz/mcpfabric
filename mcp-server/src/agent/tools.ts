@@ -36,6 +36,7 @@ import { exploreStronghold } from "./stronghold.js";
 import { netherSearch, noteEndermen } from "./nether.js";
 import { branchMine, digTunnel } from "./mine.js";
 import { castPortal } from "./portal.js";
+import { cookFood } from "./cook.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
 import { bedLeftBehind, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
@@ -263,7 +264,7 @@ function coerceArg(v: unknown): unknown {
 
 /** The tools that run as background jobs (queue_next takes these). */
 const JOB_TOOLS = [
-  "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "fight", "sleep_in_bed", "cast_portal",
+  "travel_to", "dig_up", "explore", "collect_blocks", "craft_item", "cook_food", "fight", "sleep_in_bed", "cast_portal",
   "locate_stronghold", "find_stronghold", "explore_stronghold", "find_fortress", "find_warped_forest", "shoot_crystals", "break_cages", "bed_bomb", "build_structure", "branch_mine", "dig_tunnel", "blaze_stand", "leave_spawner", "ender_pocket", "pick_up_items",
 ] as const;
 
@@ -1329,6 +1330,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       startJob(rt, session, "craft", `${args.count}× ${shortId(fullId(args.item))}`, args.waitSeconds, (ctx) =>
         craft(rt, ctx, { item: args.item, count: args.count }),
       ),
+  },
+  {
+    name: "cook_food",
+    title: "Cook all the raw food you carry (job)",
+    description:
+      "Background job: cooks every raw beef, porkchop, mutton, chicken, rabbit, cod, salmon and potato you carry at once. Sets down up to 3 smokers (5 s an item; a furnace takes 10) beside you, one kind of food each and the biggest kind split over two, fuels each with just the planks it needs (made from your logs; coal if you carry it), waits, takes the food out and breaks the smokers again to carry them for the next time. Smokers you carry are used first; missing ones are made from 8 cobblestone and 4 logs each (furnaces when the logs are short). Stand on open, flat ground. 26 raw mutton take about a minute.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(20).max(600).optional().default(240),
+      minHealth: z.number().min(1).max(19).optional().default(8),
+      waitSeconds,
+    },
+    annotations: WRITE,
+    run: async (rt, session, args) =>
+      startJob(rt, session, "cook_food", "raw food", args.waitSeconds, (ctx) => cookFood(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: args.minHealth })),
   },
   {
     name: "job_status",
