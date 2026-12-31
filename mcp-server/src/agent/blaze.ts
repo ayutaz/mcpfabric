@@ -31,6 +31,8 @@ export interface BlazeStandOptions {
   rods?: number;
   /** A pocket under fire was left: look for the cage again (the estimate, or where the blazes hover) as on the first round. */
   relocate?: boolean;
+  /** Back in after thinning the blazes out where the tunnel to the stand stopped in the open under it: walk, no tunnel. */
+  thinned?: boolean;
   /** The feet of the stand left under fire: not picked again. */
   avoid?: Pos;
   /** When a hold counts as under fire (FIRE_LIMIT; shorter in tests). */
@@ -128,6 +130,8 @@ const THIN_FROM = 24;
 const FLOOR_CONFIRM_MS = 150;
 const THIN_AT = 56;
 const THIN_WAIT_S = 150;
+/** The time a hold needs left for the thinning out (THIN_AT off and back) where a tunnel stopped under a bridge. */
+const THIN_MIN_LEFT_S = 240;
 const THIN_LEFT = 4;
 /** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
@@ -573,7 +577,7 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
  * a pocket went up there. Gives up (false) at lava, at open space ahead, or when a step is not taken; the walk in
  * then goes on from where the tunnel ended.
  */
-async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stayUnder?: boolean } = {}): Promise<boolean> {
+async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stayUnder?: boolean; stopped?: { why: string } } = {}): Promise<boolean> {
   const me = await rt.body.self();
   let start = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
   // Under the stand's floor, not under the player: D1 and D3 (12-16 10:25) started from y 57 and dug to 54 and 52,
@@ -647,6 +651,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
     return true;
   };
   const stop = (why: string) => {
+    if (opts.stopped) opts.stopped.why = why;
     ctx.log(`tunnel stopped ${why}: walking on from here`);
     return false;
   };
@@ -1452,15 +1457,26 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // stood at 215 57 -169, 5 blocks from the cage and 6 under it, and walled in there eight times running, the walk
   // up to the stand stopped by 19 blazes each time.
   const under = here.y <= cage!.y - 4;
-  if (!pocket && round === 1 && horizontalDistance(stand.feet, here) > (under ? 1 : 4) && (under || horizontalDistance(cage!, here) > TUNNEL_FROM)) {
+  if (!pocket && !opts.thinned && round === 1 && horizontalDistance(stand.feet, here) > (under ? 1 : 4) && (under || horizontalDistance(cage!, here) > TUNNEL_FROM)) {
     const about = (await rt.body.entities(32, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - cage!.x, m.z - cage!.z) <= 20);
     if (about.length >= TUNNEL_BLAZES) {
-      if (await tunnelTo(rt, ctx, stand.feet)) here = await rt.body.self();
+      const stopped = { why: "" };
+      if (await tunnelTo(rt, ctx, stand.feet, { stopped })) here = await rt.body.self();
       else {
         // Stopped under the floor: a pocket there, not the walk on over the floor among them. R2 (12-19 20:28): "tunnel
         // stopped on the step to 214 64 -166: walking on from here", 5 under the cage with blazes about, walked up
         // into them and burned within a minute.
         const me = await rt.body.self();
+        // In the open under a bridge the stand is on: no tunnel reaches it, and a pocket down there kills next to
+        // nothing (R3 01-01 practice: 20 minutes in three pockets 5 to 10 blocks under 9 60 43, 1 rod). Off THIN_AT
+        // blocks for the blazes to despawn and in over the bridge: R3 then stood beside the cage and had 2 rods in
+        // 40 seconds.
+        const left = (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000;
+        if (stand.feet.y - Math.floor(me.y) >= 3 && /^(at open space|with no floor|by a drop)/.test(stopped.why) && left >= THIN_MIN_LEFT_S) {
+          ctx.log(`the tunnel stopped ${stand.feet.y - Math.floor(me.y)} blocks under the stand at ${fmtPos(stand.feet)} in the open: off ${THIN_AT} blocks for the ${about.length} blazes to thin out, then in over the bridge`);
+          await thinOut(rt, ctx, cage!, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+          return blazeStand(rt, ctx, { ...opts, thinned: true, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000) });
+        }
         if (me.y <= cage!.y - 3) {
           const feet = { x: Math.floor(me.x), y: Math.floor(me.y), z: Math.floor(me.z) };
           const near = [{ ...feet, y: feet.y + 2 }, ...SIDES.flatMap(([sx, sz]) => [0, 1].map((h) => ({ x: feet.x + sx, y: feet.y + h, z: feet.z + sz })))];

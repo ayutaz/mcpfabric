@@ -6250,3 +6250,30 @@ test("build_structure counts a block the click reported as not placed when the c
     h.rt.close();
   }
 });
+
+test("blaze_stand thins the blazes out where its tunnel stopped in the open under the bridge, not a pocket there", async () => {
+  // R3 01-01 practice: three pockets 5 to 10 under 9 60 43 for 20 minutes, 1 rod; thinned out and in over the bridge,
+  // 2 rods in 40 seconds
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -60; x <= 18; x++) for (let z = -4; z <= 4; z++) for (let y = 50; y <= 57; y++) world.set({ x, y, z }, "minecraft:netherrack");
+    for (let x = 9; x <= 18; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:cobblestone", 4, 4).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 0.5, y: 58, z: 0.5 };
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bt${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 66, z: 2.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 300, thinOutSeconds: 1 }));
+    const lines = rt.jobs.get(job.id)!.log;
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !lines.some((l) => /blocks off|thin out/.test(l) && /waiting|despawn|could not stop/.test(l)); i++) await new Promise((r) => setTimeout(r, 50));
+    const log = lines.join("\n");
+    assert.match(log, /tunnel stopped at open space/, log);
+    assert.match(log, /the tunnel stopped \d+ blocks under the stand at \d+ 64 -?\d+ in the open: off 56 blocks for the 3 blazes to thin out, then in over the bridge/, log);
+    assert.doesNotMatch(log, /a pocket here at \d+ 5\d -?\d+, not the walk on/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
