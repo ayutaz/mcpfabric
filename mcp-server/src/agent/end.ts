@@ -721,7 +721,6 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         // None the walker can pillar with: by hand with stone or stone bricks, if any.
         if (standsOn(s, col) && (await byHand(y, "no pillar blocks for the walker"))) continue;
         ctx.log("out of pillar blocks");
-        outOfBlocks = true;
         break;
       }
       await holdItem(rt, block);
@@ -791,21 +790,10 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
   // first in sight again (E2 2027-01-01: four jobs in a row at the cage at -12 80 -39, three of them thrown off it).
   const world = await rt.world();
   const cageKey = (c: { block: Pos }) => `${c.block.x},${c.block.y},${c.block.z}`;
-  // Enough pillar blocks for the cages, or not started at all (E2 2027-01-01 06:06: "out of pillar blocks" with 2
-  // netherrack left; the model had mined stone and stone bricks, which neither the walker nor this job pillars on).
-  const pillarCount = async () => {
-    const inv = await rt.body.inventory();
-    return [...inv.hotbar, ...inv.main].filter((st) => PILLAR_BLOCK.test(st.id)).reduce((n, st) => n + st.count, 0);
-  };
-  const cagesAtStart = (await scan()).caged.length;
-  const have0 = await pillarCount();
-  if (cagesAtStart > 0 && have0 < CAGE_BLOCKS * cagesAtStart) throw new JobFailure(shortOfBlocks(have0));
-  let outOfBlocks = false;
   const before = (): Record<string, number> => rt.kv.get<Record<string, number>>(world, CAGE_TRIES_KEY) ?? {};
   for (;;) {
     ctx.checkpoint();
     const { all, caged } = await scan();
-    if (outOfBlocks && caged.length) return `stopped, out of pillar blocks: ${shortOfBlocks(await pillarCount())}`;
     const prior = before();
     const open = caged.filter((c) => (tried.get(c.uuid) ?? 0) < 3).sort((a, b) => (prior[cageKey(a)] ?? 0) - (prior[cageKey(b)] ?? 0));
     const tail = `${broken} caged crystal${broken === 1 ? "" : "s"} destroyed with ${shots} arrow${shots === 1 ? "" : "s"}; crystals left in sight: ${all.length}${caged.length ? ` (caged: ${caged.map((c) => fmtPos(c)).join(", ")})` : ""}`;
@@ -878,7 +866,6 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
           const block = await pillarBlock();
           if (!block) {
             ctx.log(`out of blocks for the bridge at ${fmtPos(cell)}`);
-            outOfBlocks = true;
             return false;
           }
           await holdItem(rt, block);
@@ -977,10 +964,6 @@ const CAGE_DRAGON_WAIT_MS = 45_000;
  * end stone: a column of it left by an earlier try would pass for the island's ground.
  */
 const HAND_BLOCK = /^minecraft:(stone|smooth_stone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|mossy_cobblestone|deepslate|end_stone_bricks|sandstone|polished_(andesite|diorite|granite))$/;
-/** Pillar blocks (PILLAR_BLOCK, the walker's throwaway blocks) break_cages wants for each cage left, or it does not start. */
-const CAGE_BLOCKS = 30;
-const shortOfBlocks = (has: number) =>
-  `needs about ${CAGE_BLOCKS} cobblestone / cobbled deepslate / netherrack per cage (has ${has}): mine stone or deepslate first (dig_tunnel / branch_mine near the portal room; stone and stone bricks are not pillar blocks)`;
 /** kv: the tries at each cage (by its block), kept across break_cages jobs. */
 const CAGE_TRIES_KEY = "end.cage_tries";
 /** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */
