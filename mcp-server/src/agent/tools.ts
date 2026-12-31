@@ -125,6 +125,7 @@ async function startJob(
       : `${formatJob(job)}\n(no job was running: started now) ${FOLLOW}`;
   }
   const job = rt.jobs.start(kind, summary, run, session.id);
+  void rt.body.itemCounts().then((c) => ITEMS_AT_START.set(job, c)).catch(() => undefined);
   if (!wait) return `${formatJob(job)}\n${FOLLOW}`;
   return (await waitText(rt, session, job.id, wait, kind)) ?? formatJob(job);
 }
@@ -225,7 +226,48 @@ async function waitText(
   if (!job) return undefined;
   const text = formatJob(job);
   if (woke) return `${text}\nwoke early: ${woke}. The job is still running: deal with it (fight, flee, eat, job_cancel) or job_status to keep waiting.`;
-  return job.state === "running" ? `${text}\n${FOLLOW}` : text;
+  if (job.state === "running") return `${text}\n${FOLLOW}`;
+  if (job.state === "queued") return text;
+  const now = await afterJob(rt, job).catch(() => "");
+  return now ? `${text}\n${now}` : text;
+}
+
+/** The inventory as a job started (startJob), for the items it gained and used up. */
+const ITEMS_AT_START = new WeakMap<object, Record<string, number>>();
+
+/**
+ * The state a job ended in, under its result: where the player is, health and food, the monsters within 16 and the
+ * items the job gained or used up. In a3-dragon@E1 (14 h) the model followed a finished job with get_self,
+ * surroundings or get_inventory 145 times, each a model call while the player stood still.
+ */
+export async function afterJob(rt: AgentRuntime, job: object): Promise<string> {
+  const [self, mobs, counts] = await Promise.all([
+    rt.body.self(),
+    rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[]),
+    rt.body.itemCounts().catch(() => undefined),
+  ]);
+  const near = mobs.filter((e) => e.kind === "hostile").sort((a, b) => a.distance - b.distance);
+  const mobText = near.length === 0
+    ? "none"
+    : near.slice(0, 4).map((e) => `${shortId(e.type)} ${Math.round(e.distance)}m`).join(", ") + (near.length > 4 ? ` +${near.length - 4}` : "");
+  const parts = [
+    `now: ${fmtPos(self)} in ${shortId(self.dimension || "?")}`,
+    `health ${Math.round(self.health)}/${Math.round(self.maxHealth || 20)}`,
+    `food ${self.food}`,
+    `hostile within 16: ${mobText}`,
+  ];
+  const before = ITEMS_AT_START.get(job);
+  if (before && counts) {
+    const delta = [...new Set([...Object.keys(before), ...Object.keys(counts)])]
+      .map((id) => [id, (counts[id] ?? 0) - (before[id] ?? 0)] as const)
+      .filter(([, d]) => d !== 0)
+      .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+    if (delta.length > 0) {
+      const shown = delta.slice(0, 6).map(([id, d]) => `${d > 0 ? "+" : ""}${d} ${shortId(id)}`).join(", ");
+      parts.push(`items: ${shown}${delta.length > 6 ? ` +${delta.length - 6} more` : ""}`);
+    }
+  }
+  return parts.join(" · ");
 }
 
 export function markersFor(memories: Memory[]): MapMarker[] {
@@ -1354,7 +1396,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "job_status",
     title: "Job status",
     description:
-      "Status, progress and log of the running (or last) job. Waits up to waitSeconds for it to finish first; with the mod's reflexes on, the wait ends early on death, damage or low air.",
+      "Status, progress and log of the running (or last) job. Waits up to waitSeconds for it to finish first; with the mod's reflexes on, the wait ends early on death, damage or low air. A finished job's answer ends with a `now:` line (position, dimension, health, food, monsters within 16, items the job gained or used up): act on it without get_self, surroundings or get_inventory first.",
     inputSchema: {
       id: z.number().int().optional(),
       waitSeconds: z.number().min(0).max(50).optional().default(20),

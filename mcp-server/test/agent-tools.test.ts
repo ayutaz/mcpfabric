@@ -1074,11 +1074,21 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.count("minecraft:cobblestone"), 192, "three free slots were enough: the cobblestone stays");
     assert.equal(world.count("minecraft:oak_log"), 29);
   },
-  job_status: async ({ tool }) => {
+  job_status: async ({ world, rt, session, tool }) => {
     assert.equal(await tool("job_status", { waitSeconds: 0 }), "no jobs yet");
     await tool("travel_to", { x: 20, z: 20 });
     const status = await tool("job_status", { waitSeconds: 30 });
     assert.match(status, /#1 travel \[done\]/);
+    // a finished job ends with the state it left: no get_self / surroundings / get_inventory call to read it
+    assert.match(status, /\nnow: 2\d 64 2\d in overworld · health 20\/20 · food \d+ · hostile within 16: none$/);
+    world.give("minecraft:oak_planks", 2);
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombie", kind: "hostile", x: world.player.x + 9, y: 64, z: world.player.z, health: 20 });
+    const craft = await tool("craft_item", { item: "stick", waitSeconds: 30 });
+    assert.match(craft, /\[done\][\s\S]*\nnow: .* · hostile within 16: zombie 9m · items: \+4 stick, -2 oak_planks$/);
+    // a running job says nothing of the kind
+    rt.jobs.start("wait", "sleep", (ctx) => ctx.sleep(5_000).then(() => "slept"), session.id);
+    assert.doesNotMatch(await tool("job_status", { waitSeconds: 0 }), /now:/);
+    await tool("job_cancel");
   },
   job_cancel: async ({ rt, session, tool }) => {
     assert.equal(await tool("job_cancel"), "no running job");
