@@ -5512,3 +5512,31 @@ test("blaze_stand with rods ends its hold once that many are carried, and heals 
     h.rt.close();
   }
 });
+
+test("blaze_stand with no estimate follows the spawner bearing toward the blazes about, not the first in the list", async () => {
+  // SA3 12-31 practice: find_fortress was cut short, and the first of four bearings (the list is in the yaws' order) led
+  // south-east toward a spawner 30 blocks off while the cage stood 11 blocks west among the blazes.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -40; x <= 62; x++) for (let z = -6; z <= 6; z++) for (let y = 60; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 60, y: 64, z: 0 }, "minecraft:spawner"); // east: yaw -90, first in the list, out of sight
+    world.set({ x: -12, y: 64, z: 0 }, "minecraft:spawner"); // west: yaw 90, where the blazes are
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: -12 + dx!, y: 64 + dy!, z: 0 + dz! }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 0.5, y: 64, z: 0.5 };
+    world.mobs.push({ uuid: "bw", type: "minecraft:blaze", x: -9.5, y: 66, z: 1.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /1 blaze about \(round -10 1\): the spawner's bearing toward them/, log);
+    // the first leg goes west, toward the blazes (past the walled cage the bearings then turn back to it)
+    assert.match(log.split("\n").find((l) => /walking \d+ blocks toward it/.test(l)) ?? "", /at bearing 90 degrees: walking 16 blocks toward it, to -16 64 0/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

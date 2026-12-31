@@ -280,9 +280,25 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number,
     }
     // Keep after the one already followed: the bearing nearest the last heading.
     const diff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+    let byBlazes = false;
+    if (heading === undefined && spawners.length > 1) {
+      // No estimate: the bearing toward the blazes about, whose spawner is the near one (the list is in the yaws'
+      // order, not by distance: SA3 12-31 walked the first of four, SE toward a spawner 30 blocks off, with the cage
+      // 11 blocks west among the blazes it then held a pocket open to).
+      const blazes = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
+      if (blazes.length) {
+        const cx = blazes.reduce((t, m) => t + m.x, 0) / blazes.length;
+        const cz = blazes.reduce((t, m) => t + m.z, 0) / blazes.length;
+        if (Math.hypot(cx - me.x, cz - me.z) >= 3) {
+          heading = Math.round((Math.atan2(-(cx - me.x), cz - me.z) * 180) / Math.PI);
+          byBlazes = true;
+          ctx.log(`${blazes.length} blaze${blazes.length === 1 ? "" : "s"} about (round ${Math.floor(cx)} ${Math.floor(cz)}): the spawner's bearing toward them`);
+        }
+      }
+    }
     const b = heading === undefined ? spawners[0]! : [...spawners].sort((x, y) => diff(x.yaw, heading!) - diff(y.yaw, heading!))[0]!;
     // A bearing that swings a lot after a leg: the spawner is close, take shorter steps.
-    const turned = heading !== undefined && diff(b.yaw, heading) > 75;
+    const turned = !byBlazes && heading !== undefined && diff(b.yaw, heading) > 75;
     if (turned) ctx.log(`the spawner's bearing turned from ${heading} to ${b.yaw} degrees: it is close by`);
     heading = b.yaw;
     const rad = (b.yaw * Math.PI) / 180;
