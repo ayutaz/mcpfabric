@@ -32,8 +32,9 @@ test("cook_food splits the biggest kind over two smokers and gives each kind its
     { raw: "minecraft:mutton", count: 26, shares: [13, 13] },
     { raw: "minecraft:beef", count: 7, shares: [7] },
   ]);
-  // three kinds fill the three: no split
-  assert.equal(planLoads({ "minecraft:mutton": 20, "minecraft:beef": 7, "minecraft:chicken": 2 }).every((l) => l.shares.length === 1), true);
+  // three kinds in three: no split; with the fourth free the mutton goes over two (A1 12-31: 50 mutton alone took 250 s)
+  assert.equal(planLoads({ "minecraft:mutton": 20, "minecraft:beef": 7, "minecraft:chicken": 2 }, 3).every((l) => l.shares.length === 1), true);
+  assert.deepEqual(planLoads({ "minecraft:mutton": 50, "minecraft:beef": 19, "minecraft:porkchop": 10 }).map((l) => l.shares), [[25, 25], [19], [10]]);
   // a small batch stays in one
   assert.deepEqual(planLoads({ "minecraft:mutton": 6 })[0]!.shares, [6]);
   // the furnace menu's player slots: main 9-35 at 3-29, hotbar 0-8 at 30-38
@@ -86,6 +87,32 @@ test("cook_food with nothing raw says so", async () => {
   try {
     const out = await h.cook({ waitSeconds: 20 });
     assert.match(out, /nothing raw to cook; cooked food carried: 55/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("cook_food short of logs uses furnaces, cooks what its fuel burns, says how many logs to get, and throws the hunt's leather before the cobblestone", async () => {
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.slots.delete(3);
+    world.give("minecraft:oak_log", 3, 3).give("minecraft:mutton", 20, 5);
+    // a full bag: cobblestone in stacks, and the hunt's leather and feathers
+    for (let s = 6; s < 36; s++) world.give(s % 3 === 0 ? "minecraft:cobblestone" : s % 3 === 1 ? "minecraft:arrow" : "minecraft:torch", 64, s);
+    world.slots.set(30, { id: "minecraft:leather", count: 11 });
+    world.slots.set(31, { id: "minecraft:feather", count: 5 });
+    world.slots.set(32, { id: "minecraft:white_wool", count: 4 });
+    world.slots.set(33, { id: "minecraft:stick", count: 2 });
+    const stone = world.count("minecraft:cobblestone");
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:leather"), 0, "the leather went");
+    assert.equal(world.count("minecraft:cobblestone"), stone - 16, `only the two furnaces' cobblestone went: ${out}`);
+    assert.equal(world.count("minecraft:furnace"), 2, out);
+    assert.ok(world.count("minecraft:cooked_mutton") === 10 && world.count("minecraft:mutton") === 10, out);
+    assert.match(out, /short of fuel: get \d+ or more logs/, out);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
