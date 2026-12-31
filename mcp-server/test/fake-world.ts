@@ -250,7 +250,8 @@ export class FakeWorld implements Bridge {
         return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping, reflex: this.shelterTick(), reflexShelterResult: this.shelterResult };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
-        return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
+        // As in the mod: the off hand (slot 40) is not in the list; player.getEquipment shows it.
+        return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9 && i.slot < 36) };
       }
       case "perception.scan": {
         const radius = a.radius ?? 6;
@@ -436,8 +437,10 @@ export class FakeWorld implements Bridge {
         // like the mod: a hit on the dragon lands on one of its parts
         return mob && /ender_dragon$/.test(mob.type) ? { ok: true, part: "head" } : "ok";
       }
-      case "player.getEquipment":
-        return { ...this.worn };
+      case "player.getEquipment": {
+        const off = this.slots.get(40);
+        return { ...this.worn, ...(off ? { offHand: { ...off } } : {}) };
+      }
       case "interact.useItem": {
         const inHand = this.slots.get(p.selected);
         const armorSlot = inHand && ([["_helmet", "helmet"], ["_chestplate", "chest"], ["_leggings", "legs"], ["_boots", "boots"]] as const).find(([s]) => inHand.id.endsWith(s))?.[1];

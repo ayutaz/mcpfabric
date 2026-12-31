@@ -5416,3 +5416,94 @@ for (const [name, run] of Object.entries(AGENT_TOOL_CASES)) {
     }
   });
 }
+
+test("blaze_stand by find_fortress's estimate takes it as the cage at the blazes' height, not a walk by another spawner's bearing", async () => {
+  // SB1 12-31 practice: 2 blocks from the estimate 9 39 (the cage 7 blocks up at 9 60 43) the first bearing led 16 blocks
+  // east to another spawner's side, and the pockets there stood 17 blocks off the cage for 10 minutes.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -3; x <= 40; x++) for (let z = -6; z <= 6; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // the near cage walled in (out of sight), and another spawner 60 blocks east whose bearing comes first
+    world.set({ x: 61, y: 64, z: 0 }, "minecraft:spawner");
+    // the cage on a bridge 5 blocks over the player's floor
+    for (let x = -3; x <= 9; x++) for (let z = -3; z <= 5; z++) world.set({ x, y: 68, z }, "minecraft:nether_bricks");
+    world.set({ x: 4, y: 69, z: 1 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) world.set({ x: 4 + dx!, y: 69 + dy!, z: 1 + dz! }, "minecraft:nether_bricks");
+    rt.kv.set(await rt.world(), "nether_search.spawner_guess", { x: 3, y: 64, z: 2, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 1.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 2.5 + i, y: 69.5, z: 3.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /find_fortress placed the nearest spawner at about 3 2, 2 blocks off: it is here, out of sight; not walking off by a bearing/, log);
+    assert.doesNotMatch(log, /walking 16 blocks toward it/, log);
+    assert.match(log, /the blazes about find_fortress's estimate fly at y 69, not 64: the cage taken to be at y 69/, log);
+    assert.match(log, /the estimated spawner at 3 69 2; stand at /, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hold puts the spare shield in the off hand when the one there breaks, and says what is left", async () => {
+  // E1 12-30: the kit's shield broke 40 minutes into the blaze hunt (93 raises) and nothing told the model; the rest of
+  // the run had none, and 7 of its 9 blaze and fire deaths came after.
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_sword", 1, 0).give("minecraft:shield", 1, 7);
+    world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 300, maxDamage: 336 });
+    world.mobs.push({ uuid: "b2", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
+    setTimeout(() => world.slots.delete(40), 500); // broke under a fireball
+    const held = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 5, waitSeconds: 30 });
+    assert.match(held, /the shield broke: the spare one in the off hand/);
+    assert.equal(world.slots.get(40)?.id, "minecraft:shield", "the spare in the off hand");
+    assert.match(held, /shield in the off hand; 1 broke and the spare went in its place|shield 336\/336 left/);
+    // none left: the result says how to make one
+    world.slots.delete(40);
+    world.slots.delete(7);
+    const bare = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 5, waitSeconds: 30 });
+    assert.match(bare, /no shield left: fireballs land and set you alight; make one \(1 iron ingot \+ 6 planks/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand with rods ends its hold once that many are carried, and heals in the shut stand first", async () => {
+  // E1 12-30 13:38: the stand by the cage held on with 5 rods at health 9; the model walked out among 7 blazes and burned.
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:diamond_sword", 1, 0).give("minecraft:cooked_beef", 8, 5);
+    world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 100, maxDamage: 336 });
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: 5.5, y: 65, z: 0.5, health: 200 });
+    setTimeout(() => {
+      world.give("minecraft:blaze_rod", 3, 6);
+      world.player.health = 13;
+      world.player.food = 16;
+    }, 2500);
+    setTimeout(() => (world.player.health = 20), 5000); // the meals' health back
+    const t0 = Date.now();
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 60, rods: 3 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "done", `${j.result}\n${j.log.join("\n")}`);
+    assert.ok(Date.now() - t0 < 50_000, "not the whole 60 s");
+    assert.match(String(j.result), /enough: held/);
+    assert.match(String(j.result), /you have the 3 rods asked for/);
+    assert.match(String(j.result), /shield 236\/336 left \(about 59 more fireballs\)/);
+    assert.match(j.log.join("\n"), /healed from 13 to 20 in the shut stand before ending/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

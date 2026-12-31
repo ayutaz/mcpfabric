@@ -12,7 +12,7 @@ import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, makeRoom, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, makeRoom, shieldNote, shieldToOffhand, shieldWear, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 export interface BlazeStandOptions {
   maxSeconds?: number;
@@ -27,6 +27,8 @@ export interface BlazeStandOptions {
   thinOutSeconds?: number;
   /** How long it eats and waits for START_HEALTH before walking in (s); tests shorten it. */
   healFirstSeconds?: number;
+  /** Stop holding once this many blaze rods are carried (the stage's count): no more minutes under fire for rods not needed. */
+  rods?: number;
 }
 
 /** kv key: the blaze spawner found last ({x, y, z, at}). */
@@ -236,16 +238,28 @@ export async function pillarBlocksAtHand(rt: AgentRuntime, ctx: JobContext): Pro
 
 /** find_fortress's estimate of the nearest spawner (nether.ts SPAWNER_GUESS_KEY), placed from bearings at three spots. */
 const SPAWNER_GUESS_KEY = "nether_search.spawner_guess";
+/** Within this many blocks of that estimate (horizontally) the spawner is taken to be there, not looked for by a bearing. */
+const GUESS_HERE = 6;
 /** How close (blocks, horizontally) to that estimate a walk stopped by blazes takes it as the cage. */
 const GUESS_CAGE_R = 16;
 
-async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean }): Promise<Pos | undefined> {
+async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean; near?: boolean }): Promise<Pos | undefined> {
   let heading: number | undefined;
   // The first bearing: toward the spawner find_fortress placed, when it has (F1 12-29 followed the first of four bearings,
   // the yaws' order, to a spawner 70 blocks off and missed the fortress's near one).
   try {
     const guess = rt.kv.get<Pos & { at: number }>(await rt.world(), SPAWNER_GUESS_KEY);
     const me = await rt.body.self();
+    // Right by it already: no leg by a bearing, which from here points anywhere and the first of them to another
+    // spawner. SB1 (12-31 practice) stood 2 blocks from find_fortress's 9 39 (the cage at 9 60 43, over the floor),
+    // walked 16 blocks east by the first bearing and held pockets 17 blocks off the cage for 10 minutes. The caller
+    // takes the estimate as the cage.
+    if (guess && Date.now() - guess.at < 3_600_000 && horizontalDistance(guess, me) <= GUESS_HERE) {
+      ctx.log(`find_fortress placed the nearest spawner at about ${guess.x} ${guess.z}, ${Math.round(horizontalDistance(guess, me))} blocks off: it is here, out of sight; not walking off by a bearing`);
+      stopped.near = true;
+      const seen = await seenSpawner(rt, me);
+      return seen && horizontalDistance(seen, me) <= 40 ? seen : undefined;
+    }
     if (guess && Date.now() - guess.at < 3_600_000 && horizontalDistance(guess, me) > 4 && horizontalDistance(guess, me) <= 160) {
       heading = Math.round((Math.atan2(-(guess.x + 0.5 - me.x), guess.z + 0.5 - me.z) * 180) / Math.PI);
       ctx.log(`find_fortress placed the nearest spawner at about ${guess.x} ${guess.z}: following the bearing toward it`);
@@ -985,6 +999,41 @@ export async function leaveSpawner(rt: AgentRuntime, ctx: JobContext, opts: { wa
   return `away under the floor at ${fmtPos(at)}, ${Math.round(horizontalDistance(at, cage))} blocks from the spawner, ${left} blaze${left === 1 ? "" : "s"} within 16 blocks: craft and set off from here`;
 }
 
+/** Health a stand that ends heals back to inside its shut walls before handing back (s at most). */
+const END_HEALTH = 18;
+const END_HEAL_S = 45;
+
+/**
+ * The shield in the off hand before the blazes: a spare carried goes there, and with none an iron ingot and planks (or
+ * logs) in the pack make one. The client's shield reflex raises only the off hand's shield toward a fireball; without
+ * one each fireball lands and sets the player alight (E1 12-30: the kit's shield broke at 11:33 and 7 of the 9 blaze
+ * and fire deaths came after). Says what is left.
+ */
+async function shieldReady(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  let w = await shieldWear(rt);
+  if (!w.held && w.spares) {
+    await shieldToOffhand(rt, ctx).catch(() => false);
+    w = await shieldWear(rt);
+  }
+  if (!w.held) {
+    const n = await rt.body.itemCounts().catch(() => ({}) as Record<string, number>);
+    const sum = (re: RegExp) => Object.entries(n).filter(([id]) => re.test(id)).reduce((a, [, c]) => a + c, 0);
+    if ((n["minecraft:iron_ingot"] ?? 0) >= 1 && (sum(/_planks$/) >= 6 || sum(/_(log|stem)$/) >= 2)) {
+      try {
+        ctx.log(await craft(rt, ctx, { item: "minecraft:shield", count: 1 }));
+        await shieldToOffhand(rt, ctx).catch(() => false);
+        w = await shieldWear(rt);
+      } catch (err) {
+        if (!(err instanceof JobFailure)) throw err;
+        ctx.log(`no shield made: ${err.message.slice(0, 100)}`);
+      }
+    }
+  }
+  const note = shieldNote(w);
+  ctx.log(note);
+  return note;
+}
+
 export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeStandOptions = {}): Promise<string> {
   let minHealth = opts.minHealth ?? 8;
   // Too hurt to start: travel tells the model "blaze_stand right here walls you in" at health 2 with blazes shooting,
@@ -1000,6 +1049,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // Room for the rods first: a full inventory picks none up. R2 (12-19 07:44-08:08) held the stand three times with
   // 36 slots of dirt, granite and cobblestone, killed 8 blazes and carried no rod while one lay 4 blocks off for 5 min.
   await makeRoom(rt, ctx, ROD_ROOM);
+  if ((opts.round ?? 1) === 1) await shieldReady(rt, ctx);
   // Hurt while it waits to heal: the same pocket right here, not on in among them (D2 12-17 09:05 went on at
   // health 7 from "hurt while waiting" and withered away to a wither skeleton on the way).
   if ((opts.round ?? 1) === 1 && !sealFirst && (await healFirst(rt, ctx, opts.healFirstSeconds ?? HEAL_FIRST_S))) {
@@ -1014,7 +1064,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const have = blocks.reduce((n, s) => n + s.count, 0);
   let cage: Pos | undefined = !sealFirst && cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
   /** Stopped on the way by blaze fire or a crowd of blazes: no more walking, the pocket goes where the player is. */
-  const stopped = { here: sealFirst };
+  const stopped: { here: boolean; near?: boolean } = { here: sealFirst };
   const world = await rt.world().catch(() => "");
   // The spawner found before, when it is close: walls hide it from the scan even two blocks off, and the seek
   // that followed walked into the blazes (D4 12-16 07:52 held a pocket 2 blocks from the remembered cage as "no
@@ -1041,7 +1091,17 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
     const me = await rt.body.self();
     if (!guess || Date.now() - guess.at > 3_600_000 || horizontalDistance(guess, me) > GUESS_CAGE_R || Math.abs(guess.y - me.y) > 8) return undefined;
-    return { x: guess.x, y: guess.y, z: guess.z };
+    // The estimate's height is the player's when find_fortress placed it; the blazes about it fly at the cage's (a
+    // spawner puts them out within a block of its level). E1 and SB1 stood 6 to 7 blocks under the cage on its bridge.
+    const ys = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[]))
+      .filter((m) => /blaze$/.test(m.type) && horizontalDistance(m, guess) <= 10)
+      .map((m) => m.y)
+      .sort((a, b) => a - b);
+    const mid = ys.length >= 2 ? Math.floor(ys[Math.floor(ys.length / 2)]!) : guess.y;
+    // Only when they fly well over (or under) it: they hover a block or three over the cage itself.
+    const y = Math.abs(mid - guess.y) > 3 ? Math.floor(Math.max(me.y - 2, Math.min(me.y + 10, mid))) : guess.y;
+    if (y !== guess.y) ctx.log(`the blazes about find_fortress's estimate fly at y ${mid}, not ${guess.y}: the cage taken to be at y ${y}`);
+    return { x: guess.x, y, z: guess.z };
   };
   // Under its health limit at the start: the pocket right here, not back to the spawner found before nor on to its
   // stand (D1 12-17 08:56 started at health 4 by a crowd of 27, went for a tunnel away and was fireballed).
@@ -1148,10 +1208,10 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     // the stand goes beside it (under the floor with blazes about) and a horde is dug away from first. E1 (12-30
     // 10:53-12:10) held pockets where the walk stopped, 10 to 15 blocks off the blazes about the spawner, which shot
     // from there and never came into the sword: 2 rods in 78 minutes, two deaths, all 64 cooked beef eaten.
-    if (!cage && stopped.here) {
+    if (!cage && (stopped.here || stopped.near)) {
       const guess = await guessClose();
       if (guess) {
-        ctx.log(`stopped ${Math.round(horizontalDistance(guess, await rt.body.self()))} blocks from the spawner find_fortress placed at ${fmtPos(guess)}: a stand beside it, not a pocket here`);
+        ctx.log(`${stopped.here ? "stopped" : "standing"} ${Math.round(horizontalDistance(guess, await rt.body.self()))} blocks from the spawner find_fortress placed at ${fmtPos(guess)}: a stand beside it, not a pocket here`);
         cage = guess;
         guessed = true;
         stopped.here = false;
@@ -1509,6 +1569,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     }
   }
 
+  // At the estimate's stand, the real cage in sight now (level with it, the opening dug): a stand beside that one.
+  if (guessed && round < POCKET_ROUNDS) {
+    const real = await seenSpawner(rt, await rt.body.self());
+    if (real && horizontalDistance(real, stand.feet) <= 16 && Math.hypot(real.x - cage.x, real.y - cage.y, real.z - cage.z) > 1.5) {
+      ctx.log(`the spawner is in sight at ${fmtPos(real)} from the stand by the estimate: a stand beside it instead (${round + 1}/${POCKET_ROUNDS})`);
+      try {
+        rt.kv.set(world, SPAWNER_KEY, { x: real.x, y: real.y, z: real.z, at: Date.now() });
+      } catch {
+        // no memory database
+      }
+      return blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000), round: round + 1 });
+    }
+  }
   // Face the cage and hold: the blazes the spawner puts beside it come into the sword.
   await rt.body.lookAt({ x: cage.x + 0.5, y: cage.y + 0.5, z: cage.z + 0.5 }).catch(() => undefined);
   const before = await rods(rt);
@@ -1816,6 +1889,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // In spans of SWEEP_EVERY_S, the rods swept up between them: a dropped item is gone after five minutes, and the
   // hold fetches a drop only with every blaze 8 m off, never by a spawner. D4 (12-16 10:10) held 624 s by the
   // spawner, killed 16 blazes and found 1 rod at the end; over the morning 40-odd kills by the cage kept 3 rods.
+  // Enough rods carried (the rods asked for, or picked up lying by the stand): the hold ends (E1 12-30 13:38 held on
+  // with 5 rods at health 9, then walked out among 7 blazes and burned).
+  const enough = opts.rods ? async () => (await rods(rt)) >= opts.rods! : undefined;
   const hold = async (seconds: number): Promise<string> => {
     const end = Date.now() + seconds * 1000;
     let kills = 0;
@@ -1823,7 +1899,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     let swept = 0;
     let spans = 0;
     for (;;) {
-      const r = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: Math.max(1, Math.min((end - Date.now()) / 1000, opts.sweepEverySeconds ?? SWEEP_EVERY_S)), minHealth, ...hurt });
+      const r = await fight(rt, ctx, { hold: true, types: ["blaze"], radius: 16, maxSeconds: Math.max(1, Math.min((end - Date.now()) / 1000, opts.sweepEverySeconds ?? SWEEP_EVERY_S)), minHealth, ...hurt, ...(enough ? { until: enough } : {}) });
       spans++;
       const k = Number(/(\d+) killed/.exec(r)?.[1] ?? 0);
       kills += k;
@@ -1847,21 +1923,21 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // In spans of the trial's length, while blazes keep coming: R2 (12-15 07:52) killed one in the trial and then
   // waited the other 506 s with none in reach.
   let rest = total - (Date.now() - started) / 1000;
-  if (spend < total && !/\b0 killed\b/.test(held) && /time limit/.test(held) && rest > 10) {
+  if (spend < total && !/\b0 killed\b/.test(held) && /time limit/.test(held) && rest > 10 && !(enough && (await enough()))) {
     ctx.log(`a blaze came into reach: holding this pocket for the remaining ${Math.round(rest)}s`);
     const span = Math.max(spend, opts.pocketWaitSeconds ?? POCKET_WAIT_S);
     while (rest > 10) {
       last = await hold(Math.min(rest, span));
       held = `${held}; then held on: ${last}`;
       rest = total - (Date.now() - started) / 1000;
-      if (/\b0 killed\b/.test(last) || !/time limit/.test(last)) break;
+      if (/\b0 killed\b/.test(last) || !/time limit/.test(last) || (enough && (await enough()))) break;
     }
   }
   await sweepRods(rt, ctx, stand.feet);
   const after = await rods(rt);
   const left = total - (Date.now() - started) / 1000;
   const quiet = last === held ? after === before && /\b0 killed\b/.test(held) : /\b0 killed\b/.test(last) && /time limit/.test(last);
-  if (trial && quiet && left > 30) {
+  if (trial && quiet && left > 30 && !(enough && (await enough()))) {
     ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: ${aside ? "on toward the stand again" : "moving the pocket closer"} (${round + 1}/${POCKET_ROUNDS})`);
     if (last === held) return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
     // the rods this pocket gave stay counted: a failure of the next one ends the job with them
@@ -1879,5 +1955,23 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   if (Math.floor(me.x) === stand.feet.x && Math.floor(me.z) === stand.feet.z && Math.abs(Math.floor(me.y) - stand.feet.y) <= 0) {
     shut = (await Promise.all(gaps.map((g) => place(g)))).every((r) => r === "ok");
   }
-  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${shut ? "; the opening is shut again (blaze_stand opens it)" : ""}${after >= 7 ? "; you have the 7 rods" : ""}`;
+  // Healed in the shut walls before handing back: the model's next step starts from here, among the blazes.
+  let healed = "";
+  if (shut && (await rt.body.self()).health < END_HEALTH) {
+    const from = (await rt.body.self()).health;
+    const until = Date.now() + END_HEAL_S * 1000;
+    while (Date.now() < until) {
+      ctx.checkpoint();
+      const me = await rt.body.self();
+      if (me.health >= END_HEALTH) break;
+      if (me.food < 20 && (await eatBest(rt, ctx))) continue;
+      if (me.food < 18) break;
+      await ctx.sleep(1000);
+    }
+    const to = (await rt.body.self()).health;
+    healed = `; healed from ${from.toFixed(0)} to ${to.toFixed(0)} in the shut stand`;
+    ctx.log(`healed from ${from.toFixed(0)} to ${to.toFixed(0)} in the shut stand before ending`);
+  }
+  const wear = shieldNote(await shieldWear(rt));
+  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${shut ? "; the opening is shut again (blaze_stand opens it)" : ""}${healed}; ${wear}${after >= 7 ? "; you have the 7 rods" : opts.rods && after >= opts.rods ? `; you have the ${opts.rods} rods asked for` : ""}`;
 }

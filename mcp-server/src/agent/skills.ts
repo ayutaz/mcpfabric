@@ -4,7 +4,7 @@
  * the model issues one call instead of dozens of move/poll/verify round-trips.
  */
 import { BridgeError } from "../bridge.js";
-import type { BlockProbe, ContainerState, NavMoves, NearbyEntity, PlaceAtResult, Recipe, SelfState } from "./body.js";
+import type { BlockProbe, ContainerState, Inventory, NavMoves, NearbyEntity, PlaceAtResult, Recipe, SelfState } from "./body.js";
 import {
   canStand,
   compare,
@@ -3156,7 +3156,12 @@ export interface FightOptions {
    * fire) was 7 of the 41 Nether deaths of rta-dragon by 12-16, the most of any cause with 4 more burned or walked into fire.
    */
   douse?: boolean;
+  /** With `hold`: ends the hold ("enough") once this says so, looked at every UNTIL_EVERY_MS (blaze_stand: the rods asked for). */
+  until?: () => Promise<boolean>;
 }
+
+/** How often a hold asks its `until`. */
+const UNTIL_EVERY_MS = 1500;
 
 /** How often a hold that douses looks for fire round its spot. */
 const DOUSE_EVERY_MS = 600;
@@ -3315,8 +3320,41 @@ const BREATH_MARGIN = 0.8;
 /** The player-inventory index of the off hand (inventory.swapSlots). */
 const OFFHAND_SLOT = 40;
 
-/** Put a carried shield in the off hand; whether one is there. */
-async function shieldToOffhand(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+/**
+ * The off hand's shield and the spares carried. A shield wears out: on easy a blaze's fireball blocked takes 4 of its 336
+ * points (1 + the 3.5 damage), so about 84 of them break it. E1 (12-30) raised the kit's shield 93 times by 11:33, 40
+ * minutes into the blaze hunt, and it broke: the rest of the run (7 of its 9 deaths to blazes and fire) had none.
+ */
+export interface ShieldWear {
+  held: boolean;
+  /** Points left of the one in the off hand. */
+  left?: number;
+  max?: number;
+  spares: number;
+}
+
+export async function shieldWear(rt: AgentRuntime): Promise<ShieldWear> {
+  const inv = await rt.body.inventory().catch(() => ({ hotbar: [], main: [] }) as unknown as Inventory);
+  const spares = [...inv.hotbar, ...inv.main].filter((i) => i.id === SHIELD).length;
+  const eq = (await rt.body.equipment().catch(() => undefined)) as { offHand?: { id?: string; damage?: number; maxDamage?: number } } | undefined;
+  const o = eq?.offHand;
+  if (o?.id !== SHIELD) return { held: false, spares };
+  return { held: true, spares, ...(o.maxDamage ? { left: o.maxDamage - (o.damage ?? 0), max: o.maxDamage } : {}) };
+}
+
+/** What a job's result says of the shield: its wear, or that none is left and how to make one. */
+export function shieldNote(w: ShieldWear, broke = 0): string {
+  if (w.held) {
+    const wear = w.left !== undefined && w.max ? `shield ${w.left}/${w.max} left (about ${Math.floor(w.left / 4)} more fireballs)` : "shield in the off hand";
+    return `${wear}${w.spares ? `, ${w.spares} spare` : ""}${broke ? `; ${broke} broke and the spare went in its place` : ""}`;
+  }
+  return `${broke ? "the shield broke and " : ""}no shield left: fireballs land and set you alight; make one (1 iron ingot + 6 planks, crafting table) and carry it in the off hand before more blazes`;
+}
+
+/** Put a carried shield in the off hand unless one is there already; whether one is there. */
+export async function shieldToOffhand(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const eq = (await rt.body.equipment().catch(() => undefined)) as { offHand?: { id?: string } } | undefined;
+  if (eq?.offHand?.id === SHIELD) return true;
   const inv = await rt.body.inventory();
   const carried = [...inv.hotbar, ...inv.main].find((i) => i.id === SHIELD);
   if (carried && carried.slot !== OFFHAND_SLOT) {
@@ -3324,10 +3362,11 @@ async function shieldToOffhand(rt: AgentRuntime, ctx: JobContext): Promise<boole
     ctx.log("shield in the off hand");
     return true;
   }
-  if (carried) return true;
-  const eq = (await rt.body.equipment().catch(() => undefined)) as { offHand?: { id?: string } } | undefined;
-  return eq?.offHand?.id === SHIELD;
+  return !!carried;
 }
+
+/** How often a hold looks whether its shield broke (ms). */
+const SHIELD_CHECK_MS = 2000;
 
 async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions, types: string[] | undefined): Promise<string> {
   const radius = opts.radius ?? 12;
@@ -3335,7 +3374,11 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const deadline = Date.now() + (opts.maxSeconds ?? 60) * 1000;
   let { weapon, cooldown } = await equipWeapon(rt);
   ctx.log(`weapon: ${weapon}; holding this spot`);
-  const shield = await shieldToOffhand(rt, ctx).catch(() => false);
+  let shield = await shieldToOffhand(rt, ctx).catch(() => false);
+  let shieldAt = Date.now();
+  let untilAt = 0;
+  let shieldBroke = 0;
+  let shieldSaid = false;
   let blocking = false;
   let raised = 0;
   /** Drops tried and not reached: not tried again. */
@@ -3371,12 +3414,42 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   const dragon: { first?: number; last?: number; part?: string } = {};
   const dragonNote = () =>
     dragon.first === undefined ? "" : `; dragon health ${dragon.first.toFixed(0)} → ${(dragon.last ?? dragon.first).toFixed(0)} of 200${dragon.part ? ` (last hit on its ${dragon.part})` : ""}`;
+  let shieldEnd = "";
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${glances ? `, looked ${glances} time${glances === 1 ? "" : "s"} into endermen's eyes` : ""}${hidden.size ? ` (${hidden.size} enderm${hidden.size === 1 ? "an" : "en"} stood out of sight)` : ""}${dragonNote()}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield || shieldBroke ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${shieldEnd ? ` (${shieldEnd})` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${glances ? `, looked ${glances} time${glances === 1 ? "" : "s"} into endermen's eyes` : ""}${hidden.size ? ` (${hidden.size} enderm${hidden.size === 1 ? "an" : "en"} stood out of sight)` : ""}${dragonNote()}`;
+  // The shield's wear, said at the end of the hold (the model never knew E1's kit shield had broken).
+  const wearNote = async (): Promise<void> => {
+    shieldEnd = shieldNote(await shieldWear(rt), shieldBroke);
+  };
   try {
   for (;;) {
     ctx.checkpoint();
-    if (Date.now() > deadline) return summary("time limit");
+    if (Date.now() > deadline) {
+      await wearNote();
+      return summary("time limit");
+    }
+    if (opts.until && Date.now() - untilAt >= UNTIL_EVERY_MS) {
+      untilAt = Date.now();
+      if (await opts.until().catch(() => false)) {
+        await wearNote();
+        return summary("enough");
+      }
+    }
+    // Broken in the hold: the spare carried into the off hand at once (the client's shield reflex uses that hand only).
+    if ((shield || !shieldSaid) && Date.now() - shieldAt >= SHIELD_CHECK_MS) {
+      shieldAt = Date.now();
+      const w = await shieldWear(rt);
+      if (!w.held && shield) {
+        await lower();
+        shield = w.spares > 0 && (await shieldToOffhand(rt, ctx).catch(() => false));
+        shieldBroke++;
+        shieldSaid = !shield;
+        ctx.log(shield ? "the shield broke: the spare one in the off hand" : `the shield broke and no spare is carried: ${shieldNote({ held: false, spares: 0 })}`);
+      } else if (!w.held && !shield && !shieldSaid) {
+        shieldSaid = true;
+        ctx.log(shieldNote(w));
+      }
+    }
     const self = await rt.body.self();
     const seen = await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]);
     const mobs = seen.filter(want).sort((a, b) => a.distance - b.distance);
@@ -3482,6 +3555,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         continue;
       }
       if (self.health <= minHealth) {
+        await wearNote();
         throw new JobFailure(`stopped for safety: health ${self.health.toFixed(0)}/${self.maxHealth.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
       }
     }

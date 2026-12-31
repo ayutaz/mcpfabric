@@ -1033,15 +1033,16 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "blaze_stand",
     title: "Take blaze rods from a stand beside a spawner (job)",
     description:
-      "Background job, in or by a Nether fortress: finds the blaze spawner (one in sight within about 40 blocks; else the one found in an earlier job; else it walks toward a spawner's bearing in 16-block legs until it sees the cage), picks a stand two blocks from the cage (the cage one block off), walks or digs into it, fills the three closed sides at feet and head and the roof with netherrack/cobblestone from your inventory, digs the opening toward the cage, (with no spawner in sight but a blaze within 24 blocks, it walls you in where you stand, open toward the blaze), then holds there like fight hold true with types [\"blaze\"]: the blazes the spawner puts beside the cage see you only through that opening, come into your sword and drop their rods at your feet. Eats when hurt; stops at minHealth. Carry 8 or more blocks, food, a sword and a shield. Measured elsewhere: fighting from such a pocket took seven rods in 2 to 3 minutes in 9 of 13 runs; in the open round the same cage 9 of 13 died. Start it again when it ends until you hold 7 rods.",
+      "Background job, in or by a Nether fortress: finds the blaze spawner (one in sight within about 40 blocks; else the one found in an earlier job; else it walks toward a spawner's bearing in 16-block legs until it sees the cage), picks a stand two blocks from the cage (the cage one block off), walks or digs into it, fills the three closed sides at feet and head and the roof with netherrack/cobblestone from your inventory, digs the opening toward the cage, (with no spawner in sight but a blaze within 24 blocks, it walls you in where you stand, open toward the blaze), then holds there like fight hold true with types [\"blaze\"]: the blazes the spawner puts beside the cage see you only through that opening, come into your sword and drop their rods at your feet. Eats when hurt; stops at minHealth. Carry 8 or more blocks, food, a sword and a shield in the off hand (a spare goes there when it breaks, and an iron ingot with 6 planks makes one; about 84 blocked fireballs wear a shield out, and the result says how much is left). With rods, the hold ends once you carry that many, and it heals in the shut pocket before it ends. Measured elsewhere: fighting from such a pocket took seven rods in 2 to 3 minutes in 9 of 13 runs; in the open round the same cage 9 of 13 died. Start it again when it ends until you hold the rods you need.",
     inputSchema: {
       maxSeconds: z.number().int().min(30).max(900).optional().default(600),
       minHealth: z.number().min(1).max(19).optional().default(8),
+      rods: z.number().int().min(1).max(64).optional().describe("stop once you carry this many blaze rods"),
       waitSeconds,
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth) })),
+      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), ...(args.rods ? { rods: args.rods } : {}) })),
   },
   {
     name: "leave_spawner",
