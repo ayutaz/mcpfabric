@@ -2862,6 +2862,77 @@ test("break_cages bridges out from the opened cage and shoots from the bridge, w
   }
 });
 
+const cageSetup = (world: ReturnType<typeof setup>["world"]) => {
+  world.player.dimension = "minecraft:the_end";
+  world.followY = true;
+  for (let x = 14; x <= 34; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+  for (let y = 64; y <= 79; y++) for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:obsidian");
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [79, 80, 81]) world.set({ x: 20 + dx, y, z: dz }, "minecraft:iron_bars");
+  }
+  world.give("minecraft:bow", 1, 0).give("minecraft:arrow", 10, 9).give("minecraft:cobblestone", 64, 4).give("minecraft:diamond_pickaxe", 1, 1);
+  world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
+  world.caged.add("c1");
+  Object.assign(world.player, { x: 30.5, y: 64, z: 0.5 });
+};
+
+test("break_cages climbs a column only once the dragon is well off", async () => {
+  // E2 2027-01-01: thrown off the top of the column at a cage by the dragon's body three times, dead from the fall.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    world.mobs.push({ uuid: "dragon", type: "minecraft:ender_dragon", kind: "hostile", x: 30.5, y: 75, z: 12.5, health: 200 });
+    let highWhileNear = 0;
+    const t0 = Date.now();
+    const watch = setInterval(() => {
+      const d = world.mobs.find((m) => m.uuid === "dragon")!;
+      if (Date.now() - t0 > 2500) Object.assign(d, { x: 150.5, z: 150.5 });
+      else highWhileNear = Math.max(highWhileNear, world.player.y);
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /the dragon is \d+ blocks off: waiting before the column at \d+ -?\d+ until it is 40 or more off or by the fountain/, log);
+    assert.match(log, /the dragon is (\d+ blocks off|out of sight): on with the column/, log);
+    assert.ok(highWhileNear < 67, `climbed to y ${highWhileNear} with the dragon near`);
+    assert.match(log, /caged crystal at 21 80 1 destroyed/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages starts with the cage tried least in earlier jobs", async () => {
+  // E2 2027-01-01: each job after a death began again at the first cage in sight, the one it had been thrown off.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    // A second cage, in bars only, off the island (no ground for a column there).
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      if (Math.abs(dx) === 2 || Math.abs(dz) === 2) for (const y of [84, 85, 86]) world.set({ x: -40 + dx, y, z: 30 + dz }, "minecraft:iron_bars");
+    }
+    world.mobs.push({ uuid: "c2", type: "minecraft:end_crystal", kind: "object", x: -39.5, y: 85, z: 30.5, health: 1 });
+    rt.kv.set(await rt.world(), "end.cage_tries", { "20,80,0": 2 });
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 5 }));
+    for (let i = 0; i < 300 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    const second = log.indexOf("-39 85 31");
+    const first = log.indexOf("21 80 1");
+    assert.ok(second >= 0 && (first < 0 || second < first), `the untried cage first:\n${log}`);
+    const tries = rt.kv.get<Record<string, number>>(await rt.world(), "end.cage_tries")!;
+    assert.equal(tries["-40,85,30"], 1, JSON.stringify(tries));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages pillars and bridges on cobbled deepslate when it carries next to no cobblestone", async () => {
   const h = setup();
   try {

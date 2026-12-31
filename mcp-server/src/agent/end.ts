@@ -595,6 +595,37 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     ctx.log(`ate ${food}`);
     return rt.body.self();
   });
+  /**
+   * Waits (up to CAGE_DRAGON_WAIT_MS) until the dragon is CAGE_DRAGON_FAR or more off or sits by the fountain's axis:
+   * a column is climbed and a cage opened in the time it is away.
+   */
+  const dragonClear = async (what: string): Promise<void> => {
+    const end = Date.now() + CAGE_DRAGON_WAIT_MS;
+    let said = false;
+    for (;;) {
+      ctx.checkpoint();
+      const me = await rt.body.self();
+      const d = (await rt.body.entities(192, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+      if (!d) {
+        if (said) ctx.log(`the dragon is out of sight: on with ${what}`);
+        return;
+      }
+      const off = Math.hypot(d.x - me.x, d.y - me.y, d.z - me.z);
+      const atFountain = Math.hypot(d.x, d.z) <= CAGE_FOUNTAIN_R;
+      if (off >= CAGE_DRAGON_FAR || atFountain) {
+        if (said) ctx.log(`the dragon is ${Math.round(off)} blocks off${atFountain ? " by the fountain" : ""}: on with ${what}`);
+        return;
+      }
+      if (Date.now() > end) {
+        ctx.log(`the dragon stayed within ${CAGE_DRAGON_FAR} blocks for ${CAGE_DRAGON_WAIT_MS / 1000} s: on with ${what} anyway`);
+        return;
+      }
+      if (!said) ctx.log(`the dragon is ${Math.round(off)} blocks off: waiting before ${what} until it is ${CAGE_DRAGON_FAR} or more off or by the fountain`);
+      said = true;
+      ctx.progress(`waiting before ${what}: the dragon ${Math.round(off)} blocks off`);
+      await ctx.sleep(500);
+    }
+  };
   const ring = (c: Pos, y: number): Pos[] => {
     const out: Pos[] = [];
     for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) === 2 || Math.abs(dz) === 2) out.push({ x: c.x + dx, y, z: c.z + dz });
@@ -649,6 +680,9 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         return false;
       }
     }
+    // Up only while the dragon is away (E2 2027-01-01: three times thrown off the top of a 19-block column at a cage by
+    // its body, then dead from the fall, at full health).
+    await dragonClear(`the column at ${col.x} ${col.z}`);
     let fails = 0;
     for (let hop = 0; hop < 40; hop++) {
       ctx.checkpoint();
@@ -720,16 +754,24 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
   let broken = 0;
   let shots = 0;
   const tried = new Map<string, number>();
+  // Tries kept across jobs (by the cage's place): a new job after a death starts with the cage tried least, not the
+  // first in sight again (E2 2027-01-01: four jobs in a row at the cage at -12 80 -39, three of them thrown off it).
+  const world = await rt.world();
+  const cageKey = (c: { block: Pos }) => `${c.block.x},${c.block.y},${c.block.z}`;
+  const before = (): Record<string, number> => rt.kv.get<Record<string, number>>(world, CAGE_TRIES_KEY) ?? {};
   for (;;) {
     ctx.checkpoint();
     const { all, caged } = await scan();
-    const open = caged.filter((c) => (tried.get(c.uuid) ?? 0) < 3);
+    const prior = before();
+    const open = caged.filter((c) => (tried.get(c.uuid) ?? 0) < 3).sort((a, b) => (prior[cageKey(a)] ?? 0) - (prior[cageKey(b)] ?? 0));
     const tail = `${broken} caged crystal${broken === 1 ? "" : "s"} destroyed with ${shots} arrow${shots === 1 ? "" : "s"}; crystals left in sight: ${all.length}${caged.length ? ` (caged: ${caged.map((c) => fmtPos(c)).join(", ")})` : ""}`;
     if (caged.length === 0) return `no caged crystal in sight: ${tail}${all.length ? ". The rest are open: shoot_crystals" : ""}`;
     if (open.length === 0) return `gave up on the rest after 3 tries each: ${tail}`;
     if (Date.now() > deadline) return `time limit: ${tail}`;
     const c = open[0]!;
     tried.set(c.uuid, (tried.get(c.uuid) ?? 0) + 1);
+    if ((prior[cageKey(c)] ?? 0) > 0) ctx.log(`the cage at ${fmtPos(c)}: tried ${prior[cageKey(c)]} time(s) before, the least of the ${open.length} left`);
+    rt.kv.set(world, CAGE_TRIES_KEY, { ...prior, [cageKey(c)]: (prior[cageKey(c)] ?? 0) + 1 });
     const cy = c.block.y;
     // An axis out from the pillar, nearest the player first, with ground under both columns: the near one just
     // outside the pillar (its reach a few blocks under the top) and the far one SHOOT_FROM out.
@@ -880,6 +922,13 @@ const FIRE_BLOCK = /^minecraft:(soul_)?fire$/;
  * in reach.
  */
 const BOMB_FROM = 10.5;
+/** break_cages climbs a column only with the dragon this far off (blocks) or by the fountain (within CAGE_FOUNTAIN_R of its axis). */
+const CAGE_DRAGON_FAR = 40;
+const CAGE_FOUNTAIN_R = 8;
+/** And waits for that at most this long before it climbs anyway. */
+const CAGE_DRAGON_WAIT_MS = 45_000;
+/** kv: the tries at each cage (by its block), kept across break_cages jobs. */
+const CAGE_TRIES_KEY = "end.cage_tries";
 /** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */
 const HEAD_OUT = 6.5;
 /** A dragon within this many blocks of the fountain's axis, near the perch height and still, has perched. */
