@@ -229,7 +229,10 @@ async function waitText(
   if (job.state === "running") return `${text}\n${FOLLOW}`;
   if (job.state === "queued") return text;
   const now = await afterJob(rt, job).catch(() => "");
-  return now ? `${text}\n${now}` : text;
+  if (!now) return text;
+  // under the result, before the job's log (up to 8 lines), where it is read
+  const at = text.indexOf("\nlog:");
+  return at < 0 ? `${text}\n${now}` : `${text.slice(0, at)}\n${now}${text.slice(at)}`;
 }
 
 /** The inventory as a job started (startJob), for the items it gained and used up. */
