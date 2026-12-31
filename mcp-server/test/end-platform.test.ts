@@ -607,6 +607,26 @@ test("travel hits off a mob that stands where its pillar step puts the block, th
   }
 });
 
+test("travel never hits a zombified piglin that stands where its pillar step puts the block", async () => {
+  // FX2 12-31 18:56: the pillar step by the portal fought a zombified piglin in its way five times; its group killed
+  // the player 25 s later.
+  const { world, rt } = endWorld();
+  world.give("minecraft:diamond_sword", 1, 1).give("minecraft:cobblestone", 64, 4);
+  Object.assign(world.player, { dimension: "minecraft:the_nether", x: 90.5, y: 49, z: 0.5 });
+  world.mobs.push({ uuid: "zp", type: "minecraft:zombified_piglin", kind: "hostile", x: 90.5, y: 49, z: 1.3, health: 20 });
+  world.navFail = "pillar_failed";
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 70, y: 49, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.doesNotMatch(log, /zombified_piglin .* stands in the way of the pillar step/, log);
+    assert.ok(!world.calls.some((c) => c === "attack:zp"), "never hit it");
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
 test("out of the breath, the player never breaks a pillar block with nothing under it", async () => {
   // A walker's bridge step on the way to the island leaves blocks over the void: breaking one to get a level down
   // out of a cloud is a fall.

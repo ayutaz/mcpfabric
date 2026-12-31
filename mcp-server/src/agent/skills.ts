@@ -142,6 +142,8 @@ async function starvedButSafe(rt: AgentRuntime, s: SelfState): Promise<boolean> 
  * already leaves them alone; fight and the job guard do the same unless they are named in `types`.
  */
 export const PROVOKABLE = /^minecraft:(zombified_piglin|piglin|enderman)$/;
+/** The provokable mobs that come as a group: never hit one on the way. */
+const PIGLINS = /^minecraft:(zombified_piglin|piglin)$/;
 
 /** Melee mobs that a travel_to should not walk on past (see waitNavigation's stopForPacks). */
 const HARD_HITTERS = /^minecraft:(wither_skeleton|piglin_brute|vindicator|ravager|warden)$/;
@@ -1603,10 +1605,11 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       }
       // A mob in the column the pillar step puts its block in (or stands in) keeps the block out: E1 (12-30 21:52)
       // failed its pillar step at the island's cliff four times with an enderman 0.7 blocks off, and in practice an
-      // enderman there made every step fail. Hit it off first.
+      // enderman there made every step fail. Hit it off first, but never a piglin or a zombified piglin: one hit turns
+      // its whole group on the player (FX2 12-31 18:56: five such fights by the portal, dead 25 s later).
       if (end === "pillar_failed" && pillarFights < 2) {
         const me = await rt.body.self();
-        const inWay = (await rt.body.entities(3, ["hostile"]).catch(() => [] as NearbyEntity[])).find((m) => horizontalDistance(m, me) <= 1.3 && m.y < me.y + 2.5 && m.y > me.y - 3);
+        const inWay = (await rt.body.entities(3, ["hostile"]).catch(() => [] as NearbyEntity[])).find((m) => !PIGLINS.test(m.type) && horizontalDistance(m, me) <= 1.3 && m.y < me.y + 2.5 && m.y > me.y - 3);
         if (inWay) {
           pillarFights++;
           failures--;
