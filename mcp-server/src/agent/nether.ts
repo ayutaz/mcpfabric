@@ -1089,12 +1089,29 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
-          if (++boxed > 3) {
+          if (++boxed > 5) {
             save();
             throw new JobFailure(`no way on from ${fmtPos(from)}: every way is blocked or more than ${maxDistance} blocks from where the search started (${fmtPos(st.origin)}): ${tally()}.${endermenNote()} Fight endermen where you saw them, or travel_to another part of the Nether and run find_warped_forest again.`);
           }
-          ctx.log(`every way from ${fmtPos(from)} is blocked: up a few blocks and trying again`);
           st.blocked = st.blocked.filter((b) => Math.hypot(b.x - from.x, b.z - from.z) > 12);
+          // Back to a spot it looked from before (it got there, so there is a way), and on from there: FX2 12-31 gave up
+          // three times within 40 to 90 s on a ledge (every step failed in seconds), and the model walked on by hand.
+          const back = [...st.trail].reverse().find((t) => horizontalDistance(t, from) >= 24 && horizontalDistance(t, from) <= 128 && !(st.bad ?? []).some((b) => horizontalDistance(b, t) < 16));
+          if (back && boxed % 2 === 1) {
+            ctx.log(`every way from ${fmtPos(from)} is blocked: back to ${fmtPos(back)}, where it looked before, and on from there`);
+            const box = timeBoxed(ctx, 2 * STEP_MS);
+            try {
+              await travel(rt, box.sub, back, { reach: 4, minHealth });
+            } catch (err) {
+              if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+              await rt.body.navStop().catch(() => undefined);
+            } finally {
+              box.done();
+            }
+            st.heading = undefined;
+            continue;
+          }
+          ctx.log(`every way from ${fmtPos(from)} is blocked: up a few blocks and trying again`);
           try {
             await digUp(rt, ctx, { maxBlocks: 6, minHealth });
           } catch (err) {
