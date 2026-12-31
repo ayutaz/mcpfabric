@@ -6049,3 +6049,21 @@ test("a blaze_stand pocket shot into with nothing coming to the sword is shut an
     h.rt.close();
   }
 });
+
+test("build_structure counts a block the click reported as not placed when the cell holds it after all", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:obsidian", 4);
+    await tool("build_plan", { name: "frame", origin: { x: 3, y: 64, z: 0 }, palette: { O: "minecraft:obsidian" }, layers: [["OO"], ["OO"]] });
+    // the two bottom blocks: placed, but the answer says not (the server confirmed them late)
+    world.lateConfirm.add("3,64,0").add("4,64,0");
+    const out = await tool("build_structure", { name: "frame", waitSeconds: 30 });
+    assert.match(out, /\[done\][\s\S]*placed 4\/4 · cleared 0\/0\n[\s\S]*the build matches the plan/, out);
+    assert.doesNotMatch(out, /failed \(/);
+    assert.equal(world.count("minecraft:obsidian"), 0, "no block placed twice");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

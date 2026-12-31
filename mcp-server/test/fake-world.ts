@@ -116,6 +116,11 @@ export class FakeWorld implements Bridge {
    * "Success[...]", `placed` is null, and no block is set (D1 12-29, the end of a bridge over the lava sea).
    */
   refusedRemote = new Set<string>();
+  /**
+   * interact.placeAt on these cells sets the block but answers that it did not (CANNOT_PLACE), as when the server's
+   * confirmation came after the click's answer; the next click there then finds the cell OCCUPIED.
+   */
+  lateConfirm = new Set<string>();
   /** Breaking the block under the player drops it onto the next block down. */
   gravity = false;
   /**
@@ -695,6 +700,7 @@ export class FakeWorld implements Bridge {
         this.removeItem(held.id, 1);
         this.calls.push(`placeAt:${key(a as P)}`);
         if (this.remote) return { result: "Success[swingSource=CLIENT, itemContext=ItemContext[wasItemInteraction=true, heldItemTransformedTo=null]]", placed: null, matches: null, predicted: wanted };
+        if (this.lateConfirm.has(key(a as P))) return { result: "CANNOT_PLACE", placed: false };
         return { result: "SUCCESS", placed: true, matches: true, serverState: wanted };
       }
       case "world.setBlock": {

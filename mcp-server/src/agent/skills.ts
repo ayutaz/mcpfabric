@@ -3100,6 +3100,12 @@ export async function mineAt(rt: AgentRuntime, ctx: JobContext, pos: Pos, plan: 
 const RETRY = "retry";
 
 /** Place one plan cell; "" when it is placed as planned, RETRY, or why it failed. */
+/** Whether a plan cell holds the block it wants (the id; the state is build_verify's to check). */
+async function holdsWanted(rt: AgentRuntime, cell: Cell): Promise<boolean> {
+  const [b] = await rt.body.blocks([cell]).catch(() => [] as BlockProbe[]);
+  return !!b && !b.air && b.id === cell.want!.id;
+}
+
 async function placeCell(rt: AgentRuntime, ctx: JobContext, plan: Plan, c: Compiled, cell: Cell, method: "place" | "set"): Promise<string> {
   const state = formatState(cell.want!);
   if (method === "set") {
@@ -3115,6 +3121,10 @@ async function placeCell(rt: AgentRuntime, ctx: JobContext, plan: Plan, c: Compi
     const r = await rt.body.placeAt(cell, state);
     if (r.result === "NO_SUPPORT") return RETRY; // standing elsewhere does not help
     if (r.placed === false || r.placed === undefined) {
+      // The block may be in all the same: a3-dragon@E2's portal frame (12-31 21:49) had its two bottom obsidian
+      // placed, both reported failed (the next click found them OCCUPIED), and the side columns were then left out
+      // as having nothing to go against.
+      if (await holdsWanted(rt, cell)) return "";
       outcome = `${r.result}${r.reachable?.length ? ` (from here: ${r.reachable.slice(0, 3).map(shortId).join(", ")})` : ""}`;
       continue; // another standing spot may allow it
     }
