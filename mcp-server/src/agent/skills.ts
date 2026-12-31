@@ -40,6 +40,7 @@ import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
 import { collectRecipes, formatPlan, plan, type PlanStep } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
+import { routeLength, trailLeg, trailRoute } from "./trail.js";
 import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 /** Eye height of a standing player and vanilla survival block reach. */
@@ -461,6 +462,8 @@ async function centreInCell(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
 const CLIMB_FIRST = 16;
 /** Walks longer than this (blocks, level) sprint unless the caller says not to. */
 const SPRINT_FROM = 48;
+/** A walk in the Nether longer than this goes back along the trail when there is one. */
+const TRAIL_FROM = 32;
 /**
  * On a long walk, one dig or pillar step that takes longer than this ends the leg, and the next is planned from there.
  * A 1500-block test walk (12-28) jumped in place for the walker's whole 45 s step limit on one dig step up a hillside;
@@ -1476,6 +1479,11 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   }
   // A long walk looks around first, so that its first waypoints know the height of the land ahead.
   if (long) await rt.observe({ radius: 6 }).catch(() => undefined);
+  // In the Nether, a long way the player has walked before: back along it (trail.ts says why).
+  let route = /the_nether$/.test(first.dimension) && horizontalDistance(first, target) > TRAIL_FROM ? trailRoute(rt.trail.points(world), first, target) : undefined;
+  let routeAt = 0;
+  let routeFails = 0;
+  if (route) ctx.log(`along the way walked before: ${route.length} spots, about ${fmtDistance(routeLength(route))}`);
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, minHealth);
@@ -1494,7 +1502,12 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     }
 
     let started: Waypoint | undefined;
-    const candidates = waypoints(rt, world, self, target, reach);
+    const leg = route ? trailLeg(route, self, routeAt) : undefined;
+    if (route && !leg) ctx.log(`off the way walked before at ${fmtPos(self)}: going on straight`);
+    if (!leg?.pos) route = undefined;
+    else routeAt = leg.at;
+    const onTrail: Waypoint | undefined = leg?.pos ? { pos: { x: Math.floor(leg.pos.x), y: leg.pos.y, z: Math.floor(leg.pos.z) }, reach: 2 } : undefined;
+    const candidates = [...(onTrail ? [onTrail] : []), ...waypoints(rt, world, self, target, reach)];
     for (const wp of candidates) {
       try {
         // Digging through a segment takes longer than walking it.
@@ -1616,6 +1629,10 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     } else {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
+      if (route && started === onTrail && ++routeFails >= 2) {
+        ctx.log("the way walked before is blocked: going on straight");
+        route = undefined;
+      }
       // A failed pillar step from off the middle of the cell: step to the middle and try again, once per cell.
       const cell = `${Math.floor(self.x)},${Math.floor(self.y)},${Math.floor(self.z)}`;
       if (end === "pillar_failed" && !centred.has(cell)) {

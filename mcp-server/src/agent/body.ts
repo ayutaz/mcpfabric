@@ -169,14 +169,23 @@ export interface PlaceAtResult {
 }
 
 export class Body {
+  /** Told every state read (the runtime keeps the Nether trail from them); must not throw. */
+  onSelf?: (s: SelfState) => void;
+
   constructor(private readonly bridge: Bridge) {}
 
   session(): Promise<SessionInfo> {
     return this.bridge.call("session.info");
   }
 
-  self(): Promise<SelfState> {
-    return this.bridge.call("player.getState");
+  async self(): Promise<SelfState> {
+    const s = await this.bridge.call<SelfState>("player.getState");
+    try {
+      this.onSelf?.(s);
+    } catch {
+      // the trail is a help, never a reason for a state read to fail
+    }
+    return s;
   }
 
   inventory(): Promise<Inventory> {

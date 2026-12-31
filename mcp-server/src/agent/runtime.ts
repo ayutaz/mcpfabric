@@ -13,6 +13,7 @@ import type { Located } from "./format.js";
 import { GoalStore } from "./goals.js";
 import { JobManager, type Job } from "./jobs.js";
 import { MemoryStore } from "./memory.js";
+import { NetherTrail } from "./trail.js";
 import { ingestScan, type ObserveReport } from "./observe.js";
 import { WorldMap } from "./worldmap.js";
 import { SkillStore } from "../script/skills.js";
@@ -52,6 +53,9 @@ export class AgentRuntime {
   /** Opened on first use, so a server whose agent tools are never called writes no file. */
   private stores?: Stores;
 
+  /** Where the player has stood in the Nether (travel_to walks back along it). */
+  readonly trail = new NetherTrail(() => this.kv);
+
   /** Whether the script tools are served alongside the runtime. */
   readonly scripts: boolean;
   /** The mod's `reflexes` flag, once read successfully. */
@@ -61,6 +65,11 @@ export class AgentRuntime {
     requireSqlite();
     this.scripts = opts.scripts ?? true;
     this.body = new Body(bridge);
+    // Only once the world is known: a server whose agent tools are never called opens no database.
+    this.body.onSelf = (s) => {
+      const world = this.worldCache?.id ?? this.opts.worldOverride;
+      if (world) this.trail.note(world, s);
+    };
     this.jobs = new JobManager(
       (job) => this.recordJob(job),
       async () => {
