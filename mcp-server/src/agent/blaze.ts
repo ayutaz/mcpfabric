@@ -1187,13 +1187,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const bl = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
     if (bl.length < HOVER_MIN) return undefined;
     const near = (a: NearbyEntity) => bl.filter((b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 6);
-    const group = bl.map(near).sort((a, b) => b.length - a.length)[0]!;
-    if (group.length < HOVER_MIN) return undefined;
+    const mid = (g: NearbyEntity[]) => ({ x: Math.floor(g.reduce((t, b) => t + b.x, 0) / g.length), z: Math.floor(g.reduce((t, b) => t + b.z, 0) / g.length) });
+    // the biggest group close enough for a stand by it (PA1 12-31: 18 about, the biggest group past 16 blocks)
+    const group = bl
+      .map(near)
+      .filter((g) => g.length >= HOVER_MIN && horizontalDistance({ ...mid(g), y: 0 }, { ...me, y: 0 }) <= GUESS_CAGE_R)
+      .sort((a, b) => b.length - a.length)[0];
+    if (!group) {
+      ctx.log(`no group of ${HOVER_MIN} blazes within ${GUESS_CAGE_R} blocks to place the cage by (${bl.length} about)`);
+      return undefined;
+    }
     const ys = group.map((b) => b.y).sort((a, b) => a - b);
-    const x = Math.floor(group.reduce((t, b) => t + b.x, 0) / group.length);
-    const z = Math.floor(group.reduce((t, b) => t + b.z, 0) / group.length);
+    const { x, z } = mid(group);
     const y = Math.floor(Math.max(me.y - 4, Math.min(me.y + 12, ys[Math.floor(ys.length / 2)]! - 1)));
-    if (horizontalDistance({ x, y, z }, me) > GUESS_CAGE_R) return undefined;
     ctx.log(`no estimate from find_fortress: ${group.length} blazes hover round ${x} ${Math.floor(ys[Math.floor(ys.length / 2)]!)} ${z}, the cage taken to be at ${x} ${y} ${z}`);
     return { x, y, z };
   };
