@@ -2269,9 +2269,10 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
   // A full inventory picks nothing up: E2 (2027-01-01) walked onto its pearls eight times, "picked up 0 items".
   const roomFor = async (): Promise<void> => {
     if ((await freeSlots(rt)) > 0) return;
-    const lying = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter((e) => near(e) && e.item).map((e) => e.item!.id);
-    if (!lying.some((id) => !JUNK.test(id) && !BULK.test(id))) return;
-    await makeRoom(rt, ctx, 2, lying.filter((id) => !JUNK.test(id) && !BULK.test(id))).catch(() => undefined);
+    const lying = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter((e) => near(e) && e.item);
+    const wanted = lying.filter((e) => !JUNK.test(e.item!.id) && !BULK.test(e.item!.id)).sort((a, b) => a.distance - b.distance);
+    if (!wanted.length) return;
+    await makeRoom(rt, ctx, 2, wanted.map((e) => e.item!.id), wanted[0]).catch(() => undefined);
   };
   await roomFor();
   let roomAgain = 0;
@@ -2701,7 +2702,7 @@ const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand
  * thrown. A full inventory also picks nothing up: on 12-12 four collect jobs broke 49 gravel for flint and each
  * ended "inventory +nothing", every drop "still on the ground", with 36 slots of cobblestone, diorite and dirt.
  */
-export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep: string[] = []): Promise<void> {
+export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep: string[] = [], away?: Pos): Promise<void> {
   const inv = await rt.body.inventory();
   const items = [...inv.hotbar, ...inv.main];
   let free = 36 - items.length;
@@ -2716,7 +2717,8 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
     ...mine.filter((it) => BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2),
   ];
   const thrown: Record<string, number> = {};
-  if (extra.length) await faceOpenSide(rt);
+  // Away from the drop about to be fetched (`away`), or along the most open side: the walk to it must not cross them.
+  if (extra.length) await (away ? faceAwayFrom(rt, away) : faceOpenSide(rt));
   for (const it of extra) {
     if (free >= want) break;
     await rt.body.dropSlot(it.slot);
@@ -2724,6 +2726,15 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
     free++;
   }
   if (Object.keys(thrown).length) ctx.log(`inventory full: threw away ${fmtItems(thrown)}`);
+}
+
+/** Look away from `p`, a little up, to throw what is to stay behind. */
+async function faceAwayFrom(rt: AgentRuntime, p: Pos): Promise<void> {
+  const self = await rt.body.self();
+  const dx = self.x - p.x;
+  const dz = self.z - p.z;
+  const d = Math.hypot(dx, dz) || 1;
+  await rt.body.lookAt({ x: self.x + (dx / d) * 6, y: self.y + 2.5, z: self.z + (dz / d) * 6 }).catch(() => undefined);
 }
 
 /** Free slots of the player's 36 (hotbar and main). */
@@ -3297,7 +3308,9 @@ async function pickUpLoot(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<v
   await ctx.sleep(300); // the drop appears a tick or two after the death
   let drops = await loot();
   if (!drops.length) return;
-  if ((await freeSlots(rt)) === 0) await makeRoom(rt, ctx, 2).catch(() => undefined);
+  // Thrown the other way, just before the walk: a pearl takes one slot and the next ones stack on it (16 a stack),
+  // so the junk may come back later. Thrown at the start of the fight it was all picked up again in the chase (FA1).
+  if ((await freeSlots(rt)) === 0) await makeRoom(rt, ctx, 1, [], drops[0]).catch(() => undefined);
   const before = await rt.body.itemCounts();
   for (let i = 0; i < 2 && drops.length; i++) {
     await pickUpDrops(rt, ctx, drops, totalItems(await rt.body.itemCounts()), 2, 1.5).catch(() => false);
@@ -3869,7 +3882,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   ctx.log(`weapon: ${weapon}`);
   // A hunt picks up what the animals leave: room first. A full inventory picks up mutton into its stack and no wool
   // (B1 12-28 14:34: 74 hits, 10 sheep killed or gone, 0 wool; pick_up_items standing on the wool got none).
-  if (types && types.length > 0 && types.every((t) => ANIMAL.test(t) || LOOT_MOB.test(t))) await makeRoom(rt, ctx, 2).catch(() => undefined);
+  if (types && types.length > 0 && types.every((t) => ANIMAL.test(t))) await makeRoom(rt, ctx, 2).catch(() => undefined);
   // Between swings the shield goes up toward a mob that strikes at arm's length: in the fortress wither skeletons
   // took the player from 20 to 8 health in ten seconds on the way to the spawner, and two of them killed it at 7
   // (drills D1 and D4, 12-16), a stone sword needing four hits each.
@@ -3917,8 +3930,15 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   /** Walks to animals seen beyond the radius, and how often each one was walked to (one that keeps out of reach is let be). */
   let sightWalks = 0;
   const walkedTo = new Map<string, number>();
+  /**
+   * A target the chase gets no nearer to is let be for a while: FA1 (2027-01-01) ran three fights of two to three
+   * minutes each at "enderman 40hp at 27m" (on a ledge it had no path to) until the model cancelled them.
+   */
+  const skip = new Map<string, number>();
+  let chase: { uuid: string; best: number; since: number } | undefined;
+  let outOfReach = 0;
   const summary = (why: string) =>
-    `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
+    `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${outOfReach ? `, ${outOfReach} left out of reach` : ""}${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
   let cornered = false;
   try {
     for (;;) {
@@ -3959,7 +3979,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       }
       // Named types may be animals too (sheep for wool, cows for food); without types only hostiles.
       const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]))
-        .filter((m) => (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type)))
+        .filter((m) => (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type)) && !((skip.get(m.uuid) ?? 0) > Date.now()))
         .sort((a, b) => a.distance - b.distance);
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
         gone++;
@@ -4154,6 +4174,18 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       target = m;
       ctx.progress(`${shortId(m.type)}${m.health !== undefined ? ` ${m.health.toFixed(0)}hp` : ""} at ${fmtDistance(m.distance)} · health ${self.health.toFixed(0)}`);
       if (m.distance > 2.9) {
+        const now = Date.now();
+        if (chase?.uuid !== m.uuid) chase = { uuid: m.uuid, best: m.distance, since: now };
+        else if (m.distance < chase.best - 1.5) chase = { uuid: m.uuid, best: m.distance, since: now };
+        else if (now - chase.since > CHASE_STALL_MS) {
+          skip.set(m.uuid, now + CHASE_SKIP_MS);
+          outOfReach++;
+          ctx.log(`the ${shortId(m.type)} at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} stayed ${fmtDistance(m.distance)} off for ${CHASE_STALL_MS / 1000} s: out of reach, let be for now`);
+          chase = undefined;
+          target = undefined;
+          await rt.body.navStop().catch(() => undefined);
+          continue;
+        }
         await lower();
         if (Date.now() - lastPath > 800) {
           lastPath = Date.now();
@@ -4187,6 +4219,10 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
 
 /** Fish that drop food. */
 const FISH = /^minecraft:(salmon|cod)$/;
+/** A chase that gets no nearer for this long gives the target up (it stands where no path leads). */
+const CHASE_STALL_MS = 15_000;
+/** And leaves it alone this long. */
+const CHASE_SKIP_MS = 60_000;
 /** How many times a hunt for fish goes after one seen further off (or `seek`, if more). */
 const FISH_LEGS = 8;
 /** Fish below this are too deep to swim down to and hit (sea level is 62). */

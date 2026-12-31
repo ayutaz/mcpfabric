@@ -63,3 +63,23 @@ test("pick_up_items with a full inventory makes room and picks up the pearl, and
     h.rt.close();
   }
 });
+
+test("a fight lets an enderman it gets no nearer to be after 15 s and goes on to the one it can reach", async () => {
+  // FA1 (2027-01-01): three fights of two to three minutes at "enderman 40hp at 27m" on a ledge with no path
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.noPathUp = true;
+    world.mobs.push({ uuid: "ledge", type: "minecraft:enderman", x: 6, y: 70, z: 6, health: 40, drop: "minecraft:ender_pearl" });
+    world.mobs.push({ uuid: "low", type: "minecraft:enderman", x: -9, y: 64, z: -8, health: 14, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 16, maxSeconds: 60, waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.match(out, /1 left out of reach/, out);
+    assert.match(out, /stayed .* off for 15 s: out of reach/, out);
+    assert.deepEqual(world.mobs.map((m) => m.uuid), ["ledge"], out);
+    assert.equal(world.count("minecraft:ender_pearl"), 1, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
