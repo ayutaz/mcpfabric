@@ -823,15 +823,19 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.give("minecraft:cobblestone", 64, 4);
     world.mobs.push({ uuid: "c1", type: "minecraft:end_crystal", kind: "object", x: 20.5, y: 80, z: 0.5, health: 1 });
     assert.match(await tool("break_cages", { waitSeconds: 30 }), /\[done\][\s\S]*no caged crystal in sight[\s\S]*crystals left in sight: 1\. The rest are open: shoot_crystals/);
-    // Caged, with a cobblestone column left by an earlier try on every side: its top is not ground to walk to.
+    // Caged, with cobblestone columns left by earlier tries on every side, a block to either side and two further out
+    // too: their tops are not ground to walk to.
     world.set({ x: 22, y: 80, z: 0 }, "minecraft:iron_bars");
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       world.set({ x: 20 + dx, y: 77, z: dz }, "minecraft:obsidian");
-      for (let y = 64; y <= 79; y++) world.set({ x: 20 + dx * 3, y, z: dz * 3 }, "minecraft:cobblestone");
+      for (const k of [3, 4, 5]) for (const side of [-1, 0, 1]) {
+        for (let y = 64; y <= 79; y++) world.set({ x: 20 + dx * k + dz * side, y, z: dz * k + dx * side }, "minecraft:cobblestone");
+      }
     }
     const left = await tool("break_cages", { waitSeconds: 30 });
     assert.match(left, /\[done\][\s\S]*gave up on the rest after 3 tries each[\s\S]*caged: 21 80 1/);
     assert.match(left, /no line out from the pillar/);
+    assert.match(left, /no line (east|west|north|south) from the pillar of 21 80 1: the near column -?\d+ -?\d+: cobblestone left at y 79 by an earlier try/);
     assert.ok(!world.calls.some((c) => c === "nav.pathTo" || c.startsWith("placeAt:")), "it walked nowhere and placed nothing");
   },
   bed_bomb: async ({ world, tool }) => {
@@ -2962,6 +2966,51 @@ test("break_cages climbs by hand on stone bricks from the main inventory when it
     assert.match(log, /got no higher \(no pillar blocks for the walker\): jumping and putting stone_bricks under the feet/, log + "\n" + String(j.result));
     assert.ok(seen.topY >= 80, `got up to y ${seen.topY}:\n${log}\n${String(j.result)}`);
     assert.ok([...world.slots.entries()].some(([slot, st]) => slot < 9 && st.id === "minecraft:stone_bricks"), "stone bricks brought to the hotbar");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages goes a block aside of the columns and the bridge an earlier try left, and says why each way is out", async () => {
+  // E2 2027-01-01 06:16-06:18: "no line out from the pillar of -12 80 -39" in a second, two jobs in a row, after four
+  // earlier jobs at that cage left their columns and bridges on the straight lines.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    for (let y = 64; y <= 79; y++) for (const x of [23, 28]) world.set({ x, y, z: 0 }, "minecraft:cobblestone");
+    for (let x = 24; x <= 27; x++) world.set({ x, y: 79, z: 0 }, "minecraft:cobblestone");
+    const watch = setInterval(() => {
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.doesNotMatch(log, /no line out from the pillar/, log);
+    assert.match(log, /the line east from the pillar of 21 80 1 goes by 23 1 and 28 1 \(the straight one: the near column 23 0: cobblestone left at y 79 by an earlier try\)/, log);
+    assert.match(log, /caged crystal at 21 80 1 destroyed/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages logs why each of the four ways from a pillar is out", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    // A layer left by earlier tries over every column out from the pillar (all but the pillar and its cage).
+    for (let x = 8; x <= 32; x++) for (let z = -12; z <= 12; z++) if (Math.abs(x - 20) > 2 || Math.abs(z) > 2) world.set({ x, y: 79, z }, "minecraft:cobblestone");
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 10 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    for (const way of ["east", "west", "north", "south"]) assert.match(log, new RegExp(`no line ${way} from the pillar of 21 80 1: the near column -?\\d+ -?\\d+: cobblestone left at y 79 by an earlier try`), log);
+    assert.match(log, /no line out from the pillar of 21 80 1 with ground under both columns/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -646,12 +646,14 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
    * on a column of cobblestone left by an earlier try (A1, 12-26: its top was taken for the ground, the foot of
    * the column was then up in the air and travel to it failed the whole job). The End has no cobblestone.
    */
-  const groundUnder = async (x: number, z: number, top: number): Promise<number | undefined> => {
+  const groundUnder = async (x: number, z: number, top: number): Promise<number | string> => {
     const down = await rt.body.blocks(Array.from({ length: 64 }, (_, k) => ({ x, y: top + 1 - k, z })));
-    if (down.some((b) => !b.loaded)) return undefined;
+    if (down.some((b) => !b.loaded)) return "not loaded";
     const g = down.findIndex((b) => !b.air && (b.height ?? 1) > 0);
-    if (g >= 0 && (PILLAR_BLOCK.test(down[g]!.id ?? "") || HAND_BLOCK.test(down[g]!.id ?? ""))) return undefined;
-    return g < 2 ? undefined : top + 1 - g;
+    if (g < 0) return "the void under it";
+    const id = (down[g]!.id ?? "").replace(/^minecraft:/, "");
+    if (PILLAR_BLOCK.test(down[g]!.id ?? "") || HAND_BLOCK.test(down[g]!.id ?? "")) return `${id} left at y ${top + 1 - g} by an earlier try`;
+    return g < 2 ? `${id} in the way at y ${top + 1 - g}` : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
   // The walker stops within 0.6 of a block's centre, which can put the feet's block one off while the player still
@@ -811,18 +813,52 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const dirs = [...DIRS4].sort(([ax, az], [bx, bz]) =>
       Math.hypot(c.block.x + ax * 4 - me.x, c.block.z + az * 4 - me.z) - Math.hypot(c.block.x + bx * 4 - me.x, c.block.z + bz * 4 - me.z));
     let plan: { dx: number; dz: number; near: Pos; nearGround: number; far: Pos; farGround: number } | undefined;
+    const dirName = (dx: number, dz: number) => (dx > 0 ? "east" : dx < 0 ? "west" : dz > 0 ? "south" : "north");
     for (const [dx, dz] of dirs) {
       const probe = await rt.body.blocks(Array.from({ length: 8 }, (_, k) => ({ x: c.block.x + dx * (k + 1), y: cy - 3, z: c.block.z + dz * (k + 1) })));
       const r = probe.findIndex((b) => b.id !== "minecraft:obsidian");
-      if (r < 0) continue;
+      if (r < 0) {
+        ctx.log(`no line ${dirName(dx, dz)} from the pillar of ${fmtPos(c)}: obsidian for 8 blocks out`);
+        continue;
+      }
       const d = Math.max(r + 1, 3);
-      const near = { x: c.block.x + dx * d, y: cy, z: c.block.z + dz * d };
-      const far = { x: c.block.x + dx * Math.max(SHOOT_FROM, d + 3), y: cy, z: c.block.z + dz * Math.max(SHOOT_FROM, d + 3) };
-      const nearGround = await groundUnder(near.x, near.z, cy);
-      const farGround = await groundUnder(far.x, far.z, cy);
-      if (nearGround === undefined || farGround === undefined) continue;
-      plan = { dx, dz, near, nearGround, far, farGround };
-      break;
+      // The straight line first, then one or two further out and a block to either side: the columns and the bridge an
+      // earlier try left stand on the straight line (E2 2027-01-01 06:16-06:18: "no line out from the pillar of
+      // -12 80 -39" in a second, two jobs in a row, after four earlier jobs at that cage). The hole spans the line and
+      // a block to either side, so a column a block aside still reaches it and an arrow from there goes through it.
+      const [qx, qz] = [dz, dx];
+      let why = "";
+      for (const out of [0, 1, 2]) {
+        if (out > 0 && d + out > 5) break; // the near column stays within reach of the hole (2 out)
+        for (const side of [0, 1, -1]) {
+          const at = (k: number) => ({ x: c.block.x + dx * k + qx * side, y: cy, z: c.block.z + dz * k + qz * side });
+          const near = at(d + out);
+          const nearGround = await groundUnder(near.x, near.z, cy);
+          if (typeof nearGround === "string") {
+            why ||= `the near column ${near.x} ${near.z}: ${nearGround}`;
+            continue;
+          }
+          for (const farOut of [0, 1, 2]) {
+            const far = at(Math.max(SHOOT_FROM, d + out + 3) + farOut);
+            const farGround = await groundUnder(far.x, far.z, cy);
+            if (typeof farGround === "string") {
+              why ||= `the far column ${far.x} ${far.z}: ${farGround}`;
+              continue;
+            }
+            plan = { dx, dz, near, nearGround, far, farGround };
+            break;
+          }
+          if (plan) break;
+        }
+        if (plan) break;
+      }
+      if (plan) {
+        const farAt = Math.max(SHOOT_FROM, d + 3);
+        const moved = plan.near.x !== c.block.x + dx * d || plan.near.z !== c.block.z + dz * d || plan.far.x !== c.block.x + dx * farAt || plan.far.z !== c.block.z + dz * farAt;
+        if (moved) ctx.log(`the line ${dirName(dx, dz)} from the pillar of ${fmtPos(c)} goes by ${plan.near.x} ${plan.near.z} and ${plan.far.x} ${plan.far.z} (the straight one: ${why})`);
+        break;
+      }
+      ctx.log(`no line ${dirName(dx, dz)} from the pillar of ${fmtPos(c)}: ${why}`);
     }
     if (!plan) {
       ctx.log(`no line out from the pillar of ${fmtPos(c)} with ground under both columns`);
