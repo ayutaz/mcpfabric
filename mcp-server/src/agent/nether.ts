@@ -604,6 +604,9 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     while (Date.now() < end && (await rt.body.navStatus().catch(() => ({ active: false }))).active) await new Promise((r) => setTimeout(r, 200));
   };
 
+  const lowStop = (low: { health: number; at: Pos }): JobFailure =>
+    new JobFailure(`stopped for safety: health ${low.health.toFixed(0)} (limit ${minHealth}), hurt on the way at ${fmtPos(low.at)} — retreat, eat or heal first, then run it again (it goes on from here)`);
+
   /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
   const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
@@ -611,14 +614,23 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     // Away from blazes travel walks on whatever the health (it would stop among them otherwise). Hurt and no farther
     // from them: given up, not stood under their fire (E1 12-30 14:48: a step away blocked by a drop, 20 to 4.8).
     let hurt: { health: number; at: Pos } | undefined;
-    let watching = !!awayFrom;
+    // The forest search, not walking away from blazes: hurt to minHealth or under on the step, it stops there (FX4
+    // 12-31: hit by zombified piglins on the walk, 17.9 to dead in 30 s, and the walk went on).
+    let low: { health: number; at: Pos } | undefined;
+    const stopLow = !fortress && !awayFrom;
+    let watching = !!awayFrom || stopLow;
     const watch = (async () => {
       const gap0 = awayFrom ? horizontalDistance(before, awayFrom) : 0;
       while (watching) {
         await new Promise((r) => setTimeout(r, 1000));
         if (!watching) break;
         const s = await rt.body.self().catch(() => undefined);
-        if (s && s.health < AWAY_HURT && s.health < before.health - 2 && horizontalDistance(s, awayFrom!) < gap0 + 4) {
+        if (s && stopLow && s.health <= minHealth && s.health < before.health) {
+          low = { health: s.health, at: feetOf(s) };
+          box.cut();
+          break;
+        }
+        if (s && awayFrom && s.health < AWAY_HURT && s.health < before.health - 2 && horizontalDistance(s, awayFrom!) < gap0 + 4) {
           hurt = { health: s.health, at: feetOf(s) };
           box.cut();
           break;
@@ -631,8 +643,13 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const at = { x: to.x, y: Math.max(LEVEL_MIN, Math.min(LEVEL_MAX, Math.floor(before.y))), z: to.z };
       await travel(rt, box.sub, at, { reach: 4, minHealth, ...(awayFrom ? { awayFrom } : {}) });
       walked += Math.round(horizontalDistance(before, await rt.body.self()));
+      if (low) throw lowStop(low);
       return true;
     } catch (err) {
+      if (low && !ctx.signal.aborted) {
+        await rt.body.navStop().catch(() => undefined);
+        throw err instanceof JobFailure && err.message.startsWith("stopped for safety") ? err : lowStop(low);
+      }
       if (err instanceof JobCancelled && hurt && !ctx.signal.aborted) {
         await rt.body.navStop().catch(() => undefined);
         throw new JobFailure(`stopped: health ${hurt.health.toFixed(0)} under blaze fire with no way away from them at ${fmtPos(hurt.at)} — blaze_stand right here walls you in (eat inside it), or go back the way you came; then go round them, ${AVOID_R} blocks or more off`);

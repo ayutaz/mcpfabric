@@ -1873,6 +1873,29 @@ test("find_warped_forest does not give up at once on ways an earlier run found b
   }
 });
 
+test("find_warped_forest stops where it is hurt to minHealth on a step, not at the end of the walk", async () => {
+  // FX4 12-31 20:56: zombified piglins hit the player on the walk, 17.9 to dead in 30 s, and the step went on.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    world.navPolls = 1_000_000;
+    const hit = setInterval(() => {
+      if (world.navState === "moving" && world.player.health > 3) world.player.health -= 1;
+    }, 250);
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: 30, minHealth: 10 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(hit);
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "failed", j.log.join("\n"));
+    assert.match(String(j.result), /stopped for safety: health \d+ \(limit 10\), hurt on the way/, j.log.join("\n"));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();
