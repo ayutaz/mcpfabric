@@ -123,10 +123,11 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
   while (kinds.length < Math.min(stations, carried())) kinds.push(FURNACE);
   if (kinds.length === 0) throw new JobFailure("no smoker or furnace to cook in, and none could be made (8 cobblestone a furnace)");
 
-  // Set them down beside the player (staying on this spot: no wall broken, no walk).
+  // Set them down beside the player; in a tunnel or a staircase into its walls (A2 12-31: one cell free in a 1-wide
+  // staircase, the second smoker found none "not walking off for one", and 20 mutton stayed raw).
   const placed: { at: Pos; kind: string }[] = [];
   try {
-    for (const kind of kinds) placed.push({ at: await placeNextToPlayer(rt, ctx, kind, false, true), kind });
+    for (const kind of kinds) placed.push({ at: await placeNextToPlayer(rt, ctx, kind), kind });
   } catch (err) {
     if (!(err instanceof JobFailure) || placed.length === 0) {
       await takeBack(rt, ctx, placed);
