@@ -1120,7 +1120,10 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       guess = undefined;
     }
     const me = await rt.body.self();
-    if (!guess || Date.now() - guess.at > 3_600_000 || horizontalDistance(guess, me) > GUESS_CAGE_R || Math.abs(guess.y - me.y) > 8) return undefined;
+    if (!guess || Date.now() - guess.at > 3_600_000 || horizontalDistance(guess, me) > GUESS_CAGE_R) return undefined;
+    // Its height is only where the player stood for the bearings: SH3 (12-31 practice) placed it from y 46, climbed to
+    // the blazes at y 56 and, 10 blocks off it, took it for no estimate (a pocket 4 under the cage, 2 kills in 13 min).
+    if (Math.abs(guess.y - me.y) > 8) guess = { ...guess, y: Math.floor(me.y) };
     // The estimate's height is the player's when find_fortress placed it; the blazes about it fly at the cage's (a
     // spawner puts them out within a block of its level). E1 and SB1 stood 6 to 7 blocks under the cage on its bridge.
     const ys = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[]))

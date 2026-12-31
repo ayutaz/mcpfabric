@@ -5595,3 +5595,36 @@ test("a hold's progress line and agent_brief tell the shield's wear, so a poll o
     h.rt.close();
   }
 });
+
+test("blaze_stand takes find_fortress's estimate as the cage when it was placed from well under the player's height", async () => {
+  // SB1 12-31 practice: 2 blocks from the estimate 9 39 (the cage 7 blocks up at 9 60 43) the first bearing led 16 blocks
+  // east to another spawner's side, and the pockets there stood 17 blocks off the cage for 10 minutes.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -3; x <= 40; x++) for (let z = -6; z <= 6; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    // the near cage walled in (out of sight), and another spawner 60 blocks east whose bearing comes first
+    world.set({ x: 61, y: 64, z: 0 }, "minecraft:spawner");
+    // the cage on a bridge 5 blocks over the player's floor
+    for (let x = -3; x <= 9; x++) for (let z = -3; z <= 5; z++) world.set({ x, y: 68, z }, "minecraft:nether_bricks");
+    world.set({ x: 4, y: 69, z: 1 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) world.set({ x: 4 + dx!, y: 69 + dy!, z: 1 + dz! }, "minecraft:nether_bricks");
+    rt.kv.set(await rt.world(), "nether_search.spawner_guess", { x: 3, y: 50, z: 2, at: Date.now() });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 1.5, y: 64, z: 0.5 };
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 2.5 + i, y: 69.5, z: 3.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /find_fortress placed the nearest spawner at about 3 2, 2 blocks off: it is here, out of sight; not walking off by a bearing/, log);
+    assert.doesNotMatch(log, /walking 16 blocks toward it/, log);
+    assert.match(log, /the blazes about find_fortress's estimate fly at y 69, not 64: the cage taken to be at y 69/, log);
+    assert.match(log, /the estimated spawner at 3 69 2; stand at /, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
