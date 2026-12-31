@@ -588,7 +588,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     if (total(COBBLE) >= 8) return COBBLE;
     return stacks.map((s) => s.id).sort((a, b) => total(b) - total(a))[0];
   };
-  if (!(await pillarBlock())) throw new JobFailure("needs cobblestone (or cobbled deepslate, netherrack, dirt...) to pillar up (about 50 per cage)");
+  if (!(await pillarBlock()) && ![...inv0.hotbar, ...inv0.main].some((st) => HAND_BLOCK.test(st.id))) throw new JobFailure("needs cobblestone (or cobbled deepslate, netherrack, dirt...) to pillar up (about 50 per cage)");
   const steady = async () => vitals(rt, minHealth).catch(async (err) => {
     const food = await eatBest(rt, ctx);
     if (!food) throw err;
@@ -650,7 +650,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const down = await rt.body.blocks(Array.from({ length: 64 }, (_, k) => ({ x, y: top + 1 - k, z })));
     if (down.some((b) => !b.loaded)) return undefined;
     const g = down.findIndex((b) => !b.air && (b.height ?? 1) > 0);
-    if (g >= 0 && PILLAR_BLOCK.test(down[g]!.id ?? "")) return undefined;
+    if (g >= 0 && (PILLAR_BLOCK.test(down[g]!.id ?? "") || HAND_BLOCK.test(down[g]!.id ?? ""))) return undefined;
     return g < 2 ? undefined : top + 1 - g;
   };
   const onColumn = (s: Pos, col: Pos) => Math.floor(s.x) === col.x && Math.floor(s.z) === col.z;
@@ -689,9 +689,21 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     // hand: E2 (2027-01-01 05:43) gave up on the last cage after six hops from the ground at -34 27 that each ended at
     // once, the model then rose three blocks by hand in three seconds on the same spot.
     const byHand = async (y: number, why: string): Promise<boolean> => {
-      const r = await jumpAndPlace(rt, ctx, y, (x, z) => x === col.x && z === col.z, 2000);
+      // By hand any full block of the biggest stack will do, stone and stone bricks too (the walker's pillar step takes
+      // only its throwaway blocks, from the hotbar): holdItem brings it to the hotbar from the main inventory.
+      const inv = await rt.body.inventory();
+      const stacks = [...inv.hotbar, ...inv.main].filter((b) => PILLAR_BLOCK.test(b.id) || HAND_BLOCK.test(b.id));
+      const total = (id: string) => stacks.filter((b) => b.id === id).reduce((n, b) => n + b.count, 0);
+      const block = stacks.map((b) => b.id).sort((a, b) => total(b) - total(a))[0];
+      if (!block) {
+        ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}), and no block to put under the feet by hand`);
+        return false;
+      }
+      await holdItem(rt, block);
+      if (jumps === 0) ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}): jumping and putting ${block.replace(/^minecraft:/, "")} under the feet`);
+      const r = await jumpAndPlace(rt, ctx, y, (x, z) => x === col.x && z === col.z, 2000, block);
       if (r === true) {
-        if (jumps++ === 0) ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}): jumping and putting blocks under the feet`);
+        jumps++;
         return true;
       }
       ctx.log(`could not put a block under the feet at ${col.x} ${y} ${col.z} by hand either: ${r}`);
@@ -706,6 +718,8 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       ctx.progress(`${what}: pillaring at ${col.x} ${col.z}, y ${y} of ${top}`);
       const block = await pillarBlock();
       if (!block) {
+        // None the walker can pillar with: by hand with stone or stone bricks, if any.
+        if (standsOn(s, col) && (await byHand(y, "no pillar blocks for the walker"))) continue;
         ctx.log("out of pillar blocks");
         break;
       }
@@ -754,7 +768,7 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       const own = { x: Math.floor(s.x), y: y - 1, z: Math.floor(s.z) };
       const cells = [own, { x: col.x, y: y - 1, z: col.z }];
       const bs = await rt.body.blocks(cells, { tool: true });
-      if (bs[0]!.air === false && !PILLAR_BLOCK.test(bs[0]!.id ?? "")) break;
+      if (bs[0]!.air === false && !PILLAR_BLOCK.test(bs[0]!.id ?? "") && !HAND_BLOCK.test(bs[0]!.id ?? "")) break;
       for (const [k, cell] of cells.entries()) {
         const b = bs[k]!;
         if (b.air !== false || (b.hardness ?? 0) < 0) continue;
@@ -945,6 +959,11 @@ const CAGE_DRAGON_FAR = 40;
 const CAGE_FOUNTAIN_R = 8;
 /** And waits for that at most this long before it climbs anyway. */
 const CAGE_DRAGON_WAIT_MS = 45_000;
+/**
+ * Blocks break_cages also puts under the feet by hand (not the walker's pillar step: it takes only PILLAR_BLOCK). No
+ * end stone: a column of it left by an earlier try would pass for the island's ground.
+ */
+const HAND_BLOCK = /^minecraft:(stone|smooth_stone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|mossy_cobblestone|deepslate|end_stone_bricks|sandstone|polished_(andesite|diorite|granite))$/;
 /** kv: the tries at each cage (by its block), kept across break_cages jobs. */
 const CAGE_TRIES_KEY = "end.cage_tries";
 /** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */

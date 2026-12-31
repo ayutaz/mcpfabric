@@ -707,8 +707,9 @@ async function riseOneBlock(rt: AgentRuntime, ctx: JobContext): Promise<boolean>
  * or from 1.0), in the column under the body `supported` holds up, nearest the platform's middle; again when the
  * server takes it back. True when the player stands a block over `fy`, else what happened.
  */
-export async function jumpAndPlace(rt: AgentRuntime, ctx: JobContext, fy: number, supported: (x: number, z: number) => boolean, budgetMs: number): Promise<true | string> {
-  const block = await pillarInHand(rt);
+export async function jumpAndPlace(rt: AgentRuntime, ctx: JobContext, fy: number, supported: (x: number, z: number) => boolean, budgetMs: number, held?: string): Promise<true | string> {
+  // `held`: a block the caller has put in the main hand itself (break_cages: stone or stone bricks too).
+  const block = held ?? (await pillarInHand(rt));
   if (!block) return "no pillar blocks";
   const slot = (await rt.body.inventory()).selectedSlot;
   await rt.body.setMovement({ forward: false, back: false, left: false, right: false, jump: true }).catch(() => undefined);
