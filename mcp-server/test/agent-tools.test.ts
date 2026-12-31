@@ -5628,3 +5628,61 @@ test("blaze_stand takes find_fortress's estimate as the cage when it was placed 
     h.rt.close();
   }
 });
+
+test("blaze_stand with no estimate takes the cage where the blazes hover and stands beside it", async () => {
+  // SH4 12-31 practice: find_fortress was stopped by the crowd before it placed an estimate; blaze_stand walked a
+  // bearing, was stopped 10 blocks off the cage and held a pocket open to the blazes that used up two shields.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.lineOfSight = true;
+    for (let x = -16; x <= 62; x++) for (let z = -6; z <= 6; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    world.set({ x: 60, y: 64, z: 0 }, "minecraft:spawner"); // another spawner east, out of sight: the only bearing
+    for (let x = -14; x <= -2; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 67, z }, "minecraft:nether_bricks"); // the bridge
+    // the near cage on it, walled in (out of sight): its bearing west, toward the blazes
+    world.set({ x: -8, y: 68, z: 0 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: -8 + dx!, y: 68 + dy!, z: dz! }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    world.player = { ...world.player, x: 1.5, y: 64, z: 0.5 };
+    for (const [i, [x, z]] of [[-9, 0], [-8, 2], [-7, -1], [-8, -2]].entries()) world.mobs.push({ uuid: `hv${i}`, type: "minecraft:blaze", x: x! + 0.5, y: 69.5, z: z! + 0.5, health: 200 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /no estimate from find_fortress: 4 blazes hover round -8 69 0, the cage taken to be at -8 68 0/, log);
+    assert.match(log, /blocks from the cage the blazes hover over at -8 68 0: a stand beside it/, log);
+    assert.match(log, /the estimated spawner at -8 68 0; stand at /, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a blaze_stand pocket shot into with nothing coming to the sword is shut and left for a stand elsewhere", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:diamond_sword", 1, 0).give("minecraft:shield", 1, 7);
+    world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 0, maxDamage: 336 });
+    world.mobs.push({ uuid: "far", type: "minecraft:blaze", x: 8.5, y: 66, z: 8.5, health: 200 });
+    // fireballs on the shield: 2 a second
+    const shots = setInterval(() => {
+      const s = world.slots.get(40);
+      if (s) world.slots.set(40, { ...s, damage: Math.min(335, (s.damage ?? 0) + 8) });
+    }, 1000);
+    try {
+      const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 40, pocketWaitSeconds: 30, fireLimit: { windowS: 6, blocked: 6, kills: 1 } }));
+      for (let i = 0; i < 900 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      const j = rt.jobs.get(job.id)!;
+      const log = j.log.join("\n");
+      assert.match(log, /the pocket at -?\d+ \d+ -?\d+ is under fire \(\d+ fireballs taken and 0 killed in 6s\)(: shut it)?; a stand elsewhere \(2\/3\)/, log);
+    } finally {
+      clearInterval(shots);
+    }
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

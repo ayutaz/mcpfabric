@@ -3127,6 +3127,13 @@ export interface FightOptions {
   onLow?: () => Promise<boolean>;
   lowAt?: number;
   /**
+   * With `hold`: fireballs taken (on the shield, or a fall in health with none) and kills, kept across the holds of
+   * one stand; with `fireLimit`, the hold ends "under fire" once more than `blocked` were taken and fewer than
+   * `kills` killed in the last `windowS` seconds (a pocket the blazes shoot into and do not come to).
+   */
+  fireTally?: FireTally;
+  fireLimit?: { windowS: number; blocked: number; kills: number };
+  /**
    * With `hold`: a mob of this kind within THREAT_REACH blocks that `types` leaves out calls `onThreat` (blaze_stand
    * shuts its opening until it goes). Not called again within 5 s.
    */
@@ -3377,6 +3384,12 @@ export async function shieldToOffhand(rt: AgentRuntime, ctx: JobContext): Promis
   return !!carried;
 }
 
+/** Fireballs taken and kills over the holds of one blaze stand (FightOptions.fireTally). */
+export interface FireTally {
+  start: number;
+  events: { t: number; blocked: number; kill: number }[];
+}
+
 /** How often a hold looks whether its shield broke (ms). */
 const SHIELD_CHECK_MS = 2000;
 
@@ -3390,7 +3403,11 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let shieldAt = Date.now();
   // The shield's wear on the progress line, which every job_status shows (the log's first lines scroll away: SH2
   // 12-31 practice polled 52 s in and never saw its "shield 20/336 left").
-  let wearShown = shieldShort(await shieldWear(rt).catch(() => ({ held: false, spares: 0 }) as ShieldWear));
+  const wear0 = await shieldWear(rt).catch(() => ({ held: false, spares: 0 }) as ShieldWear);
+  let wearShown = shieldShort(wear0);
+  let wearLeft = wear0.left;
+  let hpAt = (await rt.body.self()).health;
+  const tally = opts.fireTally;
   let untilAt = 0;
   let shieldBroke = 0;
   let shieldSaid = false;
@@ -3455,6 +3472,16 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       shieldAt = Date.now();
       const w = await shieldWear(rt);
       wearShown = shieldShort(w);
+      if (tally) {
+        // points off the shield (4 a fireball on easy), the whole of what was left when it broke; with no shield, a
+        // fall of 3 or more in health since the last look
+        const hp = (await rt.body.self()).health;
+        const off = w.held && wearLeft !== undefined && w.left !== undefined && w.left < wearLeft ? wearLeft - w.left : !w.held && shield && wearLeft ? wearLeft : 0;
+        const hits = off > 0 ? Math.max(1, Math.round(off / 4)) : !w.held && hp <= hpAt - 3 ? 1 : 0;
+        if (hits) tally.events.push({ t: Date.now(), blocked: hits, kill: 0 });
+        hpAt = hp;
+      }
+      wearLeft = w.left;
       if (!w.held && shield) {
         await lower();
         shield = w.spares > 0 && (await shieldToOffhand(rt, ctx).catch(() => false));
@@ -3534,7 +3561,23 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         continue;
       }
       struck.delete(uuid);
-      if (Date.now() - s.at < 3000 && (s.hp === undefined || s.hp <= KILL_HP)) kills++;
+      if (Date.now() - s.at < 3000 && (s.hp === undefined || s.hp <= KILL_HP)) {
+        kills++;
+        tally?.events.push({ t: Date.now(), blocked: 0, kill: 1 });
+      }
+    }
+    // Shot at and nothing coming to the sword: SH4 (12-31 practice) held a pocket 10 blocks off the cage, open toward
+    // the blazes, and used up two shields in 9 minutes (about 85 fireballs) for few kills, then burned.
+    if (tally && opts.fireLimit && Date.now() - tally.start >= opts.fireLimit.windowS * 1000) {
+      const since = Date.now() - opts.fireLimit.windowS * 1000;
+      const recent = tally.events.filter((e) => e.t >= since);
+      const taken = recent.reduce((a, e) => a + e.blocked, 0);
+      const killed = recent.reduce((a, e) => a + e.kill, 0);
+      if (taken > opts.fireLimit.blocked && killed < opts.fireLimit.kills) {
+        await lower();
+        await wearNote();
+        return summary(`under fire: ${taken} fireballs taken and ${killed} killed in ${opts.fireLimit.windowS}s`);
+      }
     }
     if (opts.onLow && self.health <= (opts.lowAt ?? minHealth) && Date.now() - lowAt > 20_000) {
       lowAt = Date.now();
