@@ -824,27 +824,52 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     let goal = first;
     for (let tries = 0; tries < 3; tries++) {
       ctx.progress(`to the warped forest at ${fmtPos(goal)}`);
-      const box = timeBoxed(ctx, 2 * STEP_MS);
-      try {
-        await travel(rt, box.sub, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
-        box.done();
-      } catch (err) {
-        box.done();
-        if (err instanceof JobCancelled && box.timedOut()) {
-          await rt.body.navStop().catch(() => undefined);
-          err = new JobFailure(`the walk took over ${(2 * STEP_MS) / 1000} s`);
+      // A forest seen far off is walked to in steps at the search's height (y 45-85), not by one travel that follows the
+      // map's ground: FY3 12-31 saw one 120 blocks off over a lava valley, and that travel went down to y 36 and into
+      // the lava sea. Within a step, one travel to it.
+      const far = horizontalDistance(await rt.body.self(), goal) > STEP;
+      let inSteps = far;
+      if (far) ctx.log(`the forest at ${fmtPos(goal)} is ${Math.round(horizontalDistance(await rt.body.self(), goal))} blocks off: there in steps at the search's height`);
+      else {
+        const box = timeBoxed(ctx, 2 * STEP_MS);
+        try {
+          await travel(rt, box.sub, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth, surface: true });
+          box.done();
+        } catch (err) {
+          box.done();
+          if (err instanceof JobCancelled && box.timedOut()) {
+            await rt.body.navStop().catch(() => undefined);
+            err = new JobFailure(`the walk took over ${(2 * STEP_MS) / 1000} s`);
+          }
+          if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
+          ctx.log(`no walk to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}; on in steps, digging where it must`);
+          inSteps = true;
         }
-        if (!(err instanceof JobFailure) || err.message.startsWith("stopped")) throw err;
-        ctx.log(`no walk to the forest at ${fmtPos(goal)}: ${err.message.slice(0, 100)}; on in steps, digging where it must`);
+      }
+      if (inSteps) {
         // As on the search: steps of STEP blocks, a straight tunnel where travel finds no way (P2 12-29: "no path"
         // 47 blocks short of the forest it had seen, and the job gave up there).
-        for (let k = 0; k < 8; k++) {
+        for (let k = 0; k < 12; k++) {
+          await keepLevel();
           const from = await rt.body.self();
           const d = horizontalDistance(from, goal);
           if (d <= 6) break;
           const f = Math.min(1, STEP / d);
           const to = { x: Math.floor(from.x + (goal.x - from.x) * f), y: goal.y + 1, z: Math.floor(from.z + (goal.z - from.z) * f) };
           if (!(await stepToward(to))) break;
+        }
+        // The last bit down onto the forest's ground (it may lie under the search's height), once near it.
+        const near = await rt.body.self();
+        if (horizontalDistance(near, goal) <= STEP && horizontalDistance(near, goal) > 6) {
+          const box = timeBoxed(ctx, STEP_MS);
+          try {
+            await travel(rt, box.sub, { ...goal, y: goal.y + 1 }, { reach: 4, minHealth });
+          } catch (err) {
+            if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+            await rt.body.navStop().catch(() => undefined);
+          } finally {
+            box.done();
+          }
         }
       }
       const me = await rt.body.self();

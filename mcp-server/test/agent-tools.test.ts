@@ -1896,6 +1896,30 @@ test("find_warped_forest stops where it is hurt to minHealth on a step, not at t
   }
 });
 
+test("find_warped_forest walks to a forest seen far off in steps at its height, not by one travel to it", async () => {
+  // FY3 12-31 21:28: a forest seen 120 blocks off over a lava valley; the one travel there followed the map's ground
+  // down to y 36 and the player died in the lava sea.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    for (let x = 70; x <= 80; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:warped_nylium");
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = seen.join("\n");
+    assert.match(log, /the forest at 7\d 63 -?\d is 7\d blocks off: there in steps at the search's height/, log);
+    const first = world.paths[0] as { x: number; y: number; z: number };
+    assert.ok(first.x < 50, `the first walk went straight to ${first.x} ${first.y} ${first.z}`);
+    assert.match(String(j.result), /in the warped forest, on warped nylium at/, `${String(j.result)}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();
