@@ -2336,7 +2336,7 @@ function armorRank(id: string, slot: string): number {
   return ["leather", "golden", "chainmail", "iron", "diamond", "netherite"].findIndex((m) => id.includes(m));
 }
 
-function totalItems(counts: Record<string, number>): number {
+export function totalItems(counts: Record<string, number>): number {
   return Object.values(counts).reduce((a, b) => a + b, 0);
 }
 
@@ -2481,7 +2481,7 @@ export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
 const TOOL_ITEM = /_(pickaxe|sword|axe|shovel|hoe)$|^minecraft:(bow|crossbow|shield|trident|mace|flint_and_steel|water_bucket)$/;
 
 /** Place a block from the inventory on free ground next to the player. */
-async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false, stay = false): Promise<Pos> {
+export async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string, ashore = false, stay = false): Promise<Pos> {
   const self = await rt.body.self();
   const fx = Math.floor(self.x);
   const fy = Math.floor(self.y);
@@ -3164,6 +3164,15 @@ const FIRE = /^minecraft:(soul_)?fire$/;
 
 /** How far one `seek` leg walks before looking around again. */
 const SEEK_LEG = 64;
+/**
+ * How far a seeking hunt looks for its animals before a blind leg (blocks). Within the 64 that the Nether jobs take
+ * entities from without a line of sight (team-lead 12-30: taken as what a player would hear or see from a rise).
+ */
+const SEEK_SIGHT = 48;
+/** Of those, only ones about level with the player: not a cave's or a cliff's. */
+const SEEK_SIGHT_DY = 12;
+/** Most walks to animals in sight in one hunt (each walk is followed by the fight within the radius). */
+const SEEK_SIGHT_WALKS = 24;
 /** Animals a hunt looks for on the surface. */
 const ANIMAL = /^minecraft:(cow|pig|sheep|chicken|rabbit|mooshroom|goat)$/;
 /** Raid mobs: they come in groups and pillagers shoot from range (death 59 and 62 of R2 on 12-13/12-14). */
@@ -3719,6 +3728,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let lastHit = 0;
   let lastPath = 0;
   let quietSince = 0;
+  /** Walks to animals seen beyond the radius, and how often each one was walked to (one that keeps out of reach is let be). */
+  let sightWalks = 0;
+  const walkedTo = new Map<string, number>();
   const summary = (why: string) =>
     `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
   let cornered = false;
@@ -3823,6 +3835,30 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
             continue;
           }
           legs = Math.max(opts.seek ?? 0, FISH_LEGS);
+        }
+        // Animals in sight beyond the radius: walk to the nearest before any blind leg. A hunt looked only within its
+        // radius (12) at the end of each 64-block leg and walked past herds in plain view: E1 (12-30) took 30 minutes
+        // and three wide searches east, west and south for 12 wool, D1 on the same seed 6 minutes by heading north.
+        if (Date.now() - quietSince > 1500 && types && !fishOnly && (opts.seek ?? 0) > 0 && sightWalks < SEEK_SIGHT_WALKS) {
+          const here = await rt.body.self();
+          const seen = (await rt.body.entities(SEEK_SIGHT, ["passive"]).catch(() => [] as NearbyEntity[]))
+            .filter((e) => types!.includes(e.type) && ANIMAL.test(e.type) && e.distance > radius && Math.abs(e.y - here.y) <= SEEK_SIGHT_DY && (walkedTo.get(e.uuid) ?? 0) < 2)
+            .sort((a, b) => a.distance - b.distance);
+          const near = seen[0];
+          if (near) {
+            sightWalks++;
+            walkedTo.set(near.uuid, (walkedTo.get(near.uuid) ?? 0) + 1);
+            const to = { x: Math.round(near.x), y: Math.round(near.y), z: Math.round(near.z) };
+            ctx.progress(`no ${types.map(shortId).join("/")} within ${radius}: ${seen.length} in sight, walking to the ${shortId(near.type)} at ${fmtPos(to)} (${fmtDistance(near.distance)})`);
+            try {
+              await travel(rt, ctx, to, { reach: Math.max(2, Math.min(6, radius - 2)), allowSwim: false, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            } catch (err) {
+              if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+              ctx.log(`walk to the ${shortId(near.type)} at ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+            }
+            quietSince = 0;
+            continue;
+          }
         }
         if (Date.now() - quietSince > 1500 && types && !fishOnly && legs < (opts.seek ?? 0)) {
           legs++;

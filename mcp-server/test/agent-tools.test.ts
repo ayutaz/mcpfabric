@@ -4670,6 +4670,29 @@ test("a hunt's search legs do not swim", async () => {
   }
 });
 
+test("a seeking hunt walks to the animals it sees beyond its radius before any blind leg", async () => {
+  const h = setup(new FakeWorld({ radius: 200 }));
+  try {
+    const { world, rt, tool } = h;
+    world.give("minecraft:stone_sword", 1, 0);
+    // E1 12-30: legs looked only within 12 at their ends and walked past herds in sight; the first leg goes away from them
+    rt.kv.set(await rt.world(), "fight.seekHeading", 180);
+    world.mobs.push({ uuid: "w1", type: "minecraft:sheep", kind: "passive", x: 36.5, y: 64, z: 4.5, health: 8, drop: "minecraft:white_wool" });
+    world.mobs.push({ uuid: "w2", type: "minecraft:sheep", kind: "passive", x: 40.5, y: 64, z: 8.5, health: 8, drop: "minecraft:white_wool" });
+    // one deep below (a cave's): not walked to
+    world.mobs.push({ uuid: "c1", type: "minecraft:sheep", kind: "passive", x: -30.5, y: 30, z: 0.5, health: 8 });
+    const out = await tool("fight", { types: ["sheep"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    assert.match(out, /\[done\]/);
+    assert.ok(world.calls.includes("attack:w1") && world.calls.includes("attack:w2"), `went over and hit both: ${out}`);
+    assert.ok(!world.calls.includes("attack:c1"), "left the one in the cave");
+    assert.match(out, /2 targets killed or gone/);
+    assert.ok((world.paths[0] as { x: number }).x > 20, `the first walk went to the sheep, not off the other way: ${JSON.stringify(world.paths.slice(0, 3))}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a hunt for animals stops when pillagers are about", async () => {
   const h = setup();
   try {
