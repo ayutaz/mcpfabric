@@ -723,7 +723,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(again, /going on to the chunk corner 192 64 \(from the last find_stronghold\), no first throws/, again);
     await tool("job_cancel", {});
   },
-  find_fortress: async ({ world, tool }) => {
+  find_fortress: async ({ world, tool, rt }) => {
     assert.match(await tool("find_fortress", { waitSeconds: 30 }), /\[failed\][\s\S]*not in the Nether/);
     world.player.dimension = "minecraft:the_nether";
     // Nothing in the rendered chunks from the portal: a spawner 300 blocks east, past the bearings' reach (160 here).
@@ -750,6 +750,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /2 spawners' bearings from 0 64 0/, out);
     assert.match(out, /the nearest spawner is at about ([5-9]\d) ([3-7]\d)/, out);
     assert.match(out, /\[done\][\s\S]*a spawner in sight at 70 66 50/, out);
+    // the cage seen is kept for blaze_stand, whose pocket walls may hide it
+    assert.deepEqual(
+      (({ x, y, z }) => ({ x, y, z }))(rt.kv.get<{ x: number; y: number; z: number }>(await rt.world(), "blaze_spawner")!),
+      { x: 70, y: 66, z: 50 },
+    );
     // Under a crowd of blazes (their spawner's room above the floor): it climbs to their height and hands over.
     Object.assign(world.player, { x: 0.5, y: 64, z: 0.5 });
     for (const [i, x] of [2, 4, 6].entries()) world.mobs.push({ uuid: `fb${i}`, type: "minecraft:blaze", x: x + 0.5, y: 70, z: 3.5, health: 20 });

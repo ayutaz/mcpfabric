@@ -750,7 +750,15 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     const me = await rt.body.self();
     const scan = await rt.body.scan({ radius: 3, find: ["minecraft:spawner"], findLimit: 8 }).catch(() => undefined);
     const f = (scan?.found ?? []).filter((b) => /spawner$/.test(b.id)).sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me))[0];
-    return f && horizontalDistance(f, me) <= 48 ? { x: f.x, y: f.y, z: f.z } : undefined;
+    if (!f || horizontalDistance(f, me) > 48) return undefined;
+    // blaze_stand goes by the cage it is told of first: from a pocket its walls hide it (SA1 12-31 held 2 blocks
+    // off this one as "no spawner in sight", then built the next stand by the older estimate 4 blocks away)
+    try {
+      rt.kv.set(world, SPAWNER_KEY, { x: f.x, y: f.y, z: f.z, at: Date.now() });
+    } catch {
+      // no memory database
+    }
+    return { x: f.x, y: f.y, z: f.z };
   };
 
   /**
