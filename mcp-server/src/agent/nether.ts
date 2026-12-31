@@ -1009,7 +1009,9 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   const forestWalk = async (st: SearchState): Promise<string> => {
     st.trail ??= [];
     st.bad ??= [];
-    st.blocked ??= [];
+    // Ways blocked are this run's own: kept from an earlier run they had the next one give up at once, every way
+    // blocked with 0 blocks walked (FX1 12-31 13:37-13:56: seven runs in a row, 20 minutes).
+    st.blocked = [];
     st.heading ??= st.first * 2;
     /** The last spot stood on outside a bad biome (a walk out of one leans back toward it). */
     let outside: Pos | undefined;
@@ -1087,7 +1089,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
-          if (++boxed > 2) {
+          if (++boxed > 3) {
             save();
             throw new JobFailure(`no way on from ${fmtPos(from)}: every way is blocked or more than ${maxDistance} blocks from where the search started (${fmtPos(st.origin)}): ${tally()}.${endermenNote()} Fight endermen where you saw them, or travel_to another part of the Nether and run find_warped_forest again.`);
           }

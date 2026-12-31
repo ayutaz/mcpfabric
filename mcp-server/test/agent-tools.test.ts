@@ -1850,6 +1850,29 @@ test("find_warped_forest goes back first to where endermen were seen by surround
   }
 });
 
+test("find_warped_forest does not give up at once on ways an earlier run found blocked", async () => {
+  // FX1 12-31 13:37-13:56: the blocked ways were saved with the search, and seven runs in a row ended in 0 blocks with
+  // "no way on from 123 47 -6: every way is blocked".
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    const here = { x: 0, y: 64, z: 0 };
+    rt.kv.set(await rt.world(), "nether_search.warped_forest", { origin: here, first: 0, leg: 0, last: here, heading: 0, trail: [here], blocked: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ x: 0, z: 0, h: k })) });
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, ctx, { target: "warped_forest", maxSeconds: 3 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.doesNotMatch(String(j.result), /no way on/, log);
+    assert.match(log, /heading east, away from where it has looked/, log);
+    assert.ok(world.player.x > 8, `walked: ${world.player.x}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();
