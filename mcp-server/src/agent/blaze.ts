@@ -1025,23 +1025,37 @@ const END_HEAL_S = 45;
  * one each fireball lands and sets the player alight (E1 12-30: the kit's shield broke at 11:33 and 7 of the 9 blaze
  * and fire deaths came after). Says what is left.
  */
+/** A shield is made only with no blaze this close and at least this health: crafting stands still in the open. */
+const SHIELD_CRAFT_CLEAR = 24;
+const SHIELD_CRAFT_HEALTH = 14;
+/** Points left on the held shield under which a spare is made while it is safe (about 5 fireballs on easy). */
+const SHIELD_SPARE_AT = 20;
 async function shieldReady(rt: AgentRuntime, ctx: JobContext): Promise<string> {
   let w = await shieldWear(rt);
   if (!w.held && w.spares) {
     await shieldToOffhand(rt, ctx).catch(() => false);
     w = await shieldWear(rt);
   }
-  if (!w.held) {
+  const worn = w.held && !w.spares && (w.left ?? Infinity) <= SHIELD_SPARE_AT;
+  if (!w.held || worn) {
     const n = await rt.body.itemCounts().catch(() => ({}) as Record<string, number>);
     const sum = (re: RegExp) => Object.entries(n).filter(([id]) => re.test(id)).reduce((a, [, c]) => a + c, 0);
     if ((n["minecraft:iron_ingot"] ?? 0) >= 1 && (sum(/_planks$/) >= 6 || sum(/_(log|stem)$/) >= 2)) {
-      try {
-        ctx.log(await craft(rt, ctx, { item: "minecraft:shield", count: 1 }));
-        await shieldToOffhand(rt, ctx).catch(() => false);
-        w = await shieldWear(rt);
-      } catch (err) {
-        if (!(err instanceof JobFailure)) throw err;
-        ctx.log(`no shield made: ${err.message.slice(0, 100)}`);
+      // Not under their fire: SH1 (12-31 practice) began one at health 12 with blazes overhead, went from 12 to 8
+      // over the planks and the table, and burned to death after the model cancelled it.
+      const me = await rt.body.self();
+      const blazes = (await rt.body.entities(SHIELD_CRAFT_CLEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).length;
+      if (blazes || me.health < SHIELD_CRAFT_HEALTH) {
+        ctx.log(`${w.held ? "the shield nearly worn out" : "no shield"}, but ${blazes ? `${blazes} blaze${blazes === 1 ? "" : "s"} within ${SHIELD_CRAFT_CLEAR} blocks` : `health ${me.health.toFixed(0)}`}: not crafting one here; craft_item shield once out of their fire`);
+      } else {
+        try {
+          ctx.log(await craft(rt, ctx, { item: "minecraft:shield", count: 1 }));
+          if (!w.held) await shieldToOffhand(rt, ctx).catch(() => false);
+          w = await shieldWear(rt);
+        } catch (err) {
+          if (!(err instanceof JobFailure)) throw err;
+          ctx.log(`no shield made: ${err.message.slice(0, 100)}`);
+        }
       }
     }
   }

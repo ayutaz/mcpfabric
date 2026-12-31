@@ -5540,3 +5540,58 @@ test("blaze_stand with no estimate follows the spawner bearing toward the blazes
     h.rt.close();
   }
 });
+
+test("blaze_stand makes a shield only out of the blazes' fire, and a spare while the held one is nearly worn out", async () => {
+  // SH1 12-31 practice: a new blaze_stand began crafting at health 12 with blazes overhead, went to 8 over the planks
+  // and the table, and the player burned to death after the model cancelled it.
+  const shieldRecipe = { ref: "t:shield", known: true, type: "crafting", result: { id: "minecraft:shield", count: 1 }, ingredients: [["minecraft:oak_planks"], ["minecraft:iron_ingot"], ["minecraft:oak_planks"], ["minecraft:oak_planks"], ["minecraft:oak_planks"], ["minecraft:oak_planks"], ["minecraft:oak_planks"]], width: 3, height: 3 };
+  const run = async (blaze: boolean, worn: boolean) => {
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_nether";
+      world.recipes.push(shieldRecipe as never);
+      world.give("minecraft:iron_ingot", 1, 4).give("minecraft:oak_log", 8, 5).give("minecraft:diamond_sword", 1, 0).give("minecraft:netherrack", 32, 2);
+      if (worn) world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 320, maxDamage: 336 });
+      if (blaze) world.mobs.push({ uuid: "bz", type: "minecraft:blaze", x: 8.5, y: 66, z: 0.5, health: 200 });
+      const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 3 }));
+      for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      return { log: rt.jobs.get(job.id)!.log.join("\n"), shields: [...world.slots.values()].filter((s) => s.id === "minecraft:shield").length };
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
+  };
+  const near = await run(true, false);
+  assert.match(near.log, /no shield, but 1 blaze within 24 blocks: not crafting one here; craft_item shield once out of their fire/, near.log);
+  assert.equal(near.shields, 0, near.log);
+  const worn = await run(false, true);
+  assert.match(worn.log, /crafted shield/, worn.log);
+  assert.match(worn.log, /shield 16\/336 left \(about 4 more fireballs\), 1 spare/, worn.log);
+  assert.equal(worn.shields, 2, worn.log);
+});
+
+test("a hold's progress line and agent_brief tell the shield's wear, so a poll or a new session sees it", async () => {
+  // SH1 12-31 practice: the shield broke as a health stop ended the session, and the next session was not told; SH2
+  // polled 52 s in, when the log's first line with the wear had scrolled away.
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_sword", 1, 0);
+    world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 320, maxDamage: 336 });
+    world.mobs.push({ uuid: "bp", type: "minecraft:blaze", x: 0.5, y: 66, z: 10.5, health: 20 });
+    let out = await tool("fight", { radius: 16, types: ["blaze"], hold: true, maxSeconds: 6, waitSeconds: 2 });
+    if (!/progress: .*shield/.test(out)) out = await tool("job_status", { waitSeconds: 2 });
+    assert.match(out, /progress: .*· shield 16\/336 \(4 fireballs\), no spare/, out);
+    await tool("job_status", { waitSeconds: 30 });
+    assert.match(await tool("agent_brief", {}), /shield: shield 16\/336 left \(about 4 more fireballs\); no spare: make one \(1 iron ingot \+ 6 planks/);
+    world.slots.delete(40);
+    assert.match(await tool("agent_brief", {}), /shield: no shield left: fireballs land/);
+    world.slots.set(40, { id: "minecraft:shield", count: 1, damage: 10, maxDamage: 336 });
+    assert.doesNotMatch(await tool("agent_brief", {}), /shield:/);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

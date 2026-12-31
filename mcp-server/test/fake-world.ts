@@ -197,7 +197,8 @@ export class FakeWorld implements Bridge {
 
   private addItem(id: string, n: number): void {
     for (const [slot, s] of this.slots) {
-      if (s.id === id) {
+      // a shield does not stack, and nothing goes onto the off hand's
+      if (s.id === id && slot < 36 && id !== "minecraft:shield") {
         this.slots.set(slot, { id, count: s.count + n });
         return;
       }

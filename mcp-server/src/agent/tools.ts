@@ -39,7 +39,7 @@ import { castPortal } from "./portal.js";
 import { cookFood } from "./cook.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { bedLeftBehind, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
+import { bedLeftBehind, shieldNote, shieldWear, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -277,7 +277,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "agent_brief",
     title: "Agent brief (resume here)",
     description:
-      "One-call situation report for resuming work after a restart or context loss: world id, your position/vitals/inventory, the active goal path, the running job, saved script skills, what was last seen in containers within 48 blocks (a furnace left smelting), remembered places nearby, a bed left standing within 24 blocks while you carry none, basic tools you lack (pickaxe, bed) or a pickaxe nearly worn out, and a small map. Call this first in a new session.",
+      "One-call situation report for resuming work after a restart or context loss: world id, your position/vitals/inventory, the active goal path, the running job, saved script skills, what was last seen in containers within 48 blocks (a furnace left smelting), remembered places nearby, a bed left standing within 24 blocks while you carry none, basic tools you lack (pickaxe, bed) or a pickaxe nearly worn out, a shield gone or nearly worn out with no spare, and a small map. Call this first in a new session.",
     inputSchema: {},
     annotations: READ,
     run: async (rt, session) => {
@@ -297,6 +297,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         .map((s) => s.maxDamage! - (s.damage ?? 0));
       const missing = missingBasics(counts, at.dim, bed !== undefined, uses && uses.length > 0 ? Math.max(...uses) : undefined);
       if (missing) lines.push(missing);
+      // The shield, read from the hands and the pack, so that a new session knows it broke or is nearly worn out with
+      // no spare (SH1 12-31 practice: it broke as a health stop ended the session, and the next one was told nothing).
+      const wear = await shieldWear(rt).catch(() => undefined);
+      if (wear && (!wear.held ? !wear.spares : !wear.spares && wear.left !== undefined && wear.left <= 20)) lines.push(`shield: ${shieldNote(wear)}`);
       const next = rt.goals.next(world);
       const goals = rt.goals.all(world);
       if (next) {

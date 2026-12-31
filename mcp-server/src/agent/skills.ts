@@ -3345,10 +3345,22 @@ export async function shieldWear(rt: AgentRuntime): Promise<ShieldWear> {
 /** What a job's result says of the shield: its wear, or that none is left and how to make one. */
 export function shieldNote(w: ShieldWear, broke = 0): string {
   if (w.held) {
-    const wear = w.left !== undefined && w.max ? `shield ${w.left}/${w.max} left (about ${Math.floor(w.left / 4)} more fireballs)` : "shield in the off hand";
-    return `${wear}${w.spares ? `, ${w.spares} spare` : ""}${broke ? `; ${broke} broke and the spare went in its place` : ""}`;
+    const shots = w.left !== undefined ? Math.floor(w.left / 4) : undefined;
+    const wear = w.left !== undefined && w.max ? `shield ${w.left}/${w.max} left (about ${shots} more fireball${shots === 1 ? "" : "s"})` : "shield in the off hand";
+    // Worn out with no spare: say so while there is time to make one (SH1 12-31 practice heard "about 1 more" and
+    // fought on until it broke among 21 blazes).
+    const low = !w.spares && shots !== undefined && shots <= 5 ? "; no spare: make one (1 iron ingot + 6 planks, crafting table) away from the blazes before it breaks" : "";
+    return `${wear}${w.spares ? `, ${w.spares} spare` : ""}${broke ? `; ${broke} broke and the spare went in its place` : ""}${low}`;
   }
   return `${broke ? "the shield broke and " : ""}no shield left: fireballs land and set you alight; make one (1 iron ingot + 6 planks, crafting table) and carry it in the off hand before more blazes`;
+}
+
+/** The shield's wear in a few words for a progress line: "shield 20/336 (5 fireballs), no spare", "no shield". */
+export function shieldShort(w: ShieldWear): string {
+  if (!w.held) return w.spares ? `shield not in hand, ${w.spares} carried` : "no shield";
+  if (w.left === undefined || !w.max) return "";
+  const shots = Math.floor(w.left / 4);
+  return `shield ${w.left}/${w.max} (${shots} fireball${shots === 1 ? "" : "s"})${w.spares ? `, ${w.spares} spare` : shots <= 5 ? ", no spare" : ""}`;
 }
 
 /** Put a carried shield in the off hand unless one is there already; whether one is there. */
@@ -3376,6 +3388,9 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   ctx.log(`weapon: ${weapon}; holding this spot`);
   let shield = await shieldToOffhand(rt, ctx).catch(() => false);
   let shieldAt = Date.now();
+  // The shield's wear on the progress line, which every job_status shows (the log's first lines scroll away: SH2
+  // 12-31 practice polled 52 s in and never saw its "shield 20/336 left").
+  let wearShown = shieldShort(await shieldWear(rt).catch(() => ({ held: false, spares: 0 }) as ShieldWear));
   let untilAt = 0;
   let shieldBroke = 0;
   let shieldSaid = false;
@@ -3439,6 +3454,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     if ((shield || !shieldSaid) && Date.now() - shieldAt >= SHIELD_CHECK_MS) {
       shieldAt = Date.now();
       const w = await shieldWear(rt);
+      wearShown = shieldShort(w);
       if (!w.held && shield) {
         await lower();
         shield = w.spares > 0 && (await shieldToOffhand(rt, ctx).catch(() => false));
@@ -3559,7 +3575,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         throw new JobFailure(`stopped for safety: health ${self.health.toFixed(0)}/${self.maxHealth.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
       }
     }
-    ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed${dragon.last !== undefined ? ` · dragon ${dragon.last.toFixed(0)}/200` : ""}`);
+    ctx.progress(`${mobs.length ? `${shortId(mobs[0]!.type)} at ${fmtDistance(mobs[0]!.distance)}` : "waiting"} · health ${self.health.toFixed(0)} · ${kills} killed${dragon.last !== undefined ? ` · dragon ${dragon.last.toFixed(0)}/200` : ""}${wearShown ? ` · ${wearShown}` : ""}`);
     // Between swings at a mob in reach, the shield toward the nearest shooter: a blaze's fireball sets the player
     // alight, and 20 of the 30 Nether deaths of 12-16 06:00-12:00 were fire, most of them in a stand striking blazes
     // with the shield down for the whole of the sword's cooldown.
