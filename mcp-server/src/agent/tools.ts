@@ -259,6 +259,10 @@ export async function afterJob(rt: AgentRuntime, job: object): Promise<string> {
     `food ${self.food}`,
     `hostile within 16: ${mobText}`,
   ];
+  // A full inventory picks nothing up, and nothing says so: E2 (2027-01-01) took 35 minutes to see why its pearls
+  // stayed on the ground.
+  const used = await rt.body.inventory().then((inv) => [...inv.hotbar, ...inv.main].filter((it) => it.slot >= 0 && it.slot <= 35).length).catch(() => 0);
+  if (used >= 36) parts.push("inventory FULL: nothing can be picked up — throw away blocks you do not need (nether bricks, soul sand, dirt, extra netherrack)");
   const before = ITEMS_AT_START.get(job);
   if (before && counts) {
     const delta = [...new Set([...Object.keys(before), ...Object.keys(counts)])]

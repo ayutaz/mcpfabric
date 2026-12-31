@@ -2257,7 +2257,7 @@ const ARMOR_SLOTS: [RegExp, string][] = [[/_helmet$/, "helmet"], [/_chestplate$/
 export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos, opts: { radius?: number; maxSeconds?: number } = {}): Promise<string> {
   const radius = opts.radius ?? 8;
   const deadline = Date.now() + (opts.maxSeconds ?? 240) * 1000;
-  const start = totalItems(await rt.body.itemCounts());
+  const startCounts = await rt.body.itemCounts();
   const center = centerOf(spot);
   const near = (p: Pos): boolean => horizontalDistance(p, center) <= radius && Math.abs(p.y - spot.y) <= 6;
   const me = await rt.body.self();
@@ -2266,6 +2266,15 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
   }
   const missed = new Set<string>();
   let walks = 0;
+  // A full inventory picks nothing up: E2 (2027-01-01) walked onto its pearls eight times, "picked up 0 items".
+  const roomFor = async (): Promise<void> => {
+    if ((await freeSlots(rt)) > 0) return;
+    const lying = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter((e) => near(e) && e.item).map((e) => e.item!.id);
+    if (!lying.some((id) => !JUNK.test(id) && !BULK.test(id))) return;
+    await makeRoom(rt, ctx, 2, lying.filter((id) => !JUNK.test(id) && !BULK.test(id))).catch(() => undefined);
+  };
+  await roomFor();
+  let roomAgain = 0;
   while (Date.now() < deadline && walks < 60) {
     ctx.checkpoint();
     const items = (await rt.body.entities(radius + 8, ["item"])).filter((e) => !missed.has(e.uuid) && near(e)).sort((a, b) => a.distance - b.distance);
@@ -2284,7 +2293,14 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
         if (!isNotFound(err) && !(err instanceof JobFailure)) throw err;
       }
     }
-    if (!(await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > had, 1500, 250))) missed.add(drop.uuid);
+    if (!(await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > had, 1500, 250))) {
+      if (roomAgain < 3 && (await freeSlots(rt)) === 0) {
+        roomAgain++;
+        await roomFor();
+        continue;
+      }
+      missed.add(drop.uuid);
+    }
   }
   // Armor back on: the golden piece first for the feet (piglins), iron or better elsewhere.
   const wore: string[] = [];
@@ -2298,7 +2314,9 @@ export async function pickUpItemsAt(rt: AgentRuntime, ctx: JobContext, spot: Pos
     await rt.body.useItem().catch(() => undefined);
     wore.push(shortId(pieces[0].id));
   }
-  const got = totalItems(await rt.body.itemCounts()) + wore.length - start;
+  // Gains only: the junk thrown for room is not "picked up" negative.
+  const endCounts = await rt.body.itemCounts();
+  const got = Object.entries(endCounts).reduce((n, [id, c]) => n + Math.max(0, c - (startCounts[id] ?? 0)), 0) + wore.length;
   const left = (await rt.body.entities(radius + 8, ["item"]).catch(() => [] as NearbyEntity[])).filter(near).length;
   // What killed the player usually waits by the spot: D1 (12-14 21:56) had its 654 items and its iron armor back
   // in 88 s, then ran from the wither skeleton beside it and died in lava eight seconds later. Armed again, fight
@@ -2668,9 +2686,11 @@ async function takeTableBack(rt: AgentRuntime, ctx: JobContext, at: Pos): Promis
 /**
  * Stone and soil a run picks up by the hundred and never uses (cobblestone is kept: portal molds, shelters), and
  * the flowers and Nether odds and ends it picks up on the way: B1 (12-28) carried rose bushes, peonies, warped roots,
- * a shroomlight and nether brick fences in a full inventory and could pick up no wool for a bed.
+ * a shroomlight and nether brick fences in a full inventory and could pick up no wool for a bed. The fortress's blocks
+ * too: a3-dragon@E2 (2027-01-01) came out of the rods with 184 nether bricks, 22 soul sand and 12 bones in a full
+ * inventory, and the pearls of five endermen lay at its feet for 35 minutes ("picked up 0 items; 9 still lying there").
  */
-const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|leaf_litter|[a-z_]+_sapling|rose_bush|peony|lilac|sunflower|poppy|dandelion|[a-z_]+_tulip|azure_bluet|oxeye_daisy|cornflower|allium|blue_orchid|lily_of_the_valley|(warped|crimson)_roots|nether_sprouts|twisting_vines|weeping_vines|shroomlight|nether_brick_fence|(warped|nether)_wart_block|egg|raw_copper)$/;
+const JUNK = /^minecraft:(dirt|coarse_dirt|rooted_dirt|gravel|granite|diorite|andesite|tuff|calcite|dripstone_block|pointed_dripstone|rotten_flesh|wheat_seeds|poisonous_potato|leaf_litter|[a-z_]+_sapling|rose_bush|peony|lilac|sunflower|poppy|dandelion|[a-z_]+_tulip|azure_bluet|oxeye_daisy|cornflower|allium|blue_orchid|lily_of_the_valley|(warped|crimson)_roots|nether_sprouts|twisting_vines|weeping_vines|shroomlight|nether_brick_fence|(warped|nether)_wart_block|egg|raw_copper|nether_bricks|nether_brick|soul_sand|bone|magma_block|quartz|gilded_blackstone|crimson_roots)$/;
 /** Of these, keep this many stacks and throw the rest (end stone and the Nether's blocks: A1, 12-26, the inventory was full of them). */
 const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand|sandstone|deepslate|stone|end_stone|basalt|smooth_basalt|blackstone|soul_soil)$/;
 
@@ -2689,10 +2709,12 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
   const st = await rt.body.containerState();
   if (st.open) await rt.body.containerClose();
   const seen: Record<string, number> = {};
-  const extra = items
-    .filter((it) => it.slot >= 0 && it.slot <= 35 && !keep.includes(it.id))
-    .sort((a, b) => b.slot - a.slot)
-    .filter((it) => JUNK.test(it.id) || (BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2));
+  // Junk first, then the bulk stacks beyond two of a kind (the kit's cobblestone builds the End's walls).
+  const mine = items.filter((it) => it.slot >= 0 && it.slot <= 35 && !keep.includes(it.id)).sort((a, b) => b.slot - a.slot);
+  const extra = [
+    ...mine.filter((it) => JUNK.test(it.id)),
+    ...mine.filter((it) => BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2),
+  ];
   const thrown: Record<string, number> = {};
   if (extra.length) await faceOpenSide(rt);
   for (const it of extra) {
@@ -2702,6 +2724,12 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
     free++;
   }
   if (Object.keys(thrown).length) ctx.log(`inventory full: threw away ${fmtItems(thrown)}`);
+}
+
+/** Free slots of the player's 36 (hotbar and main). */
+export async function freeSlots(rt: AgentRuntime): Promise<number> {
+  const inv = await rt.body.inventory();
+  return 36 - [...inv.hotbar, ...inv.main].filter((it) => it.slot >= 0 && it.slot <= 35).length;
 }
 
 /**
@@ -3259,6 +3287,27 @@ export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string
 
 /** Drops worth stepping out for while holding a spot. */
 const HOLD_PICKUP = /^minecraft:(blaze_rod|ender_pearl)$/;
+/** Mobs a run hunts for their drop: the fight picks it up where they die. */
+const LOOT_MOB = /^minecraft:(enderman|blaze)$/;
+
+/** Walk over the drop of a killed loot mob (a pearl, a rod) lying near where it died; room first when full. */
+async function pickUpLoot(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<void> {
+  const loot = async () => (await rt.body.entities(12, ["item"]).catch(() => [] as NearbyEntity[]))
+    .filter((e) => e.item && HOLD_PICKUP.test(e.item.id) && horizontalDistance(e, at) <= 5 && Math.abs(e.y - at.y) <= 4);
+  await ctx.sleep(300); // the drop appears a tick or two after the death
+  let drops = await loot();
+  if (!drops.length) return;
+  if ((await freeSlots(rt)) === 0) await makeRoom(rt, ctx, 2).catch(() => undefined);
+  const before = await rt.body.itemCounts();
+  for (let i = 0; i < 2 && drops.length; i++) {
+    await pickUpDrops(rt, ctx, drops, totalItems(await rt.body.itemCounts()), 2, 1.5).catch(() => false);
+    drops = await loot();
+  }
+  const now = await rt.body.itemCounts();
+  const got = Object.keys(now).filter((id) => HOLD_PICKUP.test(id)).reduce((n, id) => n + (now[id] ?? 0) - (before[id] ?? 0), 0);
+  if (got > 0) ctx.log(`picked up ${got} ${got === 1 ? "drop" : "drops"} (${Object.keys(now).filter((id) => HOLD_PICKUP.test(id) && (now[id] ?? 0) > (before[id] ?? 0)).map(shortId).join(", ")})`);
+  else if (drops.length) ctx.log(`could not reach the ${shortId(drops[0]!.item!.id)} at ${fmtPos(drops[0]!)}`);
+}
 /** How far from the held spot a drop may lie to be fetched (blocks). */
 const HOLD_PICKUP_RADIUS = 6;
 /** Highest over the hold's spot a drop is climbed to (a ledge, the spawner's step); higher is a deck among the blazes. */
@@ -3820,7 +3869,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   ctx.log(`weapon: ${weapon}`);
   // A hunt picks up what the animals leave: room first. A full inventory picks up mutton into its stack and no wool
   // (B1 12-28 14:34: 74 hits, 10 sheep killed or gone, 0 wool; pick_up_items standing on the wool got none).
-  if (types && types.length > 0 && types.every((t) => ANIMAL.test(t))) await makeRoom(rt, ctx, 2).catch(() => undefined);
+  if (types && types.length > 0 && types.every((t) => ANIMAL.test(t) || LOOT_MOB.test(t))) await makeRoom(rt, ctx, 2).catch(() => undefined);
   // Between swings the shield goes up toward a mob that strikes at arm's length: in the fortress wither skeletons
   // took the player from 20 to 8 health in ten seconds on the way to the spawner, and two of them killed it at 7
   // (drills D1 and D4, 12-16), a stone sword needing four hits each.
@@ -3928,6 +3977,9 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           const fish = FISH.test(target.type);
           await pickUpDrops(rt, ctx, [target], Object.values(await rt.body.itemCounts()).reduce((a, b) => a + b, 0), fish ? 3 : 2, fish ? 8 : 4).catch(() => false);
         }
+        // An enderman's pearl (a blaze's rod) falls where it died: walk over it now, with room made first. E2
+        // (2027-01-01) left them on the ground and picked them up by hand afterwards, into a full inventory.
+        if (types && LOOT_MOB.test(target.type)) await pickUpLoot(rt, ctx, target);
         target = undefined;
       }
       if (mobs.length === 0) {

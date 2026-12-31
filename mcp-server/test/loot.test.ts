@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { z } from "zod";
+
+import { AgentRuntime } from "../src/agent/runtime.js";
+import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
+import { FakeWorld, vanillaRecipes } from "./fake-world.js";
+
+/**
+ * a3-dragon@E2 (2027-01-01): out of the rods with a full inventory (184 nether bricks, soul sand, soul soil, bones,
+ * the kit's cobblestone), the pearls of five endermen lay at the player's feet for 35 minutes: fight left them where
+ * they fell and pick_up_items walked onto them eight times, "picked up 0 items".
+ */
+function full() {
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  world.give("minecraft:diamond_sword", 1, 0).give("minecraft:diamond_pickaxe", 1, 1).give("minecraft:cooked_beef", 30, 2);
+  const fill = ["minecraft:cobblestone", "minecraft:arrow", "minecraft:nether_bricks", "minecraft:torch", "minecraft:soul_sand", "minecraft:bone"];
+  for (let s = 3; s < 36; s++) world.give(fill[s % fill.length]!, s % fill.length === 5 ? 12 : 64, s);
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  const session = new AgentSession();
+  const tool = (name: string, args: Record<string, unknown> = {}) => {
+    const def = AGENT_TOOLS.find((t) => t.name === name)!;
+    return def.run(rt, session, z.object(def.inputSchema).parse(args));
+  };
+  return { world, rt, tool };
+}
+
+test("a fight for endermen with a full inventory throws the fortress's junk first and picks up each pearl where its enderman died", async () => {
+  const h = full();
+  try {
+    const { world, tool } = h;
+    const stone = world.count("minecraft:cobblestone");
+    const junk = () => world.count("minecraft:nether_bricks") + world.count("minecraft:soul_sand") + world.count("minecraft:bone");
+    const junk0 = junk();
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 3, y: 64, z: 3, health: 14, drop: "minecraft:ender_pearl", dropAt: { x: 1.5, y: 0, z: 0.5 } });
+    world.mobs.push({ uuid: "e2", type: "minecraft:enderman", x: -4, y: 64, z: 2, health: 14, drop: "minecraft:ender_pearl", dropAt: { x: -1.2, y: 0, z: 1.4 } });
+    const out = await tool("fight", { types: ["enderman"], radius: 12, waitSeconds: 40 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:ender_pearl"), 2, `both pearls picked up by the fight: ${out}`);
+    assert.equal(world.drops.filter((d) => d.id === "minecraft:ender_pearl").length, 0, "none left lying");
+    assert.equal(world.count("minecraft:cobblestone"), stone, "the kit's cobblestone is kept");
+    assert.ok(junk() < junk0, "junk went");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("pick_up_items with a full inventory makes room and picks up the pearl, and a job's result says when the inventory is full", async () => {
+  const h = full();
+  try {
+    const { world, tool } = h;
+    const out0 = await tool("pick_up_items", { x: 0, y: 64, z: 0, radius: 6, waitSeconds: 20 });
+    assert.match(out0, /inventory FULL: nothing can be picked up/, out0);
+    world.drops.push({ uuid: "p1", id: "minecraft:ender_pearl", count: 1, x: 3.5, y: 64, z: 2.5 });
+    const out = await tool("pick_up_items", { x: 3, y: 64, z: 2, radius: 6, waitSeconds: 20 });
+    assert.match(out, /picked up 1 item/, out);
+    assert.equal(world.count("minecraft:ender_pearl"), 1, out);
+    assert.doesNotMatch(out, /inventory FULL/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
