@@ -67,6 +67,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.doesNotMatch(await tool("agent_brief"), /missing:/);
     for (const [slot, s] of world.slots) if (s.id === "minecraft:stone_pickaxe") world.slots.set(slot, { ...s, damage: 120, maxDamage: 131 });
     assert.match(await tool("agent_brief"), /missing: pickaxe nearly worn out \(11 uses left\): craft a spare now/);
+    // E2 12-31 23:10: one blaze rod among 25 kinds went into "+5 more", and the model thought it had none
+    for (let i = 0; i < 24; i++) world.give(`minecraft:test_item_${i}`, 64);
+    world.give("minecraft:blaze_rod", 1);
+    assert.match(await tool("agent_brief"), /inventory: blaze_rod×1 test_item_\d+×64 .* \+\d+ more/);
   },
   observe: async ({ world, rt, tool }) => {
     world.set({ x: 3, y: 64, z: 3 }, "minecraft:crafting_table").set({ x: 8, y: 60, z: 8 }, "minecraft:coal_ore");

@@ -63,11 +63,18 @@ export function truncate(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
-/** `{"minecraft:coal": 3, "create:zinc_ingot": 2}` → `coal×3 create:zinc_ingot×2`. */
+/**
+ * The run's key items, listed first whatever their count: a3-dragon@E2 (12-31 23:10) held 1 blaze_rod, the brief
+ * listed 20 kinds by count and put it in "+5 more", and the model said "no rod in the inventory" and went back.
+ */
+const KEY_ITEMS = ["minecraft:blaze_rod", "minecraft:blaze_powder", "minecraft:ender_pearl", "minecraft:ender_eye"];
+
+/** `{"minecraft:coal": 3, "create:zinc_ingot": 2}` → `coal×3 create:zinc_ingot×2` (the key items first). */
 export function fmtItems(items: Record<string, number>, limit = 24): string {
+  const rank = (id: string) => (KEY_ITEMS.includes(id) ? 0 : 1);
   const entries = Object.entries(items)
     .filter(([, n]) => n > 0)
-    .sort((a, b) => b[1] - a[1]);
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1]);
   const shown = entries.slice(0, limit).map(([id, n]) => `${shortId(id)}×${n}`);
   if (entries.length > limit) shown.push(`+${entries.length - limit} more`);
   return shown.join(" ");
