@@ -776,7 +776,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     let out = await tool("find_warped_forest", { waitSeconds: 50 });
     if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
     assert.match(out, /blazes about \(round -1[23] 66 0\): the first arm goes east, away from them/, out);
-    assert.match(out, /32 blocks away from them first/, out);
+    assert.match(out, /heading east, away from the blazes round -1[23] 66 0/, out);
+    assert.match(out, /heading east, toward 3 endermen heard round 6\d 64 10/, out);
     assert.match(out, /\[done\][\s\S]*3 endermen within 24 blocks at [\s\S]*no warped forest in sight yet/, out);
     // Run again: not stopped by the same endermen, on to the forest.
     out = await tool("find_warped_forest", { waitSeconds: 50 });
@@ -1767,7 +1768,7 @@ test("find_warped_forest gives up a step away from blazes that gets no farther w
   }
 });
 
-test("find_warped_forest starts a new spiral away from the blazes seen before, not east into them", async () => {
+test("find_warped_forest starts a new search away from the blazes seen before, not east into them", async () => {
   // E1 12-30: each respawn's spiral went east from the portal into the second fortress (16:38, a fall to lava there).
   const h = setup();
   try {
@@ -1779,7 +1780,8 @@ test("find_warped_forest starts a new spiral away from the blazes seen before, n
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /blazes seen before round 80 60 40 \(1 spots\): the first arm goes west, away from them/, log);
-    assert.match(log, /a new search for a warped forest from 0 64 0: a square spiral, first arm west/, log);
+    assert.match(log, /a new search for a warped forest from 0 64 0: first west/, log);
+    assert.match(log, /heading west, away from where it has looked/, log);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
@@ -1806,9 +1808,9 @@ test("find_warped_forest backs off the edge of a deep drop its tunnel stopped at
     const log = seen.join("\n");
     assert.match(log, /the tunnel east stopped: a drop ahead at 41 63 \d+, more than \d+ blocks down/, log);
     assert.match(log, /off the edge of the drop at 41 63 \d+: back west to 38 64 \d+/, log);
-    assert.match(log, /not on toward \S+ \S+ \S+: the drop's edge at 41 63 \d+ lies that way/, log);
-    assert.match(log, /a step (south|north) round it/, log);
-    assert.match(log, /drops across this arm \(3 times turned back\): on to the next arm/, log);
+    // then another way, not east or diagonally toward the edge again from there
+    assert.match(log, /off the edge of the drop at 41 63 \d+: back west to 38 64 \d+\n(?:.*\n)*?heading (north|south|north-west|south-west|west)\b/, log);
+    assert.equal(log.match(/the tunnel east stopped: a drop ahead at 41 63 0/g)?.length, 1, log);
     assert.ok(east < 41, `never over the drop: ${east}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
@@ -1866,11 +1868,12 @@ test("find_warped_forest gives an arm up in a basalt delta and walks back out th
     for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     clearInterval(watch);
     const log = seen.join("\n");
-    assert.match(log, /a new search for a warped forest from 0 64 0: a square spiral, first arm east/, log);
-    assert.match(log, /in a basalt delta at (3[2-9]|4\d|5\d|6\d) 64 -?\d+: arm 1 given up, back out to -?\d+ 64 -?\d+/, log);
+    assert.match(log, /a new search for a warped forest from 0 64 0: first east/, log);
+    assert.match(log, /heading west, out of the basalt_deltas, back toward [0-9] 64 -?\d+/, log);
     assert.ok(east < 40, `not on into the delta: ${east}\n${log}`);
-    assert.equal(log.match(/in a basalt delta at/g)?.length, 1, log);
-    assert.match(log, /not on toward \S+ \S+ \S+: the basalt delta at 33 64 0 lies that way/, log);
+    // out of it, a way that does not lead back in
+    assert.match(log, /out of the basalt_deltas[^\n]*\n(?:.*\n)*?heading (north|south|north-west|south-west|west), away from where it has looked/, log);
+    assert.equal(log.match(/heading (east|north-east|south-east)/g)?.length, 1, log);
     const state = rt.kv.get<{ basalt?: unknown[] }>(await rt.world(), "nether_search.warped_forest");
     assert.ok(state?.basalt?.length, JSON.stringify(state));
   } finally {

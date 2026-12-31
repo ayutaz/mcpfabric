@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, AVOID_R, awaySide, detourRoute, endermenToGo, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, AVOID_R, awaySide, chooseHeading, detourRoute, endermenToGo, HEADINGS, headingOf, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -125,4 +125,33 @@ test("endermenToGo walks back to the latest endermen spot once per sighting, 24 
   // standing by it, or past maxDistance: no walk
   assert.equal(endermenToGo({ spots: [north] }, { x: 5, y: 64, z: -80 }, 480), undefined);
   assert.equal(endermenToGo({ spots: [north] }, here, 60), undefined);
+});
+
+test("headingOf names the nearest of the eight ways (x east, z south)", () => {
+  const o = { x: 0, z: 0 };
+  assert.equal(HEADINGS[headingOf(o, { x: 10, z: 0 })]!.name, "east");
+  assert.equal(HEADINGS[headingOf(o, { x: 0, z: -10 })]!.name, "north");
+  assert.equal(HEADINGS[headingOf(o, { x: -10, z: 10 })]!.name, "south-west");
+  assert.equal(HEADINGS[headingOf(o, { x: 12, z: -32 })]!.name, "north");
+});
+
+test("chooseHeading walks away from where it looked, keeps its way, and leans out of a bad biome", () => {
+  const base = { origin: { x: 0, y: 64, z: 0 }, trail: [] as { x: number; y: number; z: number }[], bad: [], blocked: [], blazes: [], edges: [], maxDistance: 480 };
+  const name = (i: Parameters<typeof chooseHeading>[0]) => HEADINGS[chooseHeading(i).h]!.name;
+  // E1 12-30: from the spawner (in the soul sand valley) up to the portal, then on: not back down the way it came
+  const trail = [{ x: 9, y: 60, z: 43 }, { x: 4, y: 62, z: 27 }, { x: -3, y: 65, z: 11 }];
+  assert.equal(name({ ...base, origin: trail[0]!, here: { x: -3, y: 65, z: 11 }, heading: 6, trail, bad: [{ x: 9, y: 60, z: 43 }] }), "north");
+  // a step north got nowhere from here: not north again from the same spot
+  const blocked = [{ x: -3, z: 11, h: 6 }];
+  assert.notEqual(name({ ...base, origin: trail[0]!, here: { x: -3, y: 65, z: 11 }, heading: 6, trail, blocked }), "north");
+  // in a soul sand valley 32 blocks east of the last good spot: back west, whatever the way it was going
+  const here = { x: 64, y: 64, z: 0 };
+  assert.equal(name({ ...base, here, heading: 0, trail: [{ x: 0, y: 64, z: 0 }, { x: 32, y: 64, z: 0 }, here], bad: [here], toward: { x: 32, y: 64, z: 0 } }), "west");
+  // out of it (at the last good spot): not back east into it, nor west where it came from
+  const out = name({ ...base, here: { x: 32, y: 64, z: 0 }, heading: 4, trail: [{ x: 0, y: 64, z: 0 }, { x: 32, y: 64, z: 0 }, here], bad: [here] });
+  assert.match(out, /^(north|south)$/, out);
+  // blazes seen ahead: round them
+  assert.notEqual(name({ ...base, here: { x: 0, y: 64, z: 0 }, heading: 0, blazes: [{ x: 50, y: 64, z: 0 }] }), "east");
+  // a drop's edge found just east: not east, nor diagonally toward it
+  assert.doesNotMatch(name({ ...base, here: { x: 0, y: 64, z: 0 }, heading: 0, edges: [{ x: 3, y: 63, z: 0 }] }), /east/);
 });
