@@ -3123,6 +3123,40 @@ test("break_cages lays the bridge with stone bricks from the main inventory when
   }
 });
 
+test("break_cages keeps off a column's foot while a breath cloud is near it, and climbs once it is gone", async () => {
+  // E2 2027-01-01: five deaths to the breath by the cage pillars, at the columns' feet or close by.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    world.mobs.push({ uuid: "cloud", type: "minecraft:area_effect_cloud", kind: "object", x: 27.5, y: 64, z: 0.5, radius: 3, health: 1 } as (typeof world.mobs)[number]);
+    let highWithCloud = 0;
+    let awayWithCloud = false;
+    const t0 = Date.now();
+    const watch = setInterval(() => {
+      const cloud = world.mobs.some((m) => m.uuid === "cloud");
+      if (cloud && Date.now() - t0 > 3000) world.mobs = world.mobs.filter((m) => m.uuid !== "cloud");
+      else if (cloud) {
+        highWithCloud = Math.max(highWithCloud, world.player.y);
+        if (Math.hypot(world.player.x - 27.5, world.player.z - 0.5) >= 8) awayWithCloud = true;
+      }
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /a breath cloud at 28 64 1 by the foot of the column at 23 0: waiting at -?\d+ \d+ -?\d+ until it is gone/, log);
+    assert.ok(highWithCloud < 66, `climbed to y ${highWithCloud} with the cloud by the foot`);
+    assert.ok(awayWithCloud, "went 8 or more from the cloud's middle while it was there");
+    assert.match(log, /caged crystal at 21 80 1 destroyed/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages starts with the cage tried least in earlier jobs", async () => {
   // E2 2027-01-01: each job after a death began again at the first cage in sight, the one it had been thrown off.
   const h = setup();

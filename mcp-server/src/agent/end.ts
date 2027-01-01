@@ -4,10 +4,10 @@
  * hold and release the use key, walk.
  */
 import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
-import { fmtPos, shortId, type Pos } from "./format.js";
+import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, digDownHere, eatBest, holdItem, isNotFound, jumpAndPlace, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { breathAt, breathClouds, centerOf, digDownHere, eatBest, holdItem, isNotFound, jumpAndPlace, leaveEndBreath, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const EYE = "minecraft:ender_eye";
 const EYE_ENTITY = "minecraft:eye_of_ender";
@@ -612,11 +612,12 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
    * Waits (up to CAGE_DRAGON_WAIT_MS) until the dragon is CAGE_DRAGON_FAR or more off or sits by the fountain's axis:
    * a column is climbed and a cage opened in the time it is away.
    */
-  const dragonClear = async (what: string): Promise<void> => {
+  const dragonClear = async (what: string, foot?: Pos): Promise<void> => {
     const end = Date.now() + CAGE_DRAGON_WAIT_MS;
     let said = false;
     for (;;) {
       ctx.checkpoint();
+      if (foot && (await breathNear(foot))) return; // the caller gets away from it first
       const me = await rt.body.self();
       const d = (await rt.body.entities(192, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
       if (!d) {
@@ -636,6 +637,42 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       if (!said) ctx.log(`the dragon is ${Math.round(off)} blocks off: waiting before ${what} until it is ${CAGE_DRAGON_FAR} or more off or by the fountain`);
       said = true;
       ctx.progress(`waiting before ${what}: the dragon ${Math.round(off)} blocks off`);
+      await ctx.sleep(500);
+    }
+  };
+  /** A breath cloud at the level of `foot` that reaches it, or will as it grows (from 3 to about 7 over its 30 s). */
+  const breathNear = async (foot: Pos): Promise<NearbyEntity | undefined> =>
+    (await breathClouds(rt)).find((c) => horizontalDistance(c, foot) <= CAGE_BREATH_REACH && Math.abs(c.y - foot.y) <= 2.5);
+  /**
+   * Out of a breath cloud by the foot of a column (at once if the player stands in it), to CAGE_BREATH_AWAY from its
+   * middle on the side away from it (else to either side), and there until it is gone from the foot: E2 2027-01-01
+   * died five times to the breath by the cage pillars, at the columns' feet or close by.
+   */
+  const awayFromBreath = async (c: NearbyEntity, foot: Pos, what: string): Promise<void> => {
+    if (breathAt(await breathClouds(rt), await rt.body.self())) ctx.log(`in the dragon's breath by ${what}: ${await leaveEndBreath(rt, ctx)}`);
+    const p = await rt.body.self();
+    let [ux, uz] = [p.x - c.x, p.z - c.z];
+    const d = Math.hypot(ux, uz);
+    [ux, uz] = d < 0.5 ? [1, 0] : [ux / d, uz / d];
+    let where = fmtPos(p);
+    if (d < CAGE_BREATH_AWAY) {
+      for (const [vx, vz] of [[ux, uz], [-uz, ux], [uz, -ux]] as const) {
+        const to = { x: c.x + vx * CAGE_BREATH_AWAY, y: p.y, z: c.z + vz * CAGE_BREATH_AWAY };
+        try {
+          await travel(rt, ctx, to, { reach: 1.5, minHealth, allowSwim: false });
+          where = fmtPos(await rt.body.self());
+          break;
+        } catch (err) {
+          if (!(err instanceof JobFailure)) throw err;
+        }
+      }
+    }
+    ctx.log(`a breath cloud at ${fmtPos(c)} by the foot of ${what}: waiting at ${where} until it is gone`);
+    const until = Date.now() + CAGE_BREATH_WAIT_MS;
+    while (Date.now() < until && (await breathNear(foot))) {
+      ctx.checkpoint();
+      if (breathAt(await breathClouds(rt), await rt.body.self())) ctx.log(`in the dragon's breath by ${what}: ${await leaveEndBreath(rt, ctx)}`);
+      ctx.progress(`waiting for the breath by ${what} to go`);
       await ctx.sleep(500);
     }
   };
@@ -676,28 +713,38 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
   const besideColumn = (s: Pos, col: Pos) => Math.abs(Math.floor(s.x) - col.x) <= 1 && Math.abs(Math.floor(s.z) - col.z) <= 1;
   /** Walk to the foot of the column at `col` and pillar up until the feet are at `top`. */
   const pillarAt = async (col: Pos, ground: number, top: number, what: string): Promise<boolean> => {
-    let at = await rt.body.self();
-    if (!onColumn(at, col)) {
-      try {
-        await travel(rt, ctx, { x: col.x + 0.5, y: ground + 1, z: col.z + 0.5 }, { reach: 0.6, minHealth, allowSwim: false });
-      } catch (err) {
-        if (!(err instanceof JobFailure)) throw err;
-        ctx.log(`could not walk to the foot of the column ${col.x} ${col.z}: ${err.message}`);
-        return false;
+    const foot = { x: col.x + 0.5, y: ground + 1, z: col.z + 0.5 };
+    for (let round = 0; ; round++) {
+      let at = await rt.body.self();
+      if (!onColumn(at, col)) {
+        try {
+          await travel(rt, ctx, foot, { reach: 0.6, minHealth, allowSwim: false });
+        } catch (err) {
+          if (!(err instanceof JobFailure)) throw err;
+          ctx.log(`could not walk to the foot of the column ${col.x} ${col.z}: ${err.message}`);
+          return false;
+        }
+        at = await rt.body.self();
       }
-      at = await rt.body.self();
-    }
-    if (!standsOn(at, col)) {
-      await rt.body.pathTo({ x: col.x, y: ground + 1, z: col.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
-      await waitNavigation(rt, ctx, 20_000);
-      if (!standsOn(await rt.body.self(), col)) {
-        ctx.log(`could not stand at the foot of the column ${col.x} ${col.z}`);
-        return false;
+      if (!standsOn(at, col)) {
+        await rt.body.pathTo({ x: col.x, y: ground + 1, z: col.z }, { reachRadius: 0.4, timeoutSeconds: 15, allowDig: false, allowPillar: false, allowSwim: false }).catch(() => undefined);
+        await waitNavigation(rt, ctx, 20_000);
+        if (!standsOn(await rt.body.self(), col)) {
+          ctx.log(`could not stand at the foot of the column ${col.x} ${col.z}`);
+          return false;
+        }
       }
+      // Up only while the dragon is away (E2 2027-01-01: three times thrown off the top of a 19-block column at a cage by
+      // its body, then dead from the fall, at full health), and with no breath cloud at the foot.
+      await dragonClear(`the column at ${col.x} ${col.z}`, foot);
+      const cloud = await breathNear(foot);
+      if (!cloud) break;
+      if (round >= 3) {
+        ctx.log(`a breath cloud by the foot of the column ${col.x} ${col.z} a fourth time: climbing anyway`);
+        break;
+      }
+      await awayFromBreath(cloud, foot, `the column at ${col.x} ${col.z}`);
     }
-    // Up only while the dragon is away (E2 2027-01-01: three times thrown off the top of a 19-block column at a cage by
-    // its body, then dead from the fall, at full health).
-    await dragonClear(`the column at ${col.x} ${col.z}`);
     let fails = 0;
     let jumps = 0;
     // When a walker's hop gets no higher (no path, or the same level after it), jump and put the block under the feet by
@@ -1011,6 +1058,12 @@ const CAGE_DRAGON_WAIT_MS = 45_000;
  * end stone: a column of it left by an earlier try would pass for the island's ground.
  */
 const HAND_BLOCK = /^minecraft:(stone|smooth_stone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|mossy_cobblestone|deepslate|end_stone_bricks|sandstone|polished_(andesite|diorite|granite))$/;
+/** break_cages keeps off a column's foot while a breath cloud is this near it (the cloud grows to about 7 over its 30 s). */
+const CAGE_BREATH_REACH = 7.5;
+/** ... waits this far from the cloud's middle ... */
+const CAGE_BREATH_AWAY = 10;
+/** ... and at most this long (a fireball's cloud lasts 30 s). */
+const CAGE_BREATH_WAIT_MS = 35_000;
 /** kv: the tries at each cage (by its block), kept across break_cages jobs. */
 const CAGE_TRIES_KEY = "end.cage_tries";
 /** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */
