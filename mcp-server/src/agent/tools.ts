@@ -262,7 +262,9 @@ export async function afterJob(rt: AgentRuntime, job: object): Promise<string> {
   // A full inventory picks nothing up, and nothing says so: E2 (2027-01-01) took 35 minutes to see why its pearls
   // stayed on the ground.
   const used = await rt.body.inventory().then((inv) => [...inv.hotbar, ...inv.main].filter((it) => it.slot >= 0 && it.slot <= 35).length).catch(() => 0);
-  if (used >= 36) parts.push("inventory FULL: nothing can be picked up — throw away blocks you do not need (nether bricks, soul sand, dirt, extra netherrack)");
+  // What to throw, said where the model reads it: A3 E2 (12-31 21:38) and E4 (01-01 23:47) threw twelve whole stacks in
+  // the Nether on "throw away blocks you do not need", arrows among them (256 -> 64).
+  if (used >= 36) parts.push("inventory FULL: nothing can be picked up — throw away only stone-like blocks (diorite, andesite, granite, gravel, tuff, netherrack, nether bricks, soul sand, dirt; cobblestone last, keeping about 64 cobblestone or netherrack for walls and pillars), never arrows, beds, ender eyes or pearls, food, flint and steel, the water bucket or the shield");
   const before = ITEMS_AT_START.get(job);
   if (before && counts) {
     const delta = [...new Set([...Object.keys(before), ...Object.keys(counts)])]

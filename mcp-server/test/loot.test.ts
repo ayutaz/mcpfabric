@@ -54,6 +54,8 @@ test("pick_up_items with a full inventory makes room and picks up the pearl, and
     const { world, tool } = h;
     const out0 = await tool("pick_up_items", { x: 0, y: 64, z: 0, radius: 6, waitSeconds: 20 });
     assert.match(out0, /inventory FULL: nothing can be picked up/, out0);
+    assert.match(out0, /cobblestone last, keeping about 64 cobblestone or netherrack for walls and pillars\), never arrows/, out0);
+    assert.match(out0, /throw away only stone-like blocks[^\n]*never arrows, beds, ender eyes or pearls, food, flint and steel, the water bucket or the shield/, out0);
     world.drops.push({ uuid: "p1", id: "minecraft:ender_pearl", count: 1, x: 3.5, y: 64, z: 2.5 });
     const out = await tool("pick_up_items", { x: 3, y: 64, z: 2, radius: 6, waitSeconds: 20 });
     assert.match(out, /picked up 1 item/, out);
