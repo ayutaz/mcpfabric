@@ -10,7 +10,7 @@ async function cross(world: FakeWorld, o: Omit<CrossGapOptions, "maxSeconds" | "
   try {
     let r: CrossGapResult | undefined;
     const job = rt.jobs.start("cross_gap", "test", async (ctx) => {
-      r = await crossGap(rt, ctx, { maxSeconds: 60, minHealth: 8, ...o });
+      r = await crossGap(rt, ctx, { maxSeconds: 60, minHealth: 8, allowBridge: true, ...o });
       return JSON.stringify(r);
     });
     for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((res) => setTimeout(res, 50));
@@ -166,4 +166,13 @@ test("crossGap bridges onto ground only: not onto a one-block pillar or a spur o
   assert.equal(r!.ok, false);
   assert.match(r!.why, /no bridge \(the floor past the gap at 18 60 -10 is 1 block wide in line, 0 of the 8 round it solid\)/, r!.why);
   assert.equal(world.blocks.get("18,60,-6"), undefined, "no block set");
+});
+
+test("crossGap builds no bridge unless allowBridge is set (off in the real runs for now)", async () => {
+  const world = ledge();
+  world.give("minecraft:cobblestone", 16, 1);
+  const { r } = await cross(world, { edge: { x: 18, y: 60, z: -6 }, toward: { x: 18, y: 61, z: -60 }, lava: true, allowBridge: undefined });
+  assert.equal(r!.ok, false);
+  assert.match(r!.why, /no bridge \(bridges are off\) and no way down \(lava under the drop\)/, r!.why);
+  assert.equal(world.blocks.get("18,60,-6"), undefined);
 });

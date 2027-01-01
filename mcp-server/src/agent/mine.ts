@@ -1223,6 +1223,11 @@ export interface CrossGapOptions {
   direction?: "north" | "south" | "east" | "west";
   /** Try this way first. */
   prefer?: "down" | "bridge";
+  /**
+   * Bridges allowed at all (off unless asked): kept off in the real runs until practice over the lava sea shows no
+   * death and no fall (PE1 2027-01-02 fell into it off the floor past a bridge; team-lead's call).
+   */
+  allowBridge?: boolean;
   maxSeconds: number;
   minHealth: number;
 }
@@ -1281,7 +1286,8 @@ export async function crossGap(rt: AgentRuntime, ctx: JobContext, o: CrossGapOpt
     return { ok: false, at: feet, how: "none", why };
   }
   const bridgeWhy =
-    back < 0 ? `the floor does not come back within ${GAP_BRIDGE_MAX} blocks ${dirName}`
+    !o.allowBridge ? "bridges are off"
+    : back < 0 ? `the floor does not come back within ${GAP_BRIDGE_MAX} blocks ${dirName}`
     : landWhy ? landWhy
     : fillers < back + GAP_BRIDGE_SPARE ? `${fillers} throwaway blocks carried, ${back + GAP_BRIDGE_SPARE} wanted for a gap of ${back}`
     : "";
