@@ -398,6 +398,13 @@ const FLOOR_BAD = /lava|fire|magma/;
 const FLOOR_NEAR = 16;
 /** The times a forest search gives up with no way on before the next run goes back to the portal first. */
 const NO_WAY_ON_BACK = 2;
+/**
+ * A warped-forest search that starts this close to the blaze spawner (or among blazes) starts from the player's own
+ * portal instead, when it has one 24 to 200 blocks off. a0-pearls begins where a0-rods ended, by the spawner; round a
+ * fortress lava and ledges cut the ways (PA1, PA2: no way on, 9 and 10 minutes of hand digging on its ledges), and the
+ * model did not always walk back to the portal first when its goal said so (PA4 2027-01-01).
+ */
+const FORTRESS_NEAR = 40;
 /** How long the walk back to the portal may take. */
 const PORTAL_BACK_MS = 240_000;
 /** A drop this deep or more is a fall to fear (A2 on: fall damage, the lava sea under it). */
@@ -1036,6 +1043,22 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
+  /** Walks to `portal` within PORTAL_BACK_MS; true once there, false (logged) when no way leads there in time. */
+  const toPortal = async (portal: Pos, awayFrom?: Pos): Promise<boolean> => {
+    const box = timeBoxed(ctx, PORTAL_BACK_MS);
+    try {
+      await travel(rt, box.sub, portal, { reach: 4, minHealth, ...(awayFrom ? { awayFrom } : {}) });
+      return true;
+    } catch (err) {
+      if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+      await rt.body.navStop().catch(() => undefined);
+      ctx.log(`no way back to the portal: ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
+      return false;
+    } finally {
+      box.done();
+    }
+  };
+
   /** Found the forest (a warped block in sight, or its biome here): onto its nylium, or on past it. */
   const atForest = async (st: SearchState, block?: Extract<Sighting, { kind: "block" }>, biome?: Extract<Sighting, { kind: "biome" }>): Promise<string | undefined> => {
     const goal = (block?.at ?? biome?.at)!;
@@ -1159,19 +1182,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
             if (portal) {
               wentBack = true;
               ctx.log(`no way on from ${fmtPos(from)} (${st.noWayOn} times): back to the portal at ${fmtPos(portal)}, and the search on from there`);
-              const box = timeBoxed(ctx, PORTAL_BACK_MS);
-              let there = false;
-              try {
-                await travel(rt, box.sub, portal, { reach: 4, minHealth });
-                there = true;
-              } catch (err) {
-                if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
-                await rt.body.navStop().catch(() => undefined);
-                ctx.log(`no way back to the portal: ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
-              } finally {
-                box.done();
-              }
-              if (there) {
+              if (await toPortal(portal)) {
                 st.noWayOn = 0;
                 st.heading = undefined;
                 st.blocked = [];
@@ -1248,6 +1259,23 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
+  // By the fortress (where a0-rods left the player): from the player's own portal instead.
+  if (!fortress) {
+    const at = feetOf(await rt.body.self());
+    let spawner: Pos | undefined;
+    try {
+      spawner = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
+    } catch {
+      // no memory database
+    }
+    const bySpawner = spawner && horizontalDistance(spawner, at) <= FORTRESS_NEAR ? spawner : undefined;
+    const crowd = bySpawner ? undefined : await blazeCrowd();
+    const portal = bySpawner || crowd ? portalNear(at) : undefined;
+    if (portal) {
+      ctx.log(`starting by the fortress (${bySpawner ? `the blaze spawner at ${fmtPos(bySpawner)}` : `blazes round ${fmtPos(crowd!)}`}): back to the portal at ${fmtPos(portal)} first, and the search from there (round a fortress lava and ledges cut the ways)`);
+      if (await toPortal(portal, bySpawner ?? crowd)) walked += Math.round(horizontalDistance(at, await rt.body.self()));
+    }
+  }
   // Where the spiral starts: the state of an earlier run in this world, else here.
   const here0 = feetOf(await rt.body.self());
   // P7 12-29: walked 500 blocks off by travel_to, the next run went "on with the search from 10 60 41, arm 1", back
