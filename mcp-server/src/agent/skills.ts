@@ -2761,13 +2761,16 @@ const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand
 export const PILLAR_KEEP = 64;
 
 /**
- * The slots of the biggest stacks of pillar blocks that together make PILLAR_KEEP or more: never thrown to make room.
+ * The slots of the stacks of pillar blocks that together make PILLAR_KEEP or more (biggest first, junk kinds last):
+ * never thrown to make room.
  * a3-dragon@E2 (2027-01-01) ran out of blocks to pillar with at the End's cages and stopped there.
  */
 export function pillarReserve(items: { slot: number; id: string; count: number }[]): Set<number> {
   const kept = new Set<number>();
   let sum = 0;
-  for (const it of items.filter((i) => PILLAR_BLOCK.test(i.id)).sort((a, b) => b.count - a.count)) {
+  // The kinds kept anyway (cobblestone, netherrack...) first, the ones thrown as junk (dirt, andesite...) only to make up.
+  const junk = (id: string) => (JUNK.test(id) ? 1 : 0);
+  for (const it of items.filter((i) => PILLAR_BLOCK.test(i.id)).sort((a, b) => junk(a.id) - junk(b.id) || b.count - a.count)) {
     if (sum >= PILLAR_KEEP) break;
     kept.add(it.slot);
     sum += it.count;
