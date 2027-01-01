@@ -7,7 +7,7 @@ import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { blazeStand, leaveSpawner } from "../src/agent/blaze.js";
 import { bowElevation, breakCagedCrystals, dragonHead, shootCrystals } from "../src/agent/end.js";
 import { enderPocket } from "../src/agent/ender.js";
-import { ENDERMEN_KEY, netherSearch, type EndermenSpots } from "../src/agent/nether.js";
+import { ENDERMEN_KEY, gapCrossing, netherSearch, type CrossGapInput, type EndermenSpots } from "../src/agent/nether.js";
 import { fight, holdItem, pickUpDrops, travel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -2239,6 +2239,87 @@ test("find_warped_forest started in a soul sand valley does not head back to the
     assert.doesNotMatch(log, /back toward -40 64 0/, log);
     assert.ok(west > -24, `west to ${west}\n${log}`);
   } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest crosses the drop between it and a forest it sees by gapCrossing, toward the forest", async () => {
+  // PA9, PA11 (2027-01-01): forests seen 100 blocks east past drops of 17-20 to the lava sea; the searches turned away
+  // and walked 380 blocks to the south-west forest.
+  const h = setup();
+  const calls: CrossGapInput[] = [];
+  gapCrossing.cross = async (_rt, _ctx, o) => {
+    calls.push(o);
+    Object.assign(h.world.player, { x: 26.5, y: 64, z: o.edge.z + 0.5 });
+    return { ok: true, at: { x: 26, y: 64, z: o.edge.z }, how: "bridge", why: "12 blocks" };
+  };
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    // open air (no floor) from x 13 to 24; the forest's nylium past it
+    for (let x = 13; x <= 24; x++) for (let z = -40; z <= 40; z++) world.blocks.delete(`${x},63,${z}`);
+    for (let x = 30; x <= 36; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 63, z }, "minecraft:warped_nylium");
+    world.noPath = (p, t) => Math.hypot(t.x - p.x, t.z - p.z) > 3 && (p.x < 13) !== (t.x < 13);
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = seen.join("\n");
+    assert.equal(calls.length, 1, log);
+    assert.equal(calls[0]!.direction, "east", log);
+    assert.ok(calls[0]!.toward.x >= 30 && calls[0]!.lava, JSON.stringify(calls[0]));
+    assert.match(log, /over the drop at 13 63 -?\d+ by a bridge toward 3\d 63 -?\d+: at 26 64 -?\d+ \(12 blocks\)/, log);
+    assert.match(String(j.result), /in the warped forest, on warped nylium at 3\d 64/, `${String(j.result)}\n${log}`);
+  } finally {
+    gapCrossing.cross = undefined;
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("find_warped_forest boxed in on a ledge crosses a drop by gapCrossing the way least looked at, and a failed one not again", async () => {
+  // E3 19:45-20:06 (2027-01-01) at 63 40 -59: drops every way, the tunnel west stopped at a drop of 20; PA10 -49 51 -23
+  // for 20 minutes.
+  const h = setup();
+  const calls: CrossGapInput[] = [];
+  gapCrossing.cross = async (_rt, _ctx, o) => {
+    calls.push(o);
+    if (calls.length === 1) return { ok: false, at: o.edge, how: "none", why: "gap longer than 12" };
+    const d = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }[o.direction!]!;
+    Object.assign(h.world.player, { x: o.edge.x + d[0]! * 14 + 0.5, y: 64, z: o.edge.z + d[1]! * 14 + 0.5 });
+    return { ok: true, at: o.edge, how: "bridge", why: "" };
+  };
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    // a ledge of 3 round the player, open air round it to 12 off, ground again past that
+    for (let x = -40; x <= 40; x++)
+      for (let z = -40; z <= 40; z++) {
+        const r = Math.max(Math.abs(x), Math.abs(z));
+        if (r > 3 && r <= 12) world.blocks.delete(`${x},63,${z}`);
+      }
+    world.noPath = (p, t) => Math.hypot(t.x - p.x, t.z - p.z) > 3;
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 25 }));
+    let off = false;
+    for (let i = 0; i < 800 && rt.jobs.get(job.id)!.state === "running" && !off; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      off = Math.max(Math.abs(world.player.x), Math.abs(world.player.z)) > 13;
+    }
+    const log = seen.join("\n");
+    assert.ok(off, `off the ledge: ${JSON.stringify(world.player)}\n${log}`);
+    assert.match(log, /every way from -?\d+ 64 -?\d+ is blocked: over the drop at -?\d+ 63 -?\d+ \([a-z-]+\), the way least looked at/, log);
+    assert.match(log, /no way over the drop at -?\d+ 63 -?\d+ toward -?\d+ 64 -?\d+: gap longer than 12/, log);
+    assert.ok(calls.length >= 2, log);
+    const [a, b] = [calls[0]!.edge, calls[1]!.edge];
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= 8, `the failed drop tried again: ${JSON.stringify(calls.map((c) => c.edge))}`);
+  } finally {
+    gapCrossing.cross = undefined;
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
   }

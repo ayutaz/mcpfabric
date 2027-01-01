@@ -422,6 +422,30 @@ const PORTAL_BACK_MS = 240_000;
 const DROP_DEEP = 4;
 /** A step round a drop found this close does not head toward it. */
 const DROP_NEAR = 6;
+/** What crossGap (mine.ts, SPEED) is given and gives back: over a drop or lava where a tunnel stopped at its edge. */
+export interface CrossGapInput {
+  edge: Pos;
+  floor?: Pos;
+  toward: Pos;
+  lava: boolean;
+  direction?: "north" | "south" | "east" | "west";
+  prefer?: "down" | "bridge";
+  maxSeconds: number;
+  minHealth: number;
+}
+export interface CrossGapResult {
+  ok: boolean;
+  at: Pos;
+  how: "down" | "bridge" | "none";
+  why: string;
+}
+export type CrossGap = (rt: AgentRuntime, ctx: JobContext, o: CrossGapInput) => Promise<CrossGapResult>;
+/** The way over a drop the searches use (set to mine.ts's crossGap; tests put a stand-in here). */
+export const gapCrossing: { cross?: CrossGap } = {};
+/** A drop where crossing failed is not tried again within this many blocks. */
+const CROSS_TRIED_R = 8;
+/** Time for one crossing (a bridge of 12 placed and checked one block at a time, or a column dug down). */
+const CROSS_MS = 120_000;
 /** Times one arm is turned back from a drop's edge before it is given up for the next. */
 const EDGE_SKIPS = 3;
 /** Basalt deltas (no route for travel in their pillars and ledges; E1 12-30 18:23 stuck at -79 57 -3). */
@@ -720,8 +744,44 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   const lowStop = (low: { health: number; at: Pos }): JobFailure =>
     new JobFailure(`stopped for safety: health ${low.health.toFixed(0)} (limit ${minHealth}), hurt on the way at ${fmtPos(low.at)} — retreat, eat or heal first, then run it again (it goes on from here)`);
 
+  /** Drops where a crossing failed (not tried again close by). */
+  const crossTried: Pos[] = [];
+  /** Over or down a drop by gapCrossing, toward `o.toward`; true when it got over (the walk goes on from there). */
+  const crossOver = async (o: Omit<CrossGapInput, "maxSeconds" | "minHealth">): Promise<boolean> => {
+    const before = await rt.body.self();
+    const box = timeBoxed(ctx, CROSS_MS + 10_000);
+    let r: CrossGapResult;
+    try {
+      r = await gapCrossing.cross!(rt, box.sub, { ...o, maxSeconds: CROSS_MS / 1000, minHealth });
+    } catch (err) {
+      if (err instanceof JobCancelled && box.timedOut() && !ctx.signal.aborted) {
+        await rt.body.navStop().catch(() => undefined);
+        r = { ok: false, at: feetOf(await rt.body.self()), how: "none", why: `took over ${CROSS_MS / 1000} s` };
+      } else if (err instanceof JobFailure && !err.message.startsWith("stopped")) {
+        r = { ok: false, at: feetOf(await rt.body.self()), how: "none", why: err.message.slice(0, 100) };
+      } else throw err;
+    } finally {
+      box.done();
+    }
+    const after = await rt.body.self();
+    walked += Math.round(horizontalDistance(before, after));
+    if (r.ok) {
+      ctx.log(`over the drop at ${fmtPos(o.edge)} ${r.how === "bridge" ? "by a bridge" : r.how === "down" ? "down a dug column" : ""} toward ${fmtPos(o.toward)}: at ${fmtPos(feetOf(after))}${r.why ? ` (${r.why})` : ""}`);
+      return true;
+    }
+    crossTried.push(o.edge);
+    ctx.log(`no way over the drop at ${fmtPos(o.edge)} toward ${fmtPos(o.toward)}: ${r.why}`);
+    return false;
+  };
+
   /** A walk of one step toward `to` (its y a guess): travel, else a straight tunnel the dominant way. */
-  const stepToward = async (to: Pos, awayFrom?: Pos): Promise<boolean> => {
+  /**
+   * `cross`: a place worth crossing a drop for (a forest seen past it, or the only way on from here): where the tunnel
+   * stops at a drop's edge, gapCrossing goes over or down it toward there. PA9, PA11 (2027-01-01): forests seen 100
+   * blocks east (123 -74, 159 -33, 167 -29) past drops of 17-20 to the lava sea; the searches turned away and walked
+   * 380 blocks to the south-west forest (38 and 26 minutes to it).
+   */
+  const stepToward = async (to: Pos, awayFrom?: Pos, cross?: Pos): Promise<boolean> => {
     const before = await rt.body.self();
     const box = timeBoxed(ctx, STEP_MS);
     // Away from blazes travel walks on whatever the health (it would stop among them otherwise). Hurt and no farther
@@ -819,6 +879,12 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         edges.push(edge);
         const fl = DROP_FLOOR.exec(err.message);
         if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= CLIMB_BELOW) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]), top: edge.y + 1 });
+        const lava = !fl || FLOOR_BAD.test(fl[2]!);
+        const floor = fl && !lava ? { x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) } : undefined;
+        if (cross && gapCrossing.cross && !crossTried.some((c) => horizontalDistance(c, edge) < CROSS_TRIED_R)) {
+          const r = await crossOver({ edge, floor, toward: cross, lava, direction: direction as CrossGapInput["direction"] });
+          if (r) return true;
+        }
         await offTheEdge(edge);
       }
       return n > 0;
@@ -947,7 +1013,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       const k = Math.min(1, STEP / Math.max(1, horizontalDistance(me, wp)));
       const to = { x: Math.floor(me.x + (wp.x - me.x) * k), y: Math.floor(me.y), z: Math.floor(me.z + (wp.z - me.z) * k) };
       ctx.progress(`back to ${name} at ${fmtPos(forest)}: to ${fmtPos(to)} (${tally()})`);
-      if (await stepToward(to)) stuck = 0;
+      if (await stepToward(to, undefined, what === "forest" ? forest : undefined)) stuck = 0;
       else if (++stuck >= 3) {
         ctx.log(`no way on toward ${name} at ${fmtPos(forest)} from ${fmtPos(feetOf(await rt.body.self()))}: searching from here`);
         return undefined;
@@ -998,7 +1064,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
           if (d <= 6) break;
           const f = Math.min(1, STEP / d);
           const to = { x: Math.floor(from.x + (goal.x - from.x) * f), y: goal.y + 1, z: Math.floor(from.z + (goal.z - from.z) * f) };
-          if (!(await stepToward(to))) break;
+          if (!(await stepToward(to, undefined, goal))) break;
         }
         // The last bit down onto the forest's ground (it may lie under the search's height), once near it.
         const near = await rt.body.self();
@@ -1331,6 +1397,32 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
+          // Over a drop found close by, the way it would go were the drops not there (E3 19:45-20:06 at 63 40 -59: a
+          // ledge with drops every way and the tunnel west stopped at a drop of 20; PA10 -49 51 -23 for 20 minutes).
+          if (gapCrossing.cross) {
+            const open = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: [], blazes: blazeSpots(), edges: [], maxDistance });
+            const over = edges
+              .filter((e) => horizontalDistance(e, from) <= DROP_NEAR + 2 && !crossTried.some((c) => horizontalDistance(c, e) < CROSS_TRIED_R))
+              .map((e) => ({ e, h: headingOf(from, { x: e.x + 0.5, z: e.z + 0.5 }) }))
+              .filter((c) => open.scores[c.h]! > -500)
+              .sort((a, b) => open.scores[b.h]! - open.scores[a.h]!)[0];
+            if (over) {
+              const d = HEADINGS[over.h]!;
+              const ax = Math.abs(over.e.x + 0.5 - from.x) >= Math.abs(over.e.z + 0.5 - from.z);
+              const direction = ax ? (over.e.x + 0.5 > from.x ? "east" : "west") : over.e.z + 0.5 > from.z ? "south" : "north";
+              const toward = { x: Math.floor(from.x + d.x * STEP), y: from.y, z: Math.floor(from.z + d.z * STEP) };
+              ctx.log(`every way from ${fmtPos(from)} is blocked: over the drop at ${fmtPos(over.e)} (${HEADINGS[over.h]!.name}), the way least looked at`);
+              const fl = floors.find((f) => horizontalDistance(f, over.e) <= 3);
+              if (await crossOver({ edge: over.e, floor: fl ? { x: fl.x, y: fl.y, z: fl.z } : undefined, toward, lava: !fl, direction })) {
+                st.heading = over.h;
+                st.last = feetOf(await rt.body.self());
+                st.blocked = [];
+                boxed = 0;
+                save();
+                continue;
+              }
+            }
+          }
           if (boxed >= 2 && retraced < RETRACE_PER_JOB && !(st.bad ?? []).some((b) => horizontalDistance(b, from) < 8)) {
             retraced++;
             st.bad = [...(st.bad ?? []), { ...from }].slice(-40);
