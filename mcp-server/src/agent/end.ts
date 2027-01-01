@@ -333,7 +333,7 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
     shaft = await digShaft(rt, ctx, { area, stopAt: STRONGHOLD_BLOCK, maxSeconds: Math.max(60, (deadline - Date.now()) / 1000), minHealth });
   } catch (err) {
     if (!(err instanceof JobFailure)) throw err;
-    throw new JobFailure(`${err.message}. The stronghold starts under the chunk at ${corner.x} ${corner.z}${confirmed ? " (a throw beside it confirmed it)" : ""}, its first room 3 to 5 blocks in from that corner and 30 to 80 down: run find_stronghold again (it goes on from that corner with no first throws), or dig there another way (a staircase, or dig_tunnel at its level). ${throws}`);
+    throw new JobFailure(`${err.message}. The stronghold starts under the chunk at ${corner.x} ${corner.z}${confirmed ? " (a throw beside it confirmed it)" : ""}, its first room 3 to 5 blocks in from that corner and 30 to 80 down: run find_stronghold again with x ${corner.x} z ${corner.z} (from that corner, with no eyes thrown), or dig there another way (a staircase, or dig_tunnel at its level). ${throws}`);
   }
   times.push(`shaft ${((Date.now() - t2) / 1000).toFixed(0)} s`);
   const eyes = await count(rt, EYE);
