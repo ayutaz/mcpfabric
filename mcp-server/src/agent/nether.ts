@@ -19,7 +19,7 @@ import { pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
 import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
-import { digTunnel } from "./mine.js";
+import { crossGap, digTunnel, type CrossGapOptions, type CrossGapResult } from "./mine.js";
 import type { AgentRuntime } from "./runtime.js";
 import { digUp, Guard, travel, vitals } from "./skills.js";
 
@@ -422,26 +422,11 @@ const PORTAL_BACK_MS = 240_000;
 const DROP_DEEP = 4;
 /** A step round a drop found this close does not head toward it. */
 const DROP_NEAR = 6;
-/** What crossGap (mine.ts, SPEED) is given and gives back: over a drop or lava where a tunnel stopped at its edge. */
-export interface CrossGapInput {
-  edge: Pos;
-  floor?: Pos;
-  toward: Pos;
-  lava: boolean;
-  direction?: "north" | "south" | "east" | "west";
-  prefer?: "down" | "bridge";
-  maxSeconds: number;
-  minHealth: number;
-}
-export interface CrossGapResult {
-  ok: boolean;
-  at: Pos;
-  how: "down" | "bridge" | "none";
-  why: string;
-}
+/** What crossGap (mine.ts) is given and gives back: over a drop or lava where a tunnel stopped at its edge. */
+export type CrossGapInput = CrossGapOptions;
 export type CrossGap = (rt: AgentRuntime, ctx: JobContext, o: CrossGapInput) => Promise<CrossGapResult>;
-/** The way over a drop the searches use (set to mine.ts's crossGap; tests put a stand-in here). */
-export const gapCrossing: { cross?: CrossGap } = {};
+/** The way over a drop the searches use (tests put a stand-in here). */
+export const gapCrossing: { cross?: CrossGap } = { cross: crossGap };
 /** A drop where crossing failed is not tried again within this many blocks. */
 const CROSS_TRIED_R = 8;
 /** Time for one crossing (a bridge of 12 placed and checked one block at a time, or a column dug down). */
@@ -880,7 +865,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const fl = DROP_FLOOR.exec(err.message);
         if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= CLIMB_BELOW) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]), top: edge.y + 1 });
         const lava = !fl || FLOOR_BAD.test(fl[2]!);
-        const floor = fl && !lava ? { x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) } : undefined;
+        const floor = fl && !lava ? { x: Number(fl[3]), y: Number(fl[4]), z: Number(fl[5]) } : undefined;
         if (cross && gapCrossing.cross && !crossTried.some((c) => horizontalDistance(c, edge) < CROSS_TRIED_R)) {
           const r = await crossOver({ edge, floor, toward: cross, lava, direction: direction as CrossGapInput["direction"] });
           if (r) return true;
@@ -1397,32 +1382,6 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
-          // Over a drop found close by, the way it would go were the drops not there (E3 19:45-20:06 at 63 40 -59: a
-          // ledge with drops every way and the tunnel west stopped at a drop of 20; PA10 -49 51 -23 for 20 minutes).
-          if (gapCrossing.cross) {
-            const open = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: [], blazes: blazeSpots(), edges: [], maxDistance });
-            const over = edges
-              .filter((e) => horizontalDistance(e, from) <= DROP_NEAR + 2 && !crossTried.some((c) => horizontalDistance(c, e) < CROSS_TRIED_R))
-              .map((e) => ({ e, h: headingOf(from, { x: e.x + 0.5, z: e.z + 0.5 }) }))
-              .filter((c) => open.scores[c.h]! > -500)
-              .sort((a, b) => open.scores[b.h]! - open.scores[a.h]!)[0];
-            if (over) {
-              const d = HEADINGS[over.h]!;
-              const ax = Math.abs(over.e.x + 0.5 - from.x) >= Math.abs(over.e.z + 0.5 - from.z);
-              const direction = ax ? (over.e.x + 0.5 > from.x ? "east" : "west") : over.e.z + 0.5 > from.z ? "south" : "north";
-              const toward = { x: Math.floor(from.x + d.x * STEP), y: from.y, z: Math.floor(from.z + d.z * STEP) };
-              ctx.log(`every way from ${fmtPos(from)} is blocked: over the drop at ${fmtPos(over.e)} (${HEADINGS[over.h]!.name}), the way least looked at`);
-              const fl = floors.find((f) => horizontalDistance(f, over.e) <= 3);
-              if (await crossOver({ edge: over.e, floor: fl ? { x: fl.x, y: fl.y, z: fl.z } : undefined, toward, lava: !fl, direction })) {
-                st.heading = over.h;
-                st.last = feetOf(await rt.body.self());
-                st.blocked = [];
-                boxed = 0;
-                save();
-                continue;
-              }
-            }
-          }
           if (boxed >= 2 && retraced < RETRACE_PER_JOB && !(st.bad ?? []).some((b) => horizontalDistance(b, from) < 8)) {
             retraced++;
             st.bad = [...(st.bad ?? []), { ...from }].slice(-40);
@@ -1479,6 +1438,32 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
             if (floor.top !== undefined && horizontalDistance(await rt.body.self(), floor) > 2) await jumpDown(floor, floor.top);
             st.heading = undefined;
             continue;
+          }
+          // No floor to go down to (or none reached): over a drop found close by, the way it would go were the drops not there (E3 19:45-20:06 at 63 40 -59: a
+          // ledge with drops every way and the tunnel west stopped at a drop of 20; PA10 -49 51 -23 for 20 minutes).
+          if (gapCrossing.cross) {
+            const open = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: [], blazes: blazeSpots(), edges: [], maxDistance });
+            const over = edges
+              .filter((e) => horizontalDistance(e, from) <= DROP_NEAR + 2 && !crossTried.some((c) => horizontalDistance(c, e) < CROSS_TRIED_R))
+              .map((e) => ({ e, h: headingOf(from, { x: e.x + 0.5, z: e.z + 0.5 }) }))
+              .filter((c) => open.scores[c.h]! > -500)
+              .sort((a, b) => open.scores[b.h]! - open.scores[a.h]!)[0];
+            if (over) {
+              const d = HEADINGS[over.h]!;
+              const ax = Math.abs(over.e.x + 0.5 - from.x) >= Math.abs(over.e.z + 0.5 - from.z);
+              const direction = ax ? (over.e.x + 0.5 > from.x ? "east" : "west") : over.e.z + 0.5 > from.z ? "south" : "north";
+              const toward = { x: Math.floor(from.x + d.x * STEP), y: from.y, z: Math.floor(from.z + d.z * STEP) };
+              ctx.log(`every way from ${fmtPos(from)} is blocked: over the drop at ${fmtPos(over.e)} (${HEADINGS[over.h]!.name}), the way least looked at`);
+              const fl = floors.find((f) => horizontalDistance(f, over.e) <= 3);
+              if (await crossOver({ edge: over.e, floor: fl ? { x: fl.x, y: fl.y - 1, z: fl.z } : undefined, toward, lava: !fl, direction })) {
+                st.heading = over.h;
+                st.last = feetOf(await rt.body.self());
+                st.blocked = [];
+                boxed = 0;
+                save();
+                continue;
+              }
+            }
           }
           // Back to a spot it looked from before (it got there, so there is a way), and on from there: FX2 12-31 gave up
           // three times within 40 to 90 s on a ledge (every step failed in seconds), and the model walked on by hand.
