@@ -41,6 +41,8 @@ test("crossGap bridges a gap of 8 over the lava sea to where the floor comes bac
   // west stopped at "a drop ahead, 20 blocks down": 0 blocks walked in 85 s each.
   const world = ledge();
   world.give("minecraft:cobblestone", 16, 1);
+  // Past 48 blocks a ghast does not hold the bridge back, though the entity read returns it.
+  world.mobs.push({ uuid: "g0", type: "minecraft:ghast", x: 18, y: 70, z: 58, health: 10 });
   const { r, state, err } = await cross(world, { edge: { x: 18, y: 60, z: -6 }, toward: { x: 18, y: 61, z: -60 }, lava: true });
   assert.equal(state, "done", err ?? "");
   assert.equal(r!.ok, true, r!.why);
@@ -50,13 +52,13 @@ test("crossGap bridges a gap of 8 over the lava sea to where the floor comes bac
   assert.deepEqual(r!.at, { x: 18, y: 61, z: -14 });
 });
 
-test("crossGap builds no bridge over lava with a ghast near, nor with too few blocks, nor past 12", async () => {
+test("crossGap builds no bridge with a ghast near, nor with too few blocks, nor past 12", async () => {
   const ghast = ledge();
   ghast.give("minecraft:cobblestone", 16, 1);
   ghast.mobs.push({ uuid: "g1", type: "minecraft:ghast", x: 18, y: 70, z: -20, health: 10 });
   const g = await cross(ghast, { edge: { x: 18, y: 60, z: -6 }, toward: { x: 18, y: 61, z: -60 }, lava: true });
   assert.equal(g.r!.ok, false);
-  assert.match(g.r!.why, /no bridge \(a ghast \d+ blocks off, over lava\) and no way down \(lava under the drop\)/, g.r!.why);
+  assert.match(g.r!.why, /a ghast \d+ blocks off: no bridge and no digging down beside the drop with it near/, g.r!.why);
   assert.equal(ghast.blocks.get("18,60,-6"), undefined);
 
   const few = ledge();

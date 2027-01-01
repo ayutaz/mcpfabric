@@ -1196,7 +1196,10 @@ const SHAFT_LOOK = 10;
 const GAP_BRIDGE_MAX = 12;
 /** Blocks carried beyond the gap's length before a bridge is begun (a refused click, a block a blast takes). */
 const GAP_BRIDGE_SPARE = 2;
-/** No bridge over lava with a ghast this close: a fireball knocks a player off a one-block bridge. */
+/**
+ * Nothing across with a ghast this close: a fireball knocks a player off a one-block bridge or the top of the column
+ * it digs down (GAP1 2027-01-02: 4 hurt and off the column 2 blocks down, the one try of five that failed).
+ */
 const GAP_GHAST_R = 48;
 /** In the Nether no digging down to a floor under this: the lava sea is at 31 and its shore is where the walks died. */
 const GAP_DOWN_MIN_Y = 40;
@@ -1253,11 +1256,16 @@ export async function crossGap(rt: AgentRuntime, ctx: JobContext, o: CrossGapOpt
   const line = Array.from({ length: GAP_BRIDGE_MAX + 1 }, (_, i) => up(add(feet, d, i + 1), -1));
   const floors = await rt.body.blocks(line);
   const back = floors.findIndex((b) => solidFloor(b));
-  const ghast = o.lava ? (await rt.body.entities(GAP_GHAST_R, ["hostile"]).catch(() => [])).find((e) => /ghast/.test(e.type)) : undefined;
+  // The radius asked is not a bound on what comes back (GAP1 2027-01-02: a ghast 63 blocks off came back at 48).
+  const ghast = (await rt.body.entities(GAP_GHAST_R, ["hostile"]).catch(() => [])).find((e) => /ghast/.test(e.type) && distance(e, start) <= GAP_GHAST_R);
+  if (ghast) {
+    const why = `a ghast ${Math.round(distance(ghast, start))} blocks off: no bridge and no digging down beside the drop with it near`;
+    ctx.log(`not across the drop at ${fmtPos(o.edge)}: ${why}`);
+    return { ok: false, at: feet, how: "none", why };
+  }
   const bridgeWhy =
     back < 0 ? `the floor does not come back within ${GAP_BRIDGE_MAX} blocks ${dirName}`
     : fillers < back + GAP_BRIDGE_SPARE ? `${fillers} throwaway blocks carried, ${back + GAP_BRIDGE_SPARE} wanted for a gap of ${back}`
-    : ghast ? `a ghast ${Math.round(distance(ghast, start))} blocks off, over lava`
     : "";
 
   // Down: the column under the feet to the floor's level, with no fluid in it or beside it.
