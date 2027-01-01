@@ -101,3 +101,20 @@ test("with a shield, a fight first looks an enderman it gets no nearer to in the
     h.rt.close();
   }
 });
+
+test("travel_to steps to the middle of its cell when a pillar step fails off it, and then climbs", async () => {
+  // PA1 (2027-01-01 10:20): 0.22 off the middle under a low ceiling over the next column, every pillar step failed
+  const h = full();
+  try {
+    const { world, tool } = h;
+    Object.assign(world.player, { x: 0.5, y: 64, z: 0.78 });
+    world.navFail = (p) => (Math.abs(p.z - Math.floor(p.z) - 0.5) > 0.15 ? "pillar_failed" : undefined);
+    const out = await tool("travel_to", { x: 0, y: 64, z: 8, waitSeconds: 50 });
+    assert.match(out, /stepped to its middle/, out);
+    assert.match(out, /arrived near/, out);
+    assert.doesNotMatch(out, /dig_up's staircase/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

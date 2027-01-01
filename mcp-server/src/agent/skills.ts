@@ -426,6 +426,33 @@ function noRouteHint(moves: Required<NavMoves>): string {
     : "even digging, swimming and pillaring (needs cobblestone/dirt in the hotbar) found no way — pick another route; never walk on blind with set_movement (a ledge or a tree top drops you to your death): to go down, dig a staircase (one block ahead and one down at a time; never the block under you over a drop)";
 }
 
+/**
+ * Sneak to the middle of the cell the player stands in (sneaking keeps it off any edge). Returns whether it was off
+ * the middle. The walker's pillar step lets the player stand up to 0.3 off the middle, and then the 0.6-wide body
+ * reaches into the next column: PA1 (2027-01-01 10:20) stood 0.22 off it on a ledge under soul soil two blocks over
+ * that next column, its jumps rose 0.2 blocks, and every pillar step failed for 9 minutes.
+ */
+async function centreInCell(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  const first = await rt.body.self();
+  const mid = { x: Math.floor(first.x) + 0.5, z: Math.floor(first.z) + 0.5 };
+  let off = false;
+  for (let i = 0; i < 6; i++) {
+    const s = await rt.body.self();
+    const d = Math.hypot(mid.x - s.x, mid.z - s.z);
+    if (d <= 0.12) break;
+    off = true;
+    await rt.body.lookAt({ x: mid.x, y: s.y + 1.62, z: mid.z }).catch(() => undefined);
+    try {
+      await rt.body.setMovement({ forward: true, sneak: true });
+      await ctx.sleep(Math.min(400, Math.max(60, d * 600)));
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
+    await ctx.sleep(150);
+  }
+  return off;
+}
+
 /** Walk to `target` in segments, re-planning around obstacles. */
 /**
  * Walks longer than this (blocks, level) that start underground climb out first. 64 at first; on 12-12 a walk of 25
@@ -1411,6 +1438,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let descended = false;
   let stairNote: string | undefined;
   let pillarFails = 0;
+  const centred = new Set<string>();
   let breathWaits = 0;
   let pillarFights = 0;
   let packFights = 0;
@@ -1588,6 +1616,16 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     } else {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
+      // A failed pillar step from off the middle of the cell: step to the middle and try again, once per cell.
+      const cell = `${Math.floor(self.x)},${Math.floor(self.y)},${Math.floor(self.z)}`;
+      if (end === "pillar_failed" && !centred.has(cell)) {
+        centred.add(cell);
+        if (await centreInCell(rt, ctx)) {
+          failures--;
+          ctx.log(`the pillar step failed off the middle of ${cell.replace(/,/g, " ")}: stepped to its middle (the body over the next column bumps its ceiling)`);
+          continue;
+        }
+      }
       // A shaft climbed by pillaring that ends pillar_failed on every segment gains a block or two per segment: D1
       // (12-13) spent eleven travel_to jobs, 15 minutes, going from y 4 to y 52 that way, and R2 six earlier. dig_up's
       // staircase climbed 31 blocks in one job the same day. Switch to it once.

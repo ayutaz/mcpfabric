@@ -53,7 +53,7 @@ export class FakeWorld implements Bridge {
   /** Reads of an open container that come back empty before its contents arrive. */
   containerLag = 0;
   /** Every navigation ends with this state without moving the player (e.g. "pillar_failed"). */
-  navFail: string | undefined;
+  navFail: string | ((p: P) => string | undefined) | undefined;
   /** Called on each block read (e.g. to knock the player off a cell between reads). */
   onBlocks: ((positions: P[], tool: boolean) => void) | undefined;
   /** Added to where a walk to stand on a cell ends (a step short or past it). */
@@ -335,8 +335,9 @@ export class FakeWorld implements Bridge {
         if (this.strandedAbove !== undefined && p.y > this.strandedAbove) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathDown && a.y < p.y - 2) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (this.noPathUp && a.y > p.y + 1 && !(this.pillarUp && a.allowPillar === true)) throw new BridgeError({ code: "not_found", message: "No path found" });
-        if (this.navFail) {
-          this.navState = this.navFail;
+        const navFail = typeof this.navFail === "function" ? this.navFail(p) : this.navFail;
+        if (navFail) {
+          this.navState = navFail;
           return { started: true, pathLength: 5 };
         }
         // Arrive on the target when asked to get closer than a block, else next to it.
