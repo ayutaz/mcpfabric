@@ -3342,6 +3342,13 @@ const ENDER_WALKS = 16;
 /** An enderman this far off or more is first looked in the eyes to come over (it teleports near), then walked to. */
 const ENDER_CALL_FROM = 6;
 /**
+ * A hunt for pearls eats between endermen under this health, and calls one over or walks to one further off only at
+ * this health or more, with no other enderman within ENDER_CROWD. FA4 (2027-01-01) walked to endermen 50 to 65 blocks
+ * off at health 11 to 14, called more over, and was slain by them.
+ */
+const ENDER_HUNT_HEALTH = 14;
+const ENDER_CROWD = 8;
+/**
  * How far a seeking hunt looks for its animals before a blind leg (blocks). Within the 64 that the Nether jobs take
  * entities from without a line of sight (team-lead 12-30: taken as what a player would hear or see from a rise).
  */
@@ -4299,11 +4306,27 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         }
         // Hunting pearls: endermen seen further off (up to ENDER_SIGHT, about level): walk there and go on.
         if (Date.now() - quietSince > 1500 && opts.pearls && types?.some((t) => /enderman$/.test(t)) && enderWalks < ENDER_WALKS) {
-          const here = await rt.body.self();
+          let here = await rt.body.self();
+          // Fed and healed before walking on (the walk does not fight what follows it).
+          if (here.health < ENDER_HUNT_HEALTH || here.food <= 14) {
+            await lower();
+            const food = here.food < 20 ? await eatBest(rt, ctx).catch(() => undefined) : undefined;
+            await equipWeapon(rt).catch(() => undefined);
+            if (food) {
+              ctx.log(`ate ${food} before walking on (health ${here.health.toFixed(0)}, food ${here.food})`);
+              continue;
+            }
+            // Full: health comes back by itself in a few seconds.
+            if (here.food >= 18 && here.health < ENDER_HUNT_HEALTH) {
+              await ctx.sleep(1000);
+              continue;
+            }
+            here = await rt.body.self();
+          }
           const far = (await rt.body.entities(ENDER_SIGHT, ["hostile"]).catch(() => [] as NearbyEntity[]))
             .filter((e) => /enderman$/.test(e.type) && e.distance > radius && Math.abs(e.y - here.y) <= ENDER_SIGHT_DY && (walkedTo.get(e.uuid) ?? 0) < 2 && !((skip.get(e.uuid) ?? 0) > Date.now()))
             .sort((a, b) => a.distance - b.distance)[0];
-          if (far) {
+          if (far && here.health >= ENDER_HUNT_HEALTH) {
             enderWalks++;
             walkedTo.set(far.uuid, (walkedTo.get(far.uuid) ?? 0) + 1);
             const to = { x: Math.round(far.x), y: Math.round(far.y), z: Math.round(far.z) };
@@ -4342,6 +4365,16 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         await ctx.sleep(250);
         continue;
       }
+      // Hunting pearls: eat between endermen, with none at arm's length (the hunt is one long job, not one per fight).
+      if (opts.pearls && mobs.every((x) => x.distance > 4) && (self.food <= 14 || (self.health < ENDER_HUNT_HEALTH && self.food < 20))) {
+        await lower();
+        const food = await eatBest(rt, ctx).catch(() => undefined);
+        await equipWeapon(rt).catch(() => undefined);
+        if (food) {
+          ctx.log(`ate ${food} between endermen (health ${self.health.toFixed(0)}, food ${self.food})`);
+          continue;
+        }
+      }
       quietSince = 0;
       const m = target ? (mobs.find((x) => x.uuid === target!.uuid) ?? mobs[0]) : mobs[0];
       target = m;
@@ -4351,7 +4384,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         if (chase?.uuid !== m.uuid) {
           chase = { uuid: m.uuid, best: m.distance, since: now };
           // Called over first, not walked up to: it teleports near the player (team-lead 01-01: make the call the rule).
-          if (m.distance >= ENDER_CALL_FROM && (await callOver(m, self, `${fmtDistance(m.distance)} off`))) continue;
+          const crowd = mobs.some((x) => x.uuid !== m.uuid && /enderman$/.test(x.type) && x.distance < ENDER_CROWD);
+          if (m.distance >= ENDER_CALL_FROM && self.health >= ENDER_HUNT_HEALTH && !crowd && (await callOver(m, self, `${fmtDistance(m.distance)} off`))) continue;
         }
         else if (m.distance < chase.best - 1.5) chase = { uuid: m.uuid, best: m.distance, since: now };
         else if (now - chase.since > CHASE_STALL_MS) {

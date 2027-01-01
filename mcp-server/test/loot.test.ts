@@ -178,3 +178,22 @@ test("a fight for pearls walks to endermen seen beyond its radius, calls them ov
     h.rt.close();
   }
 });
+
+test("a fight for pearls eats and heals before walking to an enderman further off, and calls none over while low", async () => {
+  // FA4 (2027-01-01): walked to endermen 50 to 65 blocks off at health 11 to 14, called more over, slain by them
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.slots.set(33, { id: "minecraft:shield", count: 1 });
+    Object.assign(world.player, { health: 12, food: 10 });
+    setTimeout(() => (world.player.health = 20), 5000);
+    world.mobs.push({ uuid: "far", type: "minecraft:enderman", x: 0, y: 64, z: 40, health: 40, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 16, maxSeconds: 40, pearls: 1, waitSeconds: 45 });
+    assert.match(out, /ate cooked_beef before walking on \(health 12, food 10\)/, out);
+    assert.match(out, /walking to one seen at 0 64 40/, out);
+    assert.match(out, /enough: 1 ender pearls/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
