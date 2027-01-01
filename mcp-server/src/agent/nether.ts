@@ -15,7 +15,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
-import { pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
+import { knownSpawners, pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
 import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -1348,12 +1348,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   // By the fortress (where a0-rods left the player): from the player's own portal instead.
   if (!fortress) {
     const at = feetOf(await rt.body.self());
-    let spawner: Pos | undefined;
-    try {
-      spawner = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
-    } catch {
-      // no memory database
-    }
+    const spawner: Pos | undefined = knownSpawners(rt, world, at)[0];
     const bySpawner = spawner && horizontalDistance(spawner, at) <= FORTRESS_NEAR ? spawner : undefined;
     const crowd = bySpawner ? undefined : await blazeCrowd();
     const portal = bySpawner || crowd ? portalNear(at) : undefined;
