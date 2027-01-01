@@ -3354,6 +3354,28 @@ export interface FightOptions {
    * endermen seen up to ENDER_SIGHT blocks off before giving up (the hunt goes on without a new call).
    */
   pearls?: number;
+  /**
+   * Sheep: stop once the beds carried and the beds the wool carried makes (3 of one colour a bed) come to this many.
+   * E3 (2027-01-01) had 14 white wool and 2 beds 145 s before its first 300 s hunt ended, and after crafting 2 beds
+   * hunted 171 s more with the 8 wool that made the last 2.
+   */
+  beds?: number;
+}
+
+/** Beds carried, and beds the wool carried makes (3 of one colour a bed), from item counts. */
+export function bedsInHand(counts: Record<string, number>): { beds: number; more: number; wool: string } {
+  let beds = 0;
+  let more = 0;
+  let wool = "";
+  let most = 0;
+  for (const [id, n] of Object.entries(counts)) {
+    if (/_bed$/.test(id)) beds += n;
+    else if (/_wool$/.test(id)) {
+      more += Math.floor(n / 3);
+      if (n > most) [most, wool] = [n, id];
+    }
+  }
+  return { beds, more, wool: wool ? `${most} ${shortId(wool)}` : "no wool" };
 }
 
 /** How often a hold asks its `until`. */
@@ -4153,6 +4175,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const sighted = new Set<string>();
   let enderWalks = 0;
   let pearlCheck = 0;
+  let bedCheck = 0;
   /** Look an enderman in the eyes over the raised shield, then down toward it: it comes once no longer stared at. */
   const callOver = async (m: NearbyEntity, self: Pos, why: string): Promise<boolean> => {
     const g = glanced.get(m.uuid);
@@ -4173,6 +4196,11 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const summary = (why: string) =>
     `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${outOfReach ? `, ${outOfReach} left out of reach` : ""}${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
   let cornered = false;
+  /** With `beds`: why the wool hunt is over, or "" while the beds and the wool carried make fewer. */
+  const bedsEnough = async (): Promise<string> => {
+    const b = bedsInHand(await rt.body.itemCounts().catch(() => ({}) as Record<string, number>));
+    return opts.beds && b.beds + b.more >= opts.beds ? `enough for ${opts.beds} beds: ${b.beds} carried and wool for ${b.more} more (${b.wool}) — craft_item the beds now with count ${opts.beds}, the beds in all` : "";
+  };
   try {
     for (;;) {
       ctx.checkpoint();
@@ -4181,6 +4209,11 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         pearlCheck = Date.now();
         const have = (await rt.body.itemCounts().catch(() => ({}) as Record<string, number>))["minecraft:ender_pearl"] ?? 0;
         if (have >= opts.pearls) return summary(`enough: ${have} ender pearls`);
+      }
+      if (opts.beds && Date.now() - bedCheck > UNTIL_EVERY_MS) {
+        bedCheck = Date.now();
+        const enough = await bedsEnough();
+        if (enough) return summary(enough);
       }
       let self: SelfState;
       try {
@@ -4240,6 +4273,12 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         // (2027-01-01) left them on the ground and picked them up by hand afterwards, into a full inventory.
         if (types && LOOT_MOB.test(target.type)) await pickUpLoot(rt, ctx, target);
         target = undefined;
+        // The wool that makes the last bed: done here, not on to the next sheep first.
+        if (opts.beds) {
+          bedCheck = Date.now();
+          const enough = await bedsEnough();
+          if (enough) return summary(enough);
+        }
       }
       if (mobs.length === 0) {
         quietSince ||= Date.now();

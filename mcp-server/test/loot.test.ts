@@ -216,3 +216,24 @@ test("a fight steps to open ground an enderman up on a ledge is in sight from, w
     h.rt.close();
   }
 });
+
+test("a fight for wool stops once the beds carried and the beds its wool makes come to `beds`, before walking if they already do", async () => {
+  // E3 (2027-01-01): 14 white wool and 2 beds 145 s before its 300 s hunt ended, then 171 s more with wool for the last 2.
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.give("minecraft:white_bed", 1, 20).give("minecraft:white_bed", 1, 21).give("minecraft:white_wool", 11, 22).give("minecraft:gray_wool", 2, 23);
+    world.mobs.push({ uuid: "s1", type: "minecraft:sheep", x: 3, y: 64, z: 0, health: 8, kind: "passive", drop: "minecraft:white_wool" });
+    world.mobs.push({ uuid: "s2", type: "minecraft:sheep", x: 0, y: 64, z: 20, health: 8, kind: "passive", drop: "minecraft:white_wool" });
+    const out = await tool("fight", { types: ["sheep"], radius: 24, seek: 8, maxSeconds: 60, beds: 6, waitSeconds: 50 });
+    assert.match(out, /enough for 6 beds: 2 carried and wool for 4 more \(12 white_wool\) — craft_item the beds now with count 6/, out);
+    assert.ok(world.mobs.some((m) => m.uuid === "s2"), "the second sheep is left alone");
+    assert.ok(world.player.z < 10, `it did not walk on toward the second sheep (at z ${world.player.z})`);
+    const again = await tool("fight", { types: ["sheep"], radius: 24, seek: 8, maxSeconds: 60, beds: 6, waitSeconds: 50 });
+    assert.match(again, /enough for 6 beds: 2 carried[\s\S]*: 0 hits/, again);
+    assert.ok(world.mobs.some((m) => m.uuid === "s2"));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

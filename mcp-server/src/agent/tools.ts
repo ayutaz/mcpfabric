@@ -1075,12 +1075,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       hold: z.boolean().optional().default(false).describe("Stay on this spot and hit only what comes within reach (hunting from a shelter). A carried shield goes to the off hand and is held up toward blazes, skeletons or ghasts shooting from out of reach."),
       seek: z.number().int().min(0).max(12).optional().default(0).describe("With `types`: when none are in range, explore up to this many legs to find them (hunting for food). Animals only: started underground, it climbs out first. Legs avoid headings the map shows over ocean or river, and ground a search found empty in the last two hours. Fish (salmon, cod): swims a short way toward the nearest one seen within 48 blocks and no deeper than y 57, at least 8 times. A hunt for meat that finds none goes on after the salmon and cod it saw on the way (after three empty legs if it saw three or more)."),
       pearls: z.number().int().min(1).max(16).optional().describe('With types ["enderman"]: stop once you carry this many ender pearls; until then, with none within `radius`, it walks to endermen seen up to 64 blocks off and goes on (one job for the whole hunt).'),
+      beds: z.number().int().min(1).max(16).optional().describe('With types ["sheep"]: stop once the beds you carry and the beds your wool makes (3 of one colour a bed) come to this many, before it walks anywhere if they already do.'),
       waitSeconds,
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
       startJob(rt, session, "fight", args.hold ? `holding, within ${args.radius}` : `within ${args.radius}`, args.waitSeconds, async (ctx) =>
-        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), creepers: args.creepers, hold: args.hold, seek: args.seek, ...(args.pearls ? { pearls: args.pearls } : {}) }),
+        fight(rt, ctx, { radius: args.radius, types: args.types, maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), creepers: args.creepers, hold: args.hold, seek: args.seek, ...(args.pearls ? { pearls: args.pearls } : {}), ...(args.beds ? { beds: args.beds } : {}) }),
       ),
   },
   {
@@ -1379,7 +1380,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "Background job: plan and craft an item including intermediates (planks → sticks → tool) with the recipe book, using the 2×2 grid or a crafting table (walks to a nearby one, or places one from the inventory). Fails with the plan if materials are missing or a smelting step is needed.",
     inputSchema: {
       item: z.string(),
-      count: z.number().int().min(1).max(640).optional().default(1),
+      count: z.number().int().min(1).max(640).optional().default(1).describe("How many to have in all: what you carry counts (2 beds carried and count 6 crafts 4)."),
       waitSeconds,
     },
     annotations: WRITE,
