@@ -3157,6 +3157,30 @@ test("break_cages keeps off a column's foot while a breath cloud is near it, and
   }
 });
 
+test("break_cages lays its bridge with stone bricks rather than netherrack, which a crystal's blast sets burning for good", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    world.slots.delete(4);
+    world.give("minecraft:netherrack", 64, 4).give("minecraft:stone_bricks", 20, 20);
+    const watch = setInterval(() => {
+      if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    const bridge = [...world.blocks.entries()].filter(([k]) => /^2[4-8],79,0$/.test(k));
+    assert.ok(bridge.length >= 3 && bridge.every(([, v]) => v.includes("stone_bricks")), `a bridge of stone bricks: ${JSON.stringify(bridge)}\n${log}`);
+    assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages starts with the cage tried least in earlier jobs", async () => {
   // E2 2027-01-01: each job after a death began again at the first cage in sight, the one it had been thrown off.
   const h = setup();

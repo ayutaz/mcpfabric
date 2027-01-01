@@ -601,6 +601,17 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
     const total = (id: string) => stacks.filter((b) => b.id === id).reduce((n, b) => n + b.count, 0);
     return stacks.map((b) => b.id).sort((a, b) => total(b) - total(a))[0];
   };
+  /**
+   * The bridge's block: as handBlock, but netherrack only when nothing else is left. The caged crystal's blast can set
+   * fire on the bridge (3 to 8 out from it, at its height), and on netherrack fire never goes out: the way back along
+   * the bridge after the shot would go through it (SPEED 2027-01-01: the runs now come with hundreds of netherrack).
+   */
+  const bridgeBlock = async (): Promise<string | undefined> => {
+    const inv = await rt.body.inventory();
+    const stacks = [...inv.hotbar, ...inv.main].filter((b) => (PILLAR_BLOCK.test(b.id) || HAND_BLOCK.test(b.id)) && b.id !== "minecraft:netherrack");
+    const total = (id: string) => stacks.filter((b) => b.id === id).reduce((n, b) => n + b.count, 0);
+    return stacks.map((b) => b.id).sort((a, b) => total(b) - total(a))[0] ?? (await handBlock());
+  };
   if (!(await pillarBlock()) && ![...inv0.hotbar, ...inv0.main].some((st) => HAND_BLOCK.test(st.id))) throw new JobFailure("needs cobblestone (or cobbled deepslate, netherrack, dirt...) to pillar up (about 50 per cage)");
   const steady = async () => vitals(rt, minHealth).catch(async (err) => {
     const food = await eatBest(rt, ctx);
@@ -956,8 +967,8 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         ctx.progress(`cage at ${fmtPos(c)}: bridging out, ${k} of ${steps}`);
         const [under] = await rt.body.blocks([cell]);
         if (under?.air !== false) {
-          // Laid by hand: stone and stone bricks too, brought to the hotbar by holdItem.
-          const block = await handBlock();
+          // Laid by hand: stone and stone bricks too, brought to the hotbar by holdItem; netherrack last.
+          const block = await bridgeBlock();
           if (!block) {
             ctx.log(`out of blocks for the bridge at ${fmtPos(cell)}`);
             return false;
