@@ -674,6 +674,38 @@ test("a cloud that comes down on the player on the island does not stop the walk
   }
 });
 
+test("a cloud that comes down on the player on the island: it runs out of it first, not on through its middle", async () => {
+  // LC1 (practice 2027-01-01 17:11): a cloud came down on the player on the way to a cage's column, the walk went on
+  // past the cloud's middle (20 → 5 in 5 s) and the player died 2 s later.
+  const { world, rt } = endWorld();
+  world.give("minecraft:cobblestone", 64, 4);
+  raiseIsland(world);
+  Object.assign(world.player, { dimension: "minecraft:the_end", x: 76.5, y: 63, z: 0.5 });
+  world.navPolls = 6;
+  world.mobs.push({ ...cloudAt(74.5, 63, 0.5), uuid: "mid" });
+  let closest = 99;
+  let looks = 0;
+  const call = world.call.bind(world);
+  world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+    if (world.mobs.some((m) => m.uuid === "mid")) {
+      closest = Math.min(closest, Math.hypot(world.player.x - 74.5, world.player.z - 0.5));
+      if (method === "perception.entities" && ++looks >= 40) world.mobs = world.mobs.filter((m) => m.uuid !== "mid");
+    }
+    return call(method, params);
+  }) as typeof world.call;
+  const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 62, y: 63, z: 0 }, { reach: 2 }));
+  try {
+    const j = await waitJob(rt, job.id, 30_000);
+    const log = j.log.join("\n");
+    assert.equal(j.state, "done", `${String(j.result)}\n${log}`);
+    assert.match(log, /ran out of the dragon's breath/, log);
+    assert.ok(closest > 1.5, `came within ${closest.toFixed(1)} of the cloud's middle while it lay there\n${log}`);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
 test("travel with breathStop off (bed_bomb's walks) does not stop for the breath", async () => {
   const { world, rt } = endWorld();
   world.give("minecraft:cobblestone", 64, 4);

@@ -215,6 +215,7 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
   let stepAt = Date.now();
   let looked = 0;
   let breathLooked = 0;
+  let inCloud: { uuid: string; d: number } | undefined;
   for (;;) {
     await ctx.sleep(250);
     // In the End, the dragon's breath at the feet or up to three blocks over them (a pillar step's jump takes the
@@ -231,7 +232,19 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
           await rt.body.navStop();
           return "breath";
         }
-      }
+        // In one off the platform's level with the walk getting no further from its middle in a look (the way leads
+        // past it): stop, and the wait runs out of it the nearest way (LC1, practice 2027-01-01 17:11: the walk to a
+        // cage's column went on through a cloud, 20 → 5 in 5 s, and the player died 2 s later).
+        const inIt = me ? breathAt(clouds, me, 0) : undefined;
+        if (me && inIt && Math.abs(Math.floor(me.y + 0.01) - (END_PLATFORM.y + 1)) > PLATFORM_RISE_MAX) {
+          const d = horizontalDistance(me, inIt);
+          if (inCloud && inCloud.uuid === inIt.uuid && d <= inCloud.d + 0.3) {
+            await rt.body.navStop();
+            return "breath";
+          }
+          inCloud = { uuid: inIt.uuid, d };
+        } else inCloud = undefined;
+      } else inCloud = undefined;
     }
     if (opts.stopForPacks && Date.now() - looked >= 1000) {
       looked = Date.now();
@@ -993,17 +1006,27 @@ async function waitOutBreath(rt: AgentRuntime, ctx: JobContext): Promise<string>
   const until = Date.now() + breathLeftMs(first);
   ctx.progress(`in the End: the dragon's breath lies on the way at ${fmtPos(first)}, waiting out of it for it to go`);
   let dodged = 0;
+  let ran = 0;
   while (Date.now() < until) {
     ctx.checkpoint();
     const clouds = await breathClouds(rt);
     const me = await rt.body.self();
     const at = { ...me, y: await standingLevel(rt) };
     if (!ahead(clouds, at)) {
+      if (ran) return `out of the dragon's breath (a cloud at ${fmtPos(first)}) and off its way, now at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
       return `the dragon's breath lay on the way at ${fmtPos(first)} (radius ${(first.radius ?? 3).toFixed(1)}): waited out of it until it went, now at ${fmtPos(me)}, health ${me.health.toFixed(1)}`;
     }
-    // Reached by it off the platform's level, where a block up or down does not get out of it: back to the walk,
-    // which goes on out of it (E1 12-31 01:21: the wait stood in the cloud there until the player died).
+    // Reached by it off the platform's level, where a block up or down does not get out of it: run out of it the
+    // nearest way first, then wait there (E1 12-31 01:21: the wait stood in the cloud until the player died). The walk
+    // alone went on through it when the way led past its middle (LC1, practice 2027-01-01 17:11: 20 → 5 in 5 s on the
+    // way to a cage's column, and dead 2 s later).
     if (breathAt(clouds, at) && Math.abs(at.y - (END_PLATFORM.y + 1)) > PLATFORM_RISE_MAX) {
+      const left = ran < 2 ? await leaveEndBreath(rt, ctx) : "";
+      ran++;
+      if (left && !breathAt(await breathClouds(rt), await rt.body.self())) {
+        ctx.log(`the dragon's breath (a cloud at ${fmtPos(first)}) reached the player at ${fmtPos(me)}, health ${me.health.toFixed(1)}: ${left}`);
+        continue;
+      }
       return `the dragon's breath (a cloud at ${fmtPos(first)}) reached the player at ${fmtPos(me)}, health ${me.health.toFixed(1)}: walking on out of it`;
     }
     if (breathAt(clouds, at) && dodged < 3) {
