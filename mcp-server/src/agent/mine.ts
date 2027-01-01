@@ -1201,6 +1201,10 @@ const GAP_BRIDGE_SPARE = 2;
  * it digs down (GAP1 2027-01-02: 4 hurt and off the column 2 blocks down, the one try of five that failed).
  */
 const GAP_GHAST_R = 48;
+/** Floor cells on from where the floor comes back, in line, that make it ground to land on (with the first one). */
+const GAP_LAND_AHEAD = 2;
+/** Or solid cells of the 8 round the first one: a ledge, not a one-block pillar or a thin spur. */
+const GAP_LAND_AROUND = 5;
 /** In the Nether no digging down to a floor under this: the lava sea is at 31 and its shore is where the walks died. */
 const GAP_DOWN_MIN_Y = 40;
 /** The deepest drop crossGap digs down beside. */
@@ -1256,6 +1260,19 @@ export async function crossGap(rt: AgentRuntime, ctx: JobContext, o: CrossGapOpt
   const line = Array.from({ length: GAP_BRIDGE_MAX + 1 }, (_, i) => up(add(feet, d, i + 1), -1));
   const floors = await rt.body.blocks(line);
   const back = floors.findIndex((b) => solidFloor(b));
+  // Where the floor comes back has to be ground, not a pillar or a spur over the same drop: PE1 (2027-01-02 01:48)
+  // bridged 4 blocks onto the floor at 201 57 15, stepped one block on and fell 28 blocks into the lava sea.
+  let landWhy = "";
+  if (back >= 0) {
+    const land = line[back]!;
+    const ahead = Array.from({ length: GAP_LAND_AHEAD }, (_, i) => add(land, d, i + 1));
+    const ring = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, z]) => ({ x: land.x + x!, y: land.y, z: land.z + z! }));
+    const probes = await rt.body.blocks([...ahead, ...ring]);
+    const inLine = probes.slice(0, ahead.length).findIndex((b) => !solidFloor(b));
+    const wide = inLine < 0 ? ahead.length + 1 : inLine + 1;
+    const around = probes.slice(ahead.length).filter((b) => solidFloor(b)).length;
+    if (wide <= GAP_LAND_AHEAD && around < GAP_LAND_AROUND) landWhy = `the floor past the gap at ${fmtPos(land)} is ${wide} block${wide === 1 ? "" : "s"} wide in line, ${around} of the 8 round it solid`;
+  }
   // The radius asked is not a bound on what comes back (GAP1 2027-01-02: a ghast 63 blocks off came back at 48).
   const ghast = (await rt.body.entities(GAP_GHAST_R, ["hostile"]).catch(() => [])).find((e) => /ghast/.test(e.type) && distance(e, start) <= GAP_GHAST_R);
   if (ghast) {
@@ -1265,6 +1282,7 @@ export async function crossGap(rt: AgentRuntime, ctx: JobContext, o: CrossGapOpt
   }
   const bridgeWhy =
     back < 0 ? `the floor does not come back within ${GAP_BRIDGE_MAX} blocks ${dirName}`
+    : landWhy ? landWhy
     : fillers < back + GAP_BRIDGE_SPARE ? `${fillers} throwaway blocks carried, ${back + GAP_BRIDGE_SPARE} wanted for a gap of ${back}`
     : "";
 

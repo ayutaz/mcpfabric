@@ -149,3 +149,21 @@ test("digDownHere does not open a cell with lava beside it, and digs on where th
   const b = await run(lower, 2);
   assert.equal(b.went, 2, b.log);
 });
+
+test("crossGap bridges onto ground only: not onto a one-block pillar or a spur over the same drop", async () => {
+  // PE1 (2027-01-02 01:48): bridged 4 blocks east onto the floor at 201 57 15, stepped one on and fell 28 blocks into
+  // the lava sea.
+  const world = new FakeWorld();
+  world.followY = true;
+  world.remote = true;
+  world.player.dimension = "minecraft:the_nether";
+  for (let x = 16; x <= 20; x++) for (let z = -5; z <= 0; z++) for (let y = 54; y <= 60; y++) world.set({ x, y, z }, "minecraft:netherrack");
+  for (let x = 16; x <= 20; x++) for (let z = -30; z <= 0; z++) world.set({ x, y: 31, z }, "minecraft:lava");
+  for (let y = 40; y <= 60; y++) world.set({ x: 18, y, z: -10 }, "minecraft:netherrack");
+  Object.assign(world.player, { x: 18.5, y: 61, z: -4.5 });
+  world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1);
+  const { r } = await cross(world, { edge: { x: 18, y: 60, z: -6 }, toward: { x: 18, y: 61, z: -60 }, lava: true });
+  assert.equal(r!.ok, false);
+  assert.match(r!.why, /no bridge \(the floor past the gap at 18 60 -10 is 1 block wide in line, 0 of the 8 round it solid\)/, r!.why);
+  assert.equal(world.blocks.get("18,60,-6"), undefined, "no block set");
+});
