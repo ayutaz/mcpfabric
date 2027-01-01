@@ -6571,3 +6571,30 @@ test("blaze_stand stops its tunnel at open space over a deep drop rather than wa
     h.rt.close();
   }
 });
+
+test("blaze_stand goes on from a pocket made to heal in once healed, with the blazes far off, not holding it open", async () => {
+  // Y1 (01-01 practice 16:36-16:39): healed in it, opened it toward a blaze 19 m off, held 3 minutes and burned to death
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -24; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:cooked_beef", 8, 3);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -18.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: -21.5, y: 64, z: 0.5, health: 20 });
+    world.player.health = 6;
+    world.player.food = 14;
+    const regen = setInterval(() => {
+      if (world.player.food >= 18) world.player.health = Math.min(20, world.player.health + 3);
+    }, 100);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 120, pocketWaitSeconds: 2 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running" && !rt.jobs.get(job.id)!.log.some((l) => /made to heal in/.test(l)); i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(regen);
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /a pocket right here first, to heal inside/, log);
+    assert.match(log, /healed to \d+ in the pocket made to heal in, the nearest blaze 19 m off: on to the stand, not holding it open here/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

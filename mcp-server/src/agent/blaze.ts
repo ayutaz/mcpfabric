@@ -37,6 +37,8 @@ export interface BlazeStandOptions {
   toSpawner?: Pos;
   /** toSpawner is where the blazes hover (no spawner seen yet), taken for the cage as find_fortress's estimate is. */
   toGuess?: boolean;
+  /** Healed once in a pocket made to heal in and gone on from it: the next such pocket is held. */
+  healedOnce?: boolean;
   /** The feet of the stand left under fire: not picked again. */
   avoid?: Pos;
   /** When a hold counts as under fire (FIRE_LIMIT; shorter in tests). */
@@ -164,6 +166,8 @@ const DECK_AFTER = 2;
 const DECK_R = 64;
 /** Health from which one or two monsters (no wither skeleton) by a hurt player are fought, not walled in for. */
 const HEAL_FIGHT_AT = 12;
+/** A blaze this near (m) keeps a healed pocket held; further off, the job goes on to the stand. */
+const HEALED_HOLD_R = 10;
 /** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
 /**
@@ -2095,6 +2099,18 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // A pocket made to heal in is shut before the hold: D3 (12-17 10:09) walled in at health 8 from "hurt while waiting",
   // the pocket's side toward a blaze 6 blocks off left open, and burned to death in it at health 5 a few seconds on.
   if (sealFirst && !(await onLow())) ctx.log("the pocket to heal in did not shut, or no health came back in it: holding as it is");
+  // A pocket made only to heal in, healed now, with no blaze near it: on to the stand (the spawner seen, the estimate)
+  // rather than hold it open toward blazes far off. Y1 (01-01 practice 16:36-16:39) held such a pocket open toward a
+  // blaze 19 m off for 3 minutes, health 20 → 8 → 17 → 12 → 20 → 3, and burned to death in it.
+  else if (sealFirst && pocket && !opts.healedOnce) {
+    const me = await rt.body.self();
+    const near = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type)).sort((a, b) => a.distance - b.distance)[0];
+    const rest = total - (Date.now() - started) / 1000;
+    if (me.health >= START_HEALTH && (!near || near.distance > HEALED_HOLD_R) && rest > 60) {
+      ctx.log(`healed to ${me.health.toFixed(0)} in the pocket made to heal in, the nearest blaze ${near ? `${Math.round(near.distance)} m off` : "out of sight"}: on to the stand, not holding it open here`);
+      return blazeStand(rt, ctx, { ...opts, maxSeconds: rest, healedOnce: true });
+    }
+  }
   else if (guardShut && !sealFirst && !(await onThreat())) ctx.log("the pocket did not shut against the wither skeleton: holding as it is");
   // In spans of SWEEP_EVERY_S, the rods swept up between them: a dropped item is gone after five minutes, and the
   // hold fetches a drop only with every blaze 8 m off, never by a spawner. D4 (12-16 10:10) held 624 s by the
