@@ -2325,6 +2325,29 @@ test("find_warped_forest boxed in on a ledge crosses a drop by gapCrossing the w
   }
 });
 
+test("find_warped_forest by a forest's fungus with no open nylium counts its biome as the forest", async () => {
+  // PA13 (2027-01-02): "could not reach the warped forest at 214 53 11 (now at 214 54 13)", and the search walked off.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    world.set({ x: 24, y: 64, z: 4 }, "minecraft:warped_fungus");
+    world.biomes.set("1,0", "minecraft:warped_forest");
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 15 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = seen.join("\n");
+    assert.match(log, /warped_fungus in sight at 24 64 4/, log);
+    assert.doesNotMatch(log, /could not reach the warped forest/, log);
+    assert.match(String(j.result), /in the warped forest, on warped nylium at 2\d 64 -?\d+/, `${String(j.result)}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();

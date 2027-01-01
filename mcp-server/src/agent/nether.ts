@@ -1085,7 +1085,15 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
           continue;
         }
       }
-      if (horizontalDistance(me, goal) <= 8) return undefined;
+      if (horizontalDistance(me, goal) <= 8) {
+        // By the forest's blocks with no open nylium to stand on (fungus on a ledge, nylium under its trees): in the
+        // forest's biome that is the forest (PA13 2027-01-02: "could not reach the warped forest at 214 53 11 (now at
+        // 214 54 13)", and the search walked off again).
+        const [cx, cz] = [Math.floor(me.x / 16), Math.floor(me.z / 16)];
+        const own = scan.chunks.find((c) => c.cx === cx && c.cz === cz);
+        if (own && WARPED_BIOME.test(own.biome ?? "")) return fmtPos(feetOf(me));
+        return undefined;
+      }
     }
     return undefined;
   };
