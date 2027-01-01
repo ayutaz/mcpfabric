@@ -524,10 +524,12 @@ const DIG_DOWN_ROUNDS = 8;
 
 /**
  * Break the block under the feet and drop onto the next, up to `max` times, only while the landing is at most three
- * blocks down and not a fluid. Returns how many blocks it went down.
+ * blocks down and not a fluid, and no water or lava lies beside the cells the player drops through (it would flow in
+ * on the player: the walker never digs a block touching a fluid either). Returns how many blocks it went down.
  */
 export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number): Promise<number> {
   const y0 = Math.floor((await rt.body.self()).y);
+  const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
   for (let n = 0; n < max; n++) {
     ctx.checkpoint();
     const me = await rt.body.self();
@@ -535,11 +537,20 @@ export async function digDownHere(rt: AgentRuntime, ctx: JobContext, max: number
     const y = Math.floor(me.y);
     const z = Math.floor(me.z);
     const below = [1, 2, 3, 4].map((d) => ({ x, y: y - d, z }));
-    const bs = await rt.body.blocks(below, { tool: true });
+    // Beside the cells it may drop through (y-1 to y-3): read with the column, used once the landing is known.
+    const beside = [1, 2, 3].flatMap((d) => SIDES.map(([sx, sz]) => ({ x: x + sx, y: y - d, z: z + sz })));
+    const all = await rt.body.blocks([...below, ...beside], { tool: true });
+    const bs = all.slice(0, below.length);
     const under = bs[0]!;
     if (!under.loaded || under.air || (under.height ?? 1) === 0 || (under.hardness ?? 0) < 0 || /water|lava/.test(under.id ?? "")) break;
     const land = bs.slice(1).findIndex((b) => !b.air && (b.height ?? 1) > 0);
     if (land < 0 || !bs[land + 1]!.loaded || /water|lava|magma|powder_snow|fire/.test(bs[land + 1]!.id ?? "")) break;
+    // The cells passed: y-1 down to the feet's cell on landing (land 0: y-1 only).
+    const fluid = all.slice(below.length, below.length + SIDES.length * (land + 1)).find((b) => /water|lava/.test(b.id ?? ""));
+    if (fluid) {
+      ctx.log(`not digging down at ${x} ${y} ${z}: ${(fluid.id ?? "").replace("minecraft:", "")} beside the way down at ${fluid.x} ${fluid.y} ${fluid.z}`);
+      break;
+    }
     if (under.bestSlot !== undefined) await rt.body.selectHotbar(under.bestSlot).catch(() => undefined);
     await rt.body.lookAt(centerOf(below[0]!)).catch(() => undefined);
     await rt.body.breakBlock(below[0]!).catch(() => undefined);

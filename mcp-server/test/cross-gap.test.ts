@@ -111,3 +111,41 @@ test("crossGap does not dig down to a floor by the Nether's lava sea", async () 
   assert.equal(r!.ok, false);
   assert.match(r!.why, /no way down \(the floor at y 33 is by the lava sea\)/, r!.why);
 });
+
+test("digDownHere does not open a cell with lava beside it, and digs on where the lava lies past the landing", async () => {
+  // E4 (2027-01-02 01:25) died in the lava sea after a walk went down from y 61 to 28 in the Nether: not a dig (no
+  // block was broken then), but a dig down beside lava would flood the player all the same.
+  const { digDownHere } = await import("../src/agent/skills.js");
+  const column = (lavaAt: number): FakeWorld => {
+    const w = new FakeWorld();
+    w.followY = true;
+    w.gravity = true;
+    w.player.dimension = "minecraft:the_nether";
+    for (let y = 50; y <= 60; y++) for (let x = 9; x <= 11; x++) for (let z = 9; z <= 11; z++) w.set({ x, y, z }, "minecraft:netherrack");
+    w.set({ x: 11, y: lavaAt, z: 10 }, "minecraft:lava");
+    Object.assign(w.player, { x: 10.5, y: 61, z: 10.5 });
+    w.give("minecraft:diamond_pickaxe", 1, 0);
+    return w;
+  };
+  const run = async (w: FakeWorld, max: number) => {
+    const rt = new AgentRuntime(w, { dbPath: ":memory:" });
+    try {
+      let went = -1;
+      const job = rt.jobs.start("dig", "test", async (ctx) => String((went = await digDownHere(rt, ctx, max))));
+      for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((res) => setTimeout(res, 50));
+      return { went, log: rt.jobs.get(job.id)!.log.join("\n") };
+    } finally {
+      await rt.jobs.cancel().catch(() => undefined);
+      rt.close();
+    }
+  };
+  const beside = column(60);
+  const a = await run(beside, 3);
+  assert.equal(a.went, 0, a.log);
+  assert.match(a.log, /not digging down at 10 61 10: lava beside the way down at 11 60 10/, a.log);
+  assert.equal(beside.blocks.get("10,60,10"), "minecraft:netherrack", "the cell beside the lava stays");
+
+  const lower = column(57);
+  const b = await run(lower, 2);
+  assert.equal(b.went, 2, b.log);
+});
