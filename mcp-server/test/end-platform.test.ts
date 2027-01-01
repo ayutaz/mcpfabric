@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { watchEndArrival } from "../src/agent/end-arrival.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
-import { escapeEndBreath, travel, wallEndPlatform } from "../src/agent/skills.js";
+import { eatBest, escapeEndBreath, travel, wallEndPlatform } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 type Input = Record<string, unknown>;
@@ -833,6 +833,24 @@ test("the watch leaves the breath to a job that is running (it never takes the k
     assert.equal(run.length, 0, "no movement keys from the watch");
   } finally {
     stop();
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
+
+test("eating in the End runs out of the dragon's breath first", async () => {
+  // WB3 (2027-01-02 03:23): three eats standing in a breath cloud from health 13, dead.
+  const { world, rt } = idleInBreath(75.5);
+  world.give("minecraft:cooked_beef", 8, 0);
+  try {
+    const job = rt.jobs.start("eat", "test", async (ctx) => (await eatBest(rt, ctx)) ?? "nothing");
+    const done = await waitJob(rt, job.id);
+    assert.equal(done.result, "cooked_beef");
+    const log = done.log.join("\n");
+    assert.match(log, /before eating: ran out of the dragon's breath \(a cloud of radius 3\.0 at 76 63 1\)/, log);
+    const out = Math.hypot(world.player.x - 75.5, world.player.z - 0.5);
+    assert.ok(out > 3.6, `out of the cloud (${out.toFixed(1)} off)`);
+  } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
   }

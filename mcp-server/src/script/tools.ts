@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { BridgeError, BridgeUnreachableError } from "../bridge.js";
 import type { Bridge } from "../agent/body.js";
-import { dangerCheck, type DangerState } from "../agent/danger.js";
+import { dangerCheck, eatInBreath, type DangerState } from "../agent/danger.js";
 import { SNEAK_SETTLE_MS } from "../edge-guard.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import { OVERWRITE, READ, TOOLS, type ToolAnnotations, type ToolDef } from "../tools.js";
@@ -75,6 +75,11 @@ export class ScriptHost {
     if (!parsed.success) {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "params"}: ${i.message}`).join("; ");
       throw new HostError("invalid_params", `invalid parameters for ${def.name}: ${issues}`);
+    }
+    // Not eating in the dragon's breath, a script's loop of eats among them (WB3 2027-01-02 03:23).
+    if (def.method === "control.startUsing") {
+      const why = await eatInBreath(this.bridge);
+      if (why) throw new HostError("in_breath", why);
     }
     try {
       return await this.bridge.call(def.method, parsed.data as Record<string, unknown>);

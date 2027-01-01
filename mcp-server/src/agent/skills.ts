@@ -35,6 +35,7 @@ import {
   type Located,
   type Pos,
 } from "./format.js";
+import { dragonHead, FLAME_REACH, HEAD_OUT, outFromFountain, PERCH_NEAR, SAFE_OUT } from "./dragon.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
@@ -666,6 +667,20 @@ async function placePillar(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promis
 const PLATFORM_BREATH_SEEN = 16;
 const PLATFORM_BREATH_EDGE = 0.6;
 /**
+ * A breath cloud grows to this radius (a dragon fireball's, 3 to 7 over its 30 s), and a run out of one goes this far
+ * past it: E4 (2027-01-02 03:24) ran out of one at its radius then (3), stood there and was hit on, 10 to 0.
+ */
+export const CLOUD_MAX_R = 7;
+export const CLOUD_CLEAR = 2;
+/** How far from a cloud's middle a run out of it goes: past the radius it will grow to. */
+export const clearOf = (c: { radius?: number }): number => Math.max(c.radius ?? 3, CLOUD_MAX_R) + CLOUD_CLEAR;
+/**
+ * After a run out of the breath, a wait moves on at least this often (ms), for this long after the run: the dragon
+ * aims its fireballs where the player stands, and E4 (03:24) and WB3 (2027-01-02 03:57) were hit on where they stood.
+ */
+export const STILL_MAX_MS = 3000;
+export const KEEP_MOVING_MS = 20_000;
+/**
  * Feet at most this many blocks over the platform's floor level when going up out of the breath. A cloud at the feet
  * also reaches the level under them (its 0.5 against a body 1.8 high), so a second fireball's cloud while the player
  * stands over the first can only be got out of by going higher (practice 12-29: two clouds 20 s apart, the dragon's
@@ -1060,14 +1075,19 @@ const LEAVE_BREATH_PAST = 2;
 const LEAVE_BREATH_MS = 3000;
 
 /**
- * Where to run out of `c` on foot: the nearest of 16 points LEAVE_BREATH_PAST past its radius whose straight way
+ * Where to run out of `c` on foot: the nearest of 16 points past the radius it will grow to (clearOf; else
+ * LEAVE_BREATH_PAST past its radius now, where nothing out there will do) whose straight way
  * from the player has floor under every block of it (a step up or down of one at most, and room for the body), and
  * whose own ground reaches 1.5 blocks round it, so a hit's knock-back there does not take the player over an edge.
  * Never toward the void: a point with no floor on the way is not taken. Undefined when none will do.
  */
 async function breathExit(rt: AgentRuntime, me: Pos, c: NearbyEntity, clouds: NearbyEntity[]): Promise<Pos | undefined> {
+  return (await breathExitAt(rt, me, c, clouds, clearOf(c))) ?? breathExitAt(rt, me, c, clouds, (c.radius ?? 3) + PLATFORM_BREATH_EDGE + LEAVE_BREATH_PAST);
+}
+
+/** breathExit on the ring `d` out from the cloud's middle (past the radius it will grow to first, then just past its own). */
+async function breathExitAt(rt: AgentRuntime, me: Pos, c: NearbyEntity, clouds: NearbyEntity[], d: number): Promise<Pos | undefined> {
   const fy = Math.floor(me.y + 0.01);
-  const d = (c.radius ?? 3) + PLATFORM_BREATH_EDGE + LEAVE_BREATH_PAST;
   const cands = Array.from({ length: 16 }, (_, k) => {
     const a = (k * Math.PI) / 8;
     return { x: c.x + Math.cos(a) * d, y: fy, z: c.z + Math.sin(a) * d };
@@ -1168,7 +1188,8 @@ export async function leaveEndBreath(rt: AgentRuntime, ctx: JobContext): Promise
         await rt.body.setMovement({ forward: true, sprint: true, jump: stepUp }).catch(() => undefined);
         await ctx.sleep(100);
         p = await rt.body.self();
-        if (horizontalDistance(p, c) > (c.radius ?? 3) + PLATFORM_BREATH_EDGE + 0.5 && !breathAt(await breathClouds(rt), p)) break;
+        // On to the point (past the radius the cloud will grow to), not just out of it as it is now.
+        if (horizontalDistance(p, c) >= horizontalDistance(out, c) - 0.5 && !breathAt(await breathClouds(rt), p)) break;
       }
     } finally {
       await rt.body.stopMovement().catch(() => undefined);
@@ -3551,6 +3572,12 @@ export async function eatBest(rt: AgentRuntime, ctx: JobContext): Promise<string
   const items = [...inv.hotbar, ...inv.main];
   const food = FIGHT_FOODS.map((id) => items.find((i) => i.id === id)).find((i) => i !== undefined);
   if (!food) return undefined;
+  // Out of the dragon's breath first: eating holds the player 1.6 s where it stands (WB3 2027-01-02 03:23: three eats
+  // in a cloud from health 13, dead).
+  if (/the_end$/.test((await rt.body.self().catch(() => undefined))?.dimension ?? "") && breathAt(await breathClouds(rt), await rt.body.self())) {
+    const out = await leaveEndBreath(rt, ctx).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+    ctx.log(`before eating: ${out}`);
+  }
   if (food.slot <= 8) await rt.body.selectHotbar(food.slot);
   else await rt.body.swapSlots(food.slot, inv.selectedSlot);
   await rt.body.startUsing();
@@ -3698,6 +3725,18 @@ const THREAT_REACH = 4;
 const BREATH_CHECK_MS = 400;
 const BREATH_SEEN = 16;
 const BREATH_MARGIN = 0.8;
+/**
+ * A hold on the perched dragon (see holdGround): in to strike its head at or above this health, at most this many
+ * strikes a trip in, from this far beside the head, with the head's middle within this reach of the eyes.
+ */
+const PERCH_STRIKE_HEALTH = 12;
+const PERCH_TRIP_HITS = 3;
+const PERCH_STRIKE_FROM = 2.2;
+const PERCH_STRIKE_REACH = 3.3;
+/** How far a hold on the dragon hops to the side when it has stood too long after a run out of the breath. */
+const HOP_SIDE = 4;
+/** How far a hold on the perched dragon looks for it while it waits out of the flame (past SAFE_OUT from the fountain). */
+const PERCH_SEEN = 40;
 /** The player-inventory index of the off hand (inventory.swapSlots). */
 const OFFHAND_SLOT = 40;
 
@@ -3800,6 +3839,10 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
   let dodged = 0;
   let breathAt = 0;
   let clouds: NearbyEntity[] = [];
+  /** The last run out of the breath, and where and since when the player has stood (see STILL_MAX_MS). */
+  let escapedAt = 0;
+  let stillFrom: { p: Pos; t: number } | undefined;
+  let hopSide = 1;
   const inBreath = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
   let kills = 0;
   let ate = 0;
@@ -3822,10 +3865,94 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     dragon.first === undefined ? "" : `; dragon health ${dragon.first.toFixed(0)} → ${(dragon.last ?? dragon.first).toFixed(0)} of 200${dragon.part ? ` (last hit on its ${dragon.part})` : ""}`;
   let shieldEnd = "";
   const summary = (why: string) =>
-    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield || shieldBroke ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${shieldEnd ? ` (${shieldEnd})` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${glances ? `, looked ${glances} time${glances === 1 ? "" : "s"} into endermen's eyes` : ""}${hidden.size ? ` (${hidden.size} enderm${hidden.size === 1 ? "an" : "en"} stood out of sight)` : ""}${dragonNote()}`;
+    `${why}: held ${fmtPos(spot)}; ${kills} killed, ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ate ${ate}, picked up ${picked}${shield || shieldBroke ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}${shieldEnd ? ` (${shieldEnd})` : ""}${doused ? `, put out fire ${doused} time${doused === 1 ? "" : "s"}` : ""}${dodged ? `, stepped out of the dragon's breath ${dodged} time${dodged === 1 ? "" : "s"}` : ""}${perch.count ? `, waited out ${perch.count} perch${perch.count === 1 ? "" : "es"} out of the flame's reach and struck the head ${perch.all} time${perch.all === 1 ? "" : "s"}` : ""}${glances ? `, looked ${glances} time${glances === 1 ? "" : "s"} into endermen's eyes` : ""}${hidden.size ? ` (${hidden.size} enderm${hidden.size === 1 ? "an" : "en"} stood out of sight)` : ""}${dragonNote()}`;
   // The shield's wear, said at the end of the hold (the model never knew E1's kit shield had broken).
   const wearNote = async (): Promise<void> => {
     shieldEnd = shieldNote(await shieldWear(rt), shieldBroke);
+  };
+  const dragonHold = !!types?.some((t) => /ender_dragon$/.test(t));
+  /** The fountain's top (null: not seen), the dragon's last place, the perch under way and the strikes at its head. */
+  const perch = { top: undefined as number | null | undefined, last: undefined as Pos | undefined, since: 0, count: 0, hits: 0, trip: 0, all: 0 };
+  /** Feet height of standable ground in the column at `p`, near the fountain's foot. */
+  const groundNear = async (p: Pos): Promise<Pos | undefined> => {
+    if (perch.top === undefined || perch.top === null) return undefined;
+    const [x, z] = [Math.floor(p.x), Math.floor(p.z)];
+    const cells = Array.from({ length: 14 }, (_, k) => ({ x, y: perch.top! + 2 - k, z }));
+    const b = await rt.body.blocks(cells).catch(() => [] as BlockProbe[]);
+    const open = (q: BlockProbe | undefined) => !!q && q.loaded !== false && (q.air === true || (q.height ?? 1) === 0);
+    for (let k = 1; k < cells.length - 1; k++) {
+      const floor = b[k + 1];
+      if (open(b[k]) && open(b[k - 1]) && !!floor && floor.loaded !== false && !open(floor)) return { x: x + 0.5, y: cells[k]!.y, z: z + 0.5 };
+    }
+    return undefined;
+  };
+  const sprintTo = async (to: Pos): Promise<void> => {
+    await rt.body.pathTo(to, { reachRadius: 0.8, timeoutSeconds: 4, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
+    await waitNavigation(rt, ctx, 4_000);
+  };
+  /**
+   * One step while the dragon perches: out at SAFE_OUT while a flame lies by its head (or on the player), the health is
+   * low or this trip struck PERCH_TRIP_HITS times; else in beside the head and the sword at it.
+   */
+  const perchTurn = async (me: SelfState, drag: NearbyEntity): Promise<void> => {
+    await lower();
+    const lying = await breathClouds(rt);
+    const parts = (await rt.body.entities(32, ["other"]).catch(() => [] as NearbyEntity[])).filter((e) => /ender_dragon$/.test(e.type));
+    const d = Math.hypot(me.x - drag.x, me.z - drag.z) || 1;
+    const head = dragonHead(drag, parts) ?? { x: drag.x + ((me.x - drag.x) / d) * HEAD_OUT, y: drag.y - 1, z: drag.z + ((me.z - drag.z) / d) * HEAD_OUT };
+    const flame = lying.some((c) => Math.hypot(c.x - head.x, c.z - head.z) <= (c.radius ?? 3) + 3);
+    // (breathAt is the hold's own timer here: the cloud's box inline.)
+    const inIt = lying.some((c) => Math.hypot(c.x - me.x, c.z - me.z) <= (c.radius ?? 3) + BREATH_MARGIN && c.y < me.y + 1.8 && c.y + 0.5 > me.y + 0.01);
+    const w0 = outFromFountain(spot, SAFE_OUT, me.y);
+    const wait = (await groundNear(w0)) ?? w0;
+    const atWait = Math.hypot(me.x - wait.x, me.z - wait.z) <= 2;
+    if (flame || inIt || me.health < PERCH_STRIKE_HEALTH || perch.trip >= PERCH_TRIP_HITS) {
+      if (!atWait) {
+        ctx.progress(`out of the perched dragon's flame to ${fmtPos(wait)} · health ${me.health.toFixed(0)}`);
+        await sprintTo(wait);
+        return;
+      }
+      perch.trip = 0;
+      ctx.progress(`waiting out of the perched dragon's flame · dragon ${drag.health?.toFixed(0) ?? "?"}/200 · health ${me.health.toFixed(0)}`);
+      if (me.food < 20 && (me.health < 20 || me.food <= 14)) {
+        const food = await eatBest(rt, ctx);
+        if (food) {
+          ate++;
+          ({ weapon, cooldown } = await equipWeapon(rt));
+          return;
+        }
+      }
+      if (me.health <= minHealth) {
+        await wearNote();
+        throw new JobFailure(`stopped for safety: health ${me.health.toFixed(0)}/${me.maxHealth.toFixed(0)} (limit ${minHealth}), nothing to eat — ${summary("so far")}`);
+      }
+      await ctx.sleep(150);
+      return;
+    }
+    const eye = { x: me.x, y: me.y + 1.62, z: me.z };
+    if (Math.hypot(head.x - eye.x, head.y + 0.5 - eye.y, head.z - eye.z) <= PERCH_STRIKE_REACH) {
+      if (Date.now() - lastHit < cooldown) {
+        await ctx.sleep(50);
+        return;
+      }
+      await rt.body.lookAt({ x: head.x, y: head.y + 0.5, z: head.z }).catch(() => undefined);
+      const r: { ok?: boolean; part?: string } = await rt.body.attack(drag.uuid).catch(() => ({ ok: false }));
+      if (r.ok !== false) {
+        hits++;
+        perch.hits++;
+        perch.all++;
+        perch.trip++;
+        lastHit = Date.now();
+        struck.set(drag.uuid, { at: lastHit, hp: drag.health });
+        if (r.part) dragon.part = r.part;
+      }
+      return;
+    }
+    // In between two flames: beside the head on the player's side.
+    const dh = Math.hypot(me.x - head.x, me.z - head.z) || 1;
+    const at = { x: head.x + ((me.x - head.x) / dh) * PERCH_STRIKE_FROM, y: me.y, z: head.z + ((me.z - head.z) / dh) * PERCH_STRIKE_FROM };
+    ctx.progress(`in to strike the perched dragon's head at ${fmtPos(head)} · health ${me.health.toFixed(0)}`);
+    await sprintTo((await groundNear(at)) ?? at);
   };
   try {
   for (;;) {
@@ -3871,10 +3998,43 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
     const seen = await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]);
     const mobs = seen.filter(want).sort((a, b) => a.distance - b.distance);
     const near = mobs.filter((m) => m.distance <= holdReach(m.type));
-    const drag = mobs.find((m) => /ender_dragon$/.test(m.type) && m.health !== undefined);
+    // Out at the perch's waiting spot (SAFE_OUT from the fountain) the dragon is beyond a hold's radius of 12: looked for
+    // farther then (PH2 2027-01-02: each perch "ended" as the player got out there, and the hold walked back in).
+    const drag = mobs.find((m) => /ender_dragon$/.test(m.type) && m.health !== undefined)
+      ?? (dragonHold && perch.since ? (await rt.body.entities(PERCH_SEEN, ["hostile"]).catch(() => [] as NearbyEntity[])).find((m) => /ender_dragon$/.test(m.type) && m.health !== undefined) : undefined);
     if (drag) {
       dragon.first ??= drag.health;
       dragon.last = drag.health;
+    }
+    // A hold within the perched dragon's flame (E4 2027-01-02 03:36: by the fountain after bed_bomb ran out of beds,
+    // dead of the flame there): while it perches, out of the flame's reach, in to strike its head between two flames.
+    if (dragonHold && drag && Math.hypot(spot.x - 0.5, spot.z - 0.5) < FLAME_REACH && Math.hypot(drag.x - 0.5, drag.z - 0.5) <= 2 * PERCH_NEAR) {
+      if (perch.top === undefined) {
+        const column = await rt.body.blocks(Array.from({ length: 90 }, (_, k) => ({ x: 0, y: 120 - k, z: 0 }))).catch(() => [] as BlockProbe[]);
+        const i = column.findIndex((b) => b.id === "minecraft:bedrock");
+        perch.top = i < 0 ? null : 120 - i;
+      }
+      const onTop = perch.top !== null && Math.hypot(drag.x - 0.5, drag.z - 0.5) <= PERCH_NEAR && Math.abs(drag.y - (perch.top + 1)) <= 3;
+      const still = !!perch.last && Math.hypot(drag.x - perch.last.x, drag.y - perch.last.y, drag.z - perch.last.z) < 0.6;
+      perch.last = { x: drag.x, y: drag.y, z: drag.z };
+      if (onTop && (still || perch.since > 0)) {
+        if (!perch.since) {
+          perch.since = Date.now();
+          perch.count++;
+          perch.hits = 0;
+          const w = outFromFountain(spot, SAFE_OUT, self.y);
+          ctx.log(`the dragon perched on the fountain (health ${drag.health?.toFixed(0) ?? "?"}): waiting out of its flame's reach by ${fmtPos(w)}, in to strike its head between two flames`);
+        }
+        await perchTurn(self, drag);
+        continue;
+      }
+    } else {
+      perch.last = drag ? { x: drag.x, y: drag.y, z: drag.z } : undefined;
+    }
+    if (perch.since) {
+      ctx.log(`the dragon left the fountain: struck its head ${perch.hits} time${perch.hits === 1 ? "" : "s"} in that perch; back to ${fmtPos(spot)}`);
+      perch.since = 0;
+      perch.trip = 0;
     }
     // The dragon's breath lies on the ground as a cloud that hurts whoever stands in it: about 20 of A1's 35 deaths
     // (12-26) were its magic, and in F1 (12-28) holds by the fountain stood in it until they stopped at minHealth. Out
@@ -3885,16 +4045,19 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       const inside = inBreath;
       if (inside(self)) {
         const c = clouds.filter((e) => Math.abs(e.y - self.y) <= 2.5).sort((a, b) => Math.hypot(a.x - self.x, a.z - self.z) - Math.hypot(b.x - self.x, b.z - self.z))[0]!;
-        const out = Array.from({ length: 8 }, (_, k) => {
+        // Past the radius it will grow to; the near ring only when nothing out there is clear.
+        const ring = (d: number) => Array.from({ length: 8 }, (_, k) => {
           const a = (k * Math.PI) / 4;
-          const d = (c.radius ?? 3) + BREATH_MARGIN + 1.5;
           return { x: c.x + Math.cos(a) * d, y: self.y, z: c.z + Math.sin(a) * d };
         }).filter((p) => !inside(p)).sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z))[0];
+        const out = ring(clearOf(c)) ?? ring((c.radius ?? 3) + BREATH_MARGIN + 1.5);
         if (out) {
           await lower();
-          await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 6, allowDig: false, allowPillar: false }).catch(() => undefined);
+          await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 6, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
           await waitNavigation(rt, ctx, 7_000);
           spot = await rt.body.self();
+          escapedAt = Date.now();
+          stillFrom = undefined;
           if (dodged++ < 5) ctx.log(`stepped out of the dragon's breath at ${fmtPos(c)} to ${fmtPos(spot)}`);
           continue;
         }
@@ -4035,6 +4198,25 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
         await lower();
         await rt.body.pathTo(spot, { reachRadius: 0.5, timeoutSeconds: 8 }).catch(() => undefined);
         continue;
+      }
+      // Not long on one spot after a run out of the breath: a hop to the side, the hold on from there.
+      if (dragonHold && Date.now() - escapedAt < KEEP_MOVING_MS) {
+        if (!stillFrom || Math.hypot(self.x - stillFrom.p.x, self.z - stillFrom.p.z) > 1.2) stillFrom = { p: { x: self.x, y: self.y, z: self.z }, t: Date.now() };
+        else if (Date.now() - stillFrom.t >= STILL_MAX_MS) {
+          const dx = self.x - 0.5;
+          const dz = self.z - 0.5;
+          const d = Math.hypot(dx, dz) || 1;
+          hopSide = -hopSide;
+          const hop = [hopSide, -hopSide].map((k) => ({ x: self.x + (-dz / d) * k * HOP_SIDE, y: self.y, z: self.z + (dx / d) * k * HOP_SIDE })).find((q) => !inBreath(q));
+          stillFrom = undefined;
+          if (hop) {
+            await lower();
+            await rt.body.pathTo(hop, { reachRadius: 1, timeoutSeconds: 3, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
+            await waitNavigation(rt, ctx, 3_000);
+            spot = await rt.body.self();
+            continue;
+          }
+        }
       }
       const drop = (await rt.body.entities(HOLD_PICKUP_RADIUS + 2, ["item"]))
         .find((e) => e.item && HOLD_PICKUP.test(e.item.id) && !unreachable.has(e.uuid) && Math.hypot(e.x - spot.x, e.y - spot.y, e.z - spot.z) <= HOLD_PICKUP_RADIUS);

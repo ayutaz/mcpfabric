@@ -139,6 +139,28 @@ test("only catalogue methods reach the bridge; supervised and unknown methods ar
   }
 });
 
+test("a script does not eat in the dragon's breath in the End; out of it, or with no food in hand, the use key works", async () => {
+  // WB3 (2027-01-02 03:23): a script ate three times standing in a breath cloud from health 13 and died.
+  const h = setup();
+  try {
+    h.world.player.dimension = "minecraft:the_end";
+    h.world.give("minecraft:cooked_beef", 8, 0).give("minecraft:bow", 1, 1);
+    h.world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 1.5, y: 64, z: 0.5, health: 1, radius: 3 });
+    const tryUse = async () => (await h.host.run(`try { await mc.start_using_item({}); await mc.stop_using_item({}); return "used"; } catch (e) { return e.code + ": " + e.message; }`, { owner: OWNER })).result;
+    assert.match(String(await tryUse()), /in_breath: not eating in the dragon's breath \(a cloud of radius 3\.0 at 1 64 0/);
+    h.world.player.selected = 1;
+    assert.equal(await tryUse(), '"used"', "a bow drawn in it is not food");
+    h.world.player.selected = 0;
+    h.world.mobs = [];
+    assert.equal(await tryUse(), '"used"', "out of the breath");
+    h.world.player.dimension = "minecraft:overworld";
+    h.world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 1.5, y: 64, z: 0.5, health: 1, radius: 3 });
+    assert.equal(await tryUse(), '"used"', "not in the End");
+  } finally {
+    h.rt.close();
+  }
+});
+
 test("a script sees no Node, file system, network or timers", async () => {
   const h = setup();
   try {

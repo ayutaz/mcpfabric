@@ -3793,7 +3793,37 @@ test("a hold on the dragon steps out of its breath on the ground and holds on fr
     const j = rt.jobs.get(job.id)!;
     assert.match(j.log.join("\n"), /stepped out of the dragon's breath at 1 64 1 to /, j.log.join("\n"));
     assert.match(String(j.result), /stepped out of the dragon's breath 1 time/, String(j.result));
-    assert.ok(Math.hypot(world.player.x - 0.5, world.player.z - 0.5) > 3.8, "out of the cloud");
+    // Past the radius it will grow to (7), not just out of it as it is (E4 2027-01-02 03:24 was hit on there).
+    assert.ok(Math.hypot(world.player.x - 0.5, world.player.z - 0.5) >= 8.5, `past the cloud's full radius (${Math.hypot(world.player.x - 0.5, world.player.z - 0.5).toFixed(1)} out)`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("a hold on the dragon does not stand still on one spot for long after a run out of its breath", async () => {
+  // E4 (2027-01-02 03:24) and WB3 (03:57): out of a cloud, stood there, and the next fireball's cloud landed on them.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_end";
+    world.followY = true;
+    for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) world.set({ x, y: 63, z }, "minecraft:end_stone");
+    world.give("minecraft:diamond_sword", 1, 0);
+    world.mobs.push({ uuid: "d1", type: "minecraft:ender_dragon", x: 0.5, y: 90, z: 60.5, health: 200 });
+    world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 0.5, y: 64, z: 0.5, health: 1, radius: 3 });
+    const spots = new Set<string>();
+    const call = world.call.bind(world);
+    (world as unknown as { call: typeof call }).call = async (method, params = {}) => {
+      if (method === "player.getState") spots.add(`${Math.round(world.player.x)},${Math.round(world.player.z)}`);
+      return call(method, params);
+    };
+    const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["ender_dragon"], radius: 96, maxSeconds: 8 }));
+    for (let i = 0; i < 300 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.match(j.log.join("\n"), /stepped out of the dragon's breath/, j.log.join("\n"));
+    const hops = world.paths.length;
+    assert.ok(hops >= 3, `out of the cloud, then a hop or more to the side (${hops} walks): ${[...spots].join(" ")}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
@@ -3840,6 +3870,53 @@ test("a hold on the dragon reports its health from first to last sight and the p
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
+  }
+});
+
+test("a hold by the fountain waits out of the perched dragon's flame and goes in to strike its head between flames", async () => {
+  // E4 (2027-01-02 03:36): bed_bomb ran out of beds and said to hold by the fountain; the hold stood in the perched
+  // dragon's flame there and died. The fountain (bedrock 64-67), the dragon perched on it, its head 6.5 out east.
+  for (const flame of [false, true]) {
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_end";
+      // (the fake measures the reach to the dragon's middle; the mod strikes the head when the head is in reach)
+      world.reach = 12;
+      for (let y = 64; y <= 67; y++) world.set({ x: 0, y, z: 0 }, "minecraft:bedrock");
+      world.give("minecraft:diamond_sword", 1, 0);
+      world.player.x = 4.5;
+      world.mobs.push({ uuid: "dragon", type: "minecraft:ender_dragon", x: 0.5, y: 68, z: 0.5, health: 200 });
+      world.mobs.push({ uuid: "part-head", type: "minecraft:ender_dragon", kind: "other", x: 7, y: 67, z: 0.5, health: 0 });
+      world.mobs.push({ uuid: "part-neck", type: "minecraft:ender_dragon", kind: "other", x: 6, y: 67, z: 0.5, health: 0 });
+      // A flame: its cloud 2.5 beyond the head.
+      if (flame) world.mobs.push({ uuid: "b1", type: "minecraft:area_effect_cloud", kind: "object", x: 9.5, y: 64, z: 0.5, health: 1, radius: 5 });
+      const xs: number[] = [];
+      const call = world.call.bind(world);
+      (world as unknown as { call: typeof call }).call = async (method, params = {}) => {
+        if (method === "player.getState") xs.push(world.player.x);
+        return call(method, params);
+      };
+      // The hold's own radius (12): out at the waiting spot the dragon is 16 off (PH2 2027-01-02: the perch "ended" there).
+      const job = rt.jobs.start("fight", "test", (ctx) => fight(rt, ctx, { hold: true, types: ["ender_dragon"], radius: 12, maxSeconds: 4 }));
+      for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      const j = rt.jobs.get(job.id)!;
+      const log = j.log.join("\n");
+      assert.doesNotMatch(log, /the dragon left the fountain/, log);
+      assert.match(log, /the dragon perched on the fountain \(health \d+\): waiting out of its flame's reach by 1[67] 64 [01], in to strike its head between two flames/, log);
+      assert.ok(Math.max(...xs) >= 15, `out of the flame's reach: farthest x ${Math.max(...xs).toFixed(1)}`);
+      const struck = world.calls.filter((c) => c === "attack:dragon").length;
+      if (flame) {
+        assert.equal(struck, 0, "not in while the flame lies by the head");
+        assert.ok(world.player.x >= 15, `waiting out of it (x ${world.player.x.toFixed(1)})`);
+      } else {
+        assert.ok(struck >= 3, `struck its head between flames (${struck})`);
+        assert.match(String(j.result), /waited out 1 perch out of the flame's reach and struck the head \d+ times/, String(j.result));
+      }
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
   }
 });
 

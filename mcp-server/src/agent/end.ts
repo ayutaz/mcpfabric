@@ -7,7 +7,8 @@ import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { breathAt, breathClouds, centerOf, digDownHere, eatBest, holdItem, isNotFound, jumpAndPlace, leaveEndBreath, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { dragonHead, HEAD_OUT, PERCH_NEAR, SAFE_OUT } from "./dragon.js";
+import { breathAt, breathClouds, centerOf, clearOf, KEEP_MOVING_MS, STILL_MAX_MS, digDownHere, eatBest, holdItem, isNotFound, jumpAndPlace, leaveEndBreath, PILLAR_BLOCK, TICK_SCALE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 
 const EYE = "minecraft:ender_eye";
 const EYE_ENTITY = "minecraft:eye_of_ender";
@@ -451,11 +452,12 @@ export async function shootCrystals(rt: AgentRuntime, ctx: JobContext, opts: Cry
     const inside = (p: Pos) => clouds.some((e) => Math.hypot(e.x - p.x, e.z - p.z) <= (e.radius ?? 3) + BREATH_MARGIN && Math.abs(e.y - p.y) <= 2.5);
     if (!inside(me)) return false;
     const c = clouds.filter((e) => Math.abs(e.y - me.y) <= 2.5).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]!;
-    const out = Array.from({ length: 8 }, (_, k) => {
+    // Past the radius it will grow to (clearOf); just past its own only when nothing out there is clear.
+    const ring = (d: number) => Array.from({ length: 8 }, (_, k) => {
       const a = (k * Math.PI) / 4;
-      const d = (c.radius ?? 3) + BREATH_MARGIN + 1.5;
       return { x: c.x + Math.cos(a) * d, y: me.y, z: c.z + Math.sin(a) * d };
     }).filter((q) => !inside(q) && Math.hypot(q.x, q.z) >= PERCH_R).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0];
+    const out = ring(clearOf(c)) ?? ring((c.radius ?? 3) + BREATH_MARGIN + 1.5);
     if (!out) return false;
     await rt.body.stopUsing().catch(() => undefined);
     await rt.body.pathTo(out, { reachRadius: 1, timeoutSeconds: 5, allowDig: false, allowPillar: false, sprint: true }).catch(() => undefined);
@@ -1112,10 +1114,6 @@ const CAGE_BREATH_AWAY = 10;
 const CAGE_BREATH_WAIT_MS = 35_000;
 /** kv: the tries at each cage (by its block), kept across break_cages jobs. */
 const CAGE_TRIES_KEY = "end.cage_tries";
-/** The perched dragon's head: this far out from its middle (EnderDragon.aiStep's head part). */
-const HEAD_OUT = 6.5;
-/** A dragon within this many blocks of the fountain's axis, near the perch height and still, has perched. */
-const PERCH_NEAR = 3;
 /** Eye to the nearest point of a block the job clicks (the game's 4.5, less a margin for the eye's height). */
 const BOMB_REACH = 4.4;
 /**
@@ -1130,18 +1128,13 @@ const KILL_TAP_HP = 80;
  */
 const BOMB_HEALTH = 14;
 /**
- * Where the job waits between beds, out from the fountain: the sitting dragon's flame (a breath cloud of radius 5,
- * 2.5 beyond its head, 6 a second through any armour) covers 4 to 14 out toward the player it faces, the bed spot at
- * 10.5 too. BB1 (12-29) died to it twice waiting at the bed spot. From here a dash in sets the bed off in the 3 s
- * between the landing (or a flame's end) and the next flame, and a dash out leaves the blast's fire behind.
- */
-const SAFE_OUT = 16.5;
-/**
  * Health below which the job eats before going round to the head's side (a flame or two in the open on the way, and
  * the wall to put up there): a bed on that side without a wall took 20 → 2 in diamond (practice 12-31), so none goes
  * off there before the wall is up.
  */
 const AWAY_HEALTH = 18;
+/** How far round the waiting circle (radians, about 6.6 blocks at SAFE_OUT) a hop goes when the player has stood too long. */
+const HOP_ANGLE = 0.4;
 /** How far out from the fountain the job waits for its health: off the perch, its push and most of its breath. */
 const RETREAT_R = 24;
 /** Shield blocks, the blast-proof first (a power 5 blast 3 blocks off breaks cobblestone about half the time, not end stone). */
@@ -1149,23 +1142,7 @@ const SHIELD_BLOCK = /^minecraft:(obsidian|crying_obsidian|end_stone|end_stone_b
 const SHIELD_RANK = (id: string) => (/obsidian/.test(id) ? 0 : /end_stone/.test(id) ? 1 : /netherrack|dirt/.test(id) ? 3 : 2);
 const CARDINALS = [[1, 0, "east"], [-1, 0, "west"], [0, 1, "south"], [0, -1, "north"]] as const;
 
-/**
- * The head among the dragon's parts (perception lists them as entities of the dragon's type with no health): the
- * head and the neck stand 6.5 and 5.5 blocks out from its middle on one bearing, a block apart; the tail's parts are
- * two apart, the wings 4.5 out to the sides.
- */
-export function dragonHead(drag: Pos, parts: Pos[]): Pos | undefined {
-  const out = parts.map((p) => ({ p, d: Math.hypot(p.x - drag.x, p.z - drag.z) })).filter((o) => o.d >= 4.5 && o.d <= 8.5);
-  for (const a of out) {
-    for (const b of out) {
-      if (a === b || a.d <= b.d) continue;
-      const gap = Math.hypot(a.p.x - b.p.x, a.p.z - b.p.z);
-      const dot = ((a.p.x - drag.x) * (b.p.x - drag.x) + (a.p.z - drag.z) * (b.p.z - drag.z)) / (a.d * b.d);
-      if (gap >= 0.5 && gap <= 1.5 && dot > 0.95) return a.p;
-    }
-  }
-  return undefined;
-}
+export { dragonHead } from "./dragon.js";
 
 interface BedSpot {
   head: Pos;
@@ -1364,16 +1341,23 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
    * fireball's cloud lands on the player and takes 3-6 a second through any armour. BB1 (12-29, the eighth practice)
    * stood in one for 5 s, 16 → 1, the path finder getting it 1 block out of a blast's crater.
    */
+  /** The last run out of the breath, and where and since when the player has stood (see STILL_MAX_MS). */
+  let escapedAt = 0;
+  let stillFrom: { p: Pos; t: number } | undefined;
+  let hopSide = 1;
   const outOfBreath = async (me: Pos & { health?: number }): Promise<boolean> => {
     const me0 = me.health ?? 0;
     clouds = (await rt.body.entities(BREATH_SEEN, ["object"])).filter((e) => /area_effect_cloud$/.test(e.type));
     if (!inBreathNow(me)) return false;
     const c = clouds.filter((e) => Math.abs(e.y - me.y) <= 2.5).sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]!;
-    const ring = Array.from({ length: 16 }, (_, k) => {
+    // Past the radius it will grow to (clearOf: E4 2027-01-02 03:24 was hit on just out of one); the near ring only
+    // when nothing out there is clear.
+    const ringAt = (d: number) => Array.from({ length: 16 }, (_, k) => {
       const a = (k * Math.PI) / 8;
-      const d = reachOf(c) + BREATH_MARGIN + 1.5;
       return { x: c.x + Math.cos(a) * d, y: me.y, z: c.z + Math.sin(a) * d };
     }).filter((q) => !inBreath(q) && Math.hypot(q.x - 0.5, q.z - 0.5) >= 5 && Math.hypot(q.x - 0.5, q.z - 0.5) <= 40);
+    const far = ringAt(clearOf(c));
+    const ring = far.length ? far : ringAt(reachOf(c) + BREATH_MARGIN + 1.5);
     // Nearest first (the least time in the cloud), then toward the waiting spot.
     const cost = (q: Pos) => Math.hypot(q.x - me.x, q.z - me.z) + 0.3 * Math.hypot(q.x - safe!.x, q.z - safe!.z);
     const out = ring.sort((a, b) => cost(a) - cost(b))[0];
@@ -1387,12 +1371,14 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         await rt.body.setMovement({ forward: true, sprint: true, jump: true }).catch(() => undefined);
         await ctx.sleep(150);
         p = await rt.body.self();
-        if (Math.hypot(p.x - out.x, p.z - out.z) < 1 || Math.hypot(p.x - c.x, p.z - c.z) > reachOf(c) + BREATH_MARGIN + 0.5) break;
+        if (Math.hypot(p.x - out.x, p.z - out.z) < 1 || Math.hypot(p.x - c.x, p.z - c.z) >= Math.hypot(out.x - c.x, out.z - c.z) - 0.5) break;
       }
     } finally {
       await rt.body.stopMovement().catch(() => undefined);
     }
     if (dodged++ < 12) ctx.log(`ran out of the dragon's breath (radius ${(c.radius ?? 0).toFixed(1)} at ${fmtPos(c)}) to ${fmtPos(p)} in ${((Date.now() - t0) / 1000).toFixed(1)} s, health ${me0.toFixed(0)} → ${p.health.toFixed(0)}`);
+    escapedAt = Date.now();
+    stillFrom = undefined;
     return true;
   };
   /** Fire at the feet and round them (a bed's blast leaves fire, and fire does not go out with doFireTick off). */
@@ -1592,6 +1578,23 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
         await toSafe();
         continue;
       }
+      // Not long on one spot after a run out of the breath (the dragon aims its fireballs where the player stands: WB3
+      // 2027-01-02 03:57 was hit on at the waiting spot after four runs out of clouds there): a hop along the circle.
+      const moving = Date.now() - escapedAt < KEEP_MOVING_MS;
+      if (moving) {
+        if (!stillFrom || !near(me, stillFrom.p, 1.2)) stillFrom = { p: { x: me.x, y: me.y, z: me.z }, t: Date.now() };
+        else if (Date.now() - stillFrom.t >= STILL_MAX_MS) {
+          const a = Math.atan2(me.z - 0.5, me.x - 0.5);
+          hopSide = -hopSide;
+          const q = [hopSide, -hopSide].map((k) => ({ x: 0.5 + Math.cos(a + k * HOP_ANGLE) * SAFE_OUT, y: me.y, z: 0.5 + Math.sin(a + k * HOP_ANGLE) * SAFE_OUT })).find((q) => !inBreath(q));
+          stillFrom = undefined;
+          if (q) {
+            await dash((await groundAt(q)) ?? q);
+            continue;
+          }
+        }
+      }
+      const onCircle = Math.abs(Math.hypot(me.x - 0.5, me.z - 0.5) - SAFE_OUT) <= 2.5;
       if (inBreath(safe!)) {
         // A fireball's cloud on the waiting spot (it lasts 30 s): wait beside it, on the same circle.
         const a0 = Math.atan2(bearing[1], bearing[0]);
@@ -1600,7 +1603,7 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
           await dash(alt);
           continue;
         }
-      } else if (!near(me, safe!)) {
+      } else if (!near(me, safe!) && !(moving && onCircle)) {
         // Round the circle from the far side, not across by the fountain.
         // At the ground's height there: practice (12-31) stood by the fountain under a hovering dragon for minutes,
         // the path finder asked for a point in the ground ("No path found").
@@ -1628,7 +1631,8 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
       ctx.log(`the dragon perched on the fountain (health ${drag.health?.toFixed(0) ?? "?"}, at ${drag.x.toFixed(1)} ${drag.y.toFixed(1)} ${drag.z.toFixed(1)}; the top at ${perchY})`);
     }
     const left = await beds();
-    if (left === 0) return summary("out of beds") + ". Finish it with fight (hold true, types [\"ender_dragon\"]) by the fountain";
+    // E4 (2027-01-02 03:36) held by the fountain as this said, with the dragon perched, and died of its flame there.
+    if (left === 0) return summary("out of beds") + ". Finish it with fight (hold true, types [\"ender_dragon\"]): while it perches, the hold waits out of its flame's reach (" + SAFE_OUT + " out from the fountain) and goes in to strike its head between two flames; do not stand by the fountain while it perches";
     if (me.health < bombHealth) {
       await recover(me, bombHealth + 2);
       continue;
