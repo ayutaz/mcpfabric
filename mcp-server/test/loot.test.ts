@@ -118,3 +118,22 @@ test("travel_to steps to the middle of its cell when a pillar step fails off it,
     h.rt.close();
   }
 });
+
+test("a fight holds its swing at an enderman while a zombified piglin stands next to it, and strikes once it stands clear", async () => {
+  // PP1 (2027-01-01 11:37): zombified piglins turned on the player fighting endermen among them, and slew it
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.mobs.push({ uuid: "e1", type: "minecraft:enderman", x: 2, y: 64, z: 0, health: 40, drop: "minecraft:ender_pearl" });
+    world.mobs.push({ uuid: "zp", type: "minecraft:zombified_piglin", x: 2.5, y: 64, z: 1.5, health: 20 });
+    const zp = world.mobs[world.mobs.length - 1]!;
+    setTimeout(() => (zp.x = 14), 2500);
+    const out = await tool("fight", { types: ["enderman"], radius: 16, maxSeconds: 30, waitSeconds: 35 });
+    assert.match(out, /held the swing at the enderman: a zombified_piglin stands next to it/, out);
+    assert.match(out, /1 target killed or gone/, out);
+    assert.ok(!world.calls.includes("attack:zp"), "the zombified piglin was never struck");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

@@ -3974,6 +3974,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
    */
   const skip = new Map<string, number>();
   let chase: { uuid: string; best: number; since: number } | undefined;
+  /** Targets a swing was held back at for a zombified piglin next to them (logged once each). */
+  const sweepHeld = new Set<string>();
   /** Endermen looked in the eyes to call them over (once each), before they are let be. */
   const glanced = new Set<string>();
   let outOfReach = 0;
@@ -4018,7 +4020,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         }
       }
       // Named types may be animals too (sheep for wool, cows for food); without types only hostiles.
-      const mobs = (await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]))
+      const around = await rt.body.entities(radius, types ? ["hostile", "passive"] : ["hostile"]);
+      const mobs = around
         .filter((m) => (types ? types.includes(m.type) : !PROVOKABLE.test(m.type)) && (opts.creepers || !/creeper/.test(m.type)) && !((skip.get(m.uuid) ?? 0) > Date.now()))
         .sort((a, b) => a.distance - b.distance);
       if (target && !mobs.some((m) => m.uuid === target!.uuid)) {
@@ -4253,6 +4256,22 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       // Fish are a quarter of a block tall: aimed at chest height the swing goes over them (12-12: salmon all along the
       // coast while every hunt for land animals came back empty).
       await rt.body.lookAt({ x: m.x, y: m.y + (SMALL_MOB.test(m.type) ? 0.2 : 1.2), z: m.z }).catch(() => undefined);
+      // A sword's sweep strikes what stands within a block of the target, and one zombified piglin struck turns its
+      // whole group (as in the hold): PP1 (2027-01-01 11:37) fought endermen with zombified piglins about, was dug in
+      // by them at health 10 and slain by them soon after. Hold the swing (shield up) until the target stands clear.
+      const bystander = around.find((c) => PIGLINS.test(c.type) && !types?.includes(c.type) && Math.hypot(c.x - m.x, c.z - m.z) <= 2.2 && Math.abs(c.y - m.y) <= 1.5);
+      if (bystander) {
+        if (!sweepHeld.has(m.uuid)) {
+          sweepHeld.add(m.uuid);
+          ctx.log(`held the swing at the ${shortId(m.type)}: a ${shortId(bystander.type)} stands next to it (the sweep would turn its group)`);
+        }
+        if (shield && !blocking) {
+          await rt.body.startUsing().catch(() => undefined);
+          blocking = true;
+        }
+        await ctx.sleep(150);
+        continue;
+      }
       if (Date.now() - lastHit >= cooldown) {
         await lower(); // a raised shield holds the swing back
         const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
