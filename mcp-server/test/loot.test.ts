@@ -83,3 +83,21 @@ test("a fight lets an enderman it gets no nearer to be after 15 s and goes on to
     h.rt.close();
   }
 });
+
+test("with a shield, a fight first looks an enderman it gets no nearer to in the eyes to call it over, then lets it be", async () => {
+  // FA3 (2027-01-01): endermen let be at once sent the model to fight hold, 10 minutes for 2 kills
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.slots.set(33, { id: "minecraft:shield", count: 1 });
+    world.noPathUp = true;
+    world.mobs.push({ uuid: "ledge", type: "minecraft:enderman", x: 6, y: 70, z: 6, health: 40, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 16, maxSeconds: 45, waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.match(out, /looked it in the eyes to call it over/, out);
+    assert.match(out, /1 left out of reach/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

@@ -3936,6 +3936,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
    */
   const skip = new Map<string, number>();
   let chase: { uuid: string; best: number; since: number } | undefined;
+  /** Endermen looked in the eyes to call them over (once each), before they are let be. */
+  const glanced = new Set<string>();
   let outOfReach = 0;
   const summary = (why: string) =>
     `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${outOfReach ? `, ${outOfReach} left out of reach` : ""}${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
@@ -4178,6 +4180,22 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         if (chase?.uuid !== m.uuid) chase = { uuid: m.uuid, best: m.distance, since: now };
         else if (m.distance < chase.best - 1.5) chase = { uuid: m.uuid, best: m.distance, since: now };
         else if (now - chase.since > CHASE_STALL_MS) {
+          // An enderman on a ledge comes itself when looked in the eyes (over the raised shield, see the hold), then
+          // not stared at: call it over once before letting it be. FA3 (2027-01-01): with them let be, the model
+          // turned to fight hold and stood 10 minutes for 2 kills.
+          if (/enderman$/.test(m.type) && shield && !glanced.has(m.uuid) && (await eyesInSight(rt, self, m).catch(() => false))) {
+            glanced.add(m.uuid);
+            await rt.body.navStop().catch(() => undefined);
+            await rt.body.startUsing().catch(() => undefined);
+            blocking = true;
+            await rt.body.lookAt({ x: m.x, y: m.y + ENDER_EYE, z: m.z }).catch(() => undefined);
+            ctx.log(`the enderman at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} stayed ${fmtDistance(m.distance)} off: looked it in the eyes to call it over`);
+            await ctx.sleep(ENDER_GLANCE_MS);
+            await rt.body.lookAt(floorToward(await rt.body.self(), m)).catch(() => undefined);
+            await lower();
+            chase = { uuid: m.uuid, best: m.distance, since: Date.now() };
+            continue;
+          }
           skip.set(m.uuid, now + CHASE_SKIP_MS);
           outOfReach++;
           ctx.log(`the ${shortId(m.type)} at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} stayed ${fmtDistance(m.distance)} off for ${CHASE_STALL_MS / 1000} s: out of reach, let be for now`);
