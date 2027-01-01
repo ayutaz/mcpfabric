@@ -8,7 +8,7 @@ import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, centreInCell, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, centreInCell, collect, craft, digDownHere, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 export interface MineOptions {
@@ -925,6 +925,11 @@ export interface TunnelOptions {
   stopAt?: string[];
   maxSeconds?: number;
   minHealth?: number;
+  /**
+   * Floor cells it may set over a drop deeper than TUNNEL_FILL_DROP (or over a fluid): a gap of known length that
+   * crossGap bridges on purpose. Each is read back before the step, as over a short drop.
+   */
+  bridgeOver?: number;
 }
 
 /**
@@ -953,13 +958,15 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
   let feet: Pos = { x: Math.floor(start.x), y: Math.floor(start.y + 0.01), z: Math.floor(start.z) };
   const from = feet;
   let dug = 0;
+  /** Floor cells set over a deep drop (opts.bridgeOver). */
+  let bridged = 0;
   let pick = "";
   /** Where a block's time goes (ms): looking at the cells, breaking them, walking in. */
   const spent = { look: 0, break: 0, walk: 0 };
   const summary = (why: string) => {
     const per = (ms: number) => (ms / dug / 1000).toFixed(2);
     const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block (look ${per(spent.look)}, break ${per(spent.break)}, walk ${per(spent.walk)})` : "";
-    return `${why}: ${dug} blocks of tunnel ${opts.direction} at y ${from.y} from ${fmtPos(from)} to ${fmtPos(feet)}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
+    return `${why}: ${dug} blocks of tunnel ${opts.direction} at y ${from.y} from ${fmtPos(from)} to ${fmtPos(feet)}${bridged ? ` (${bridged} of them a bridge over the drop)` : ""}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
   };
 
   /** The best pickaxe in hand (it may have worn out since the last step: then the next best). */
@@ -1142,13 +1149,15 @@ export async function digTunnel(rt: AgentRuntime, ctx: JobContext, opts: TunnelO
     if (!solidFloor(floor)) {
       // Fill only a short drop onto a block: past that the tunnel has come out over a cave, a ravine or the lava sea.
       const drop = await dropUnder(ahead);
-      if (drop.fall === null || drop.fall > TUNNEL_FILL_DROP || !solidFloor(drop.onto)) {
+      const short = drop.fall !== null && drop.fall <= TUNNEL_FILL_DROP && solidFloor(drop.onto);
+      if (!short && bridged >= (opts.bridgeOver ?? 0)) {
         const onto = drop.onto?.loaded === false ? "unloaded blocks" : drop.onto ? `${shortId(drop.onto.id ?? "?")} at ${fmtPos(drop.onto)}` : undefined;
         const what = drop.fall === null ? `more than ${TUNNEL_DROP_LOOK} blocks down` : `${drop.fall} blocks down to ${onto}`;
         throw new JobFailure(`${summary(`a drop ahead at ${fmtPos(under)}, ${what}: the tunnel stops at its edge`)}
 ${await wayRound(ahead)}`);
       }
       if (!(await bridge(under))) throw new JobFailure(summary(`a drop under ${fmtPos(ahead)} and nothing to fill it with (or the block did not stay)`));
+      if (!short) bridged++;
       rehold = true;
     }
     // Right before the step: the player stands in its cell unhurt, and the floor ahead is still there (a blast takes
@@ -1182,6 +1191,132 @@ export interface ShaftOptions {
 
 /** How far down a shaft looks for the floor of a cave it is about to open (blocks under the block it breaks). */
 const SHAFT_LOOK = 10;
+
+/** The longest gap crossGap bridges (floor cells set over the drop). */
+const GAP_BRIDGE_MAX = 12;
+/** Blocks carried beyond the gap's length before a bridge is begun (a refused click, a block a blast takes). */
+const GAP_BRIDGE_SPARE = 2;
+/** No bridge over lava with a ghast this close: a fireball knocks a player off a one-block bridge. */
+const GAP_GHAST_R = 48;
+/** In the Nether no digging down to a floor under this: the lava sea is at 31 and its shore is where the walks died. */
+const GAP_DOWN_MIN_Y = 40;
+/** The deepest drop crossGap digs down beside. */
+const GAP_DOWN_MAX = 40;
+
+export interface CrossGapOptions {
+  /** The missing floor cell at the drop's edge (where dig_tunnel stopped: "a drop ahead at …"). */
+  edge: Pos;
+  /** The solid block the drop goes down to, when known and not a fluid. */
+  floor?: Pos;
+  /** Where the search wants to be once across (it picks the way between down and a bridge). */
+  toward: Pos;
+  /** Lava under the drop. */
+  lava: boolean;
+  /** The way across (the tunnel's direction); by default from the player's cell to the edge. */
+  direction?: "north" | "south" | "east" | "west";
+  /** Try this way first. */
+  prefer?: "down" | "bridge";
+  maxSeconds: number;
+  minHealth: number;
+}
+
+export interface CrossGapResult {
+  ok: boolean;
+  at: Pos;
+  how: "down" | "bridge" | "none";
+  why: string;
+}
+
+/**
+ * Over a drop the walker does not go down (it steps down 3 at most) and dig_tunnel stopped at: a bridge of
+ * throwaway blocks to where the floor comes back (GAP_BRIDGE_MAX at most, each block read back before the step:
+ * dig_tunnel's own bridging), or down the column the player stands on, a block at a time (digDownHere: no fall),
+ * to the floor below and out onto it. E3 (2027-01-01 19:56 to 20:03) stood on a ledge at 62 53 -60 four times,
+ * "no path" every way and the tunnel west stopped at "a drop ahead, 20 blocks down": 0 blocks walked in 85 s each.
+ * ok false: not across (why says what stopped it), the player left where that happened.
+ */
+export async function crossGap(rt: AgentRuntime, ctx: JobContext, o: CrossGapOptions): Promise<CrossGapResult> {
+  const deadline = Date.now() + o.maxSeconds * 1000;
+  const cellOf = (s: Pos): Pos => ({ x: Math.floor(s.x), y: Math.floor(s.y + 0.01), z: Math.floor(s.z) });
+  const start = await rt.body.self();
+  const feet = cellOf(start);
+  const dx = o.edge.x - feet.x;
+  const dz = o.edge.z - feet.z;
+  const dirName = o.direction ?? (Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? "east" : "west") : dz >= 0 ? "south" : "north");
+  const d = DIRS[dirName]!;
+  const nether = /the_nether$/.test(start.dimension ?? "");
+  const now = async () => cellOf(await rt.body.self());
+  const inv = await rt.body.inventory();
+  const fillers = [...inv.hotbar, ...inv.main].filter((s) => FILLER.test(s.id)).reduce((n, s) => n + s.count, 0);
+
+  // A bridge: the floor at the feet's level less one, cell by cell from the edge on, until it comes back.
+  const line = Array.from({ length: GAP_BRIDGE_MAX + 1 }, (_, i) => up(add(feet, d, i + 1), -1));
+  const floors = await rt.body.blocks(line);
+  const back = floors.findIndex((b) => solidFloor(b));
+  const ghast = o.lava ? (await rt.body.entities(GAP_GHAST_R, ["hostile"]).catch(() => [])).find((e) => /ghast/.test(e.type)) : undefined;
+  const bridgeWhy =
+    back < 0 ? `the floor does not come back within ${GAP_BRIDGE_MAX} blocks ${dirName}`
+    : fillers < back + GAP_BRIDGE_SPARE ? `${fillers} throwaway blocks carried, ${back + GAP_BRIDGE_SPARE} wanted for a gap of ${back}`
+    : ghast ? `a ghast ${Math.round(distance(ghast, start))} blocks off, over lava`
+    : "";
+
+  // Down: the column under the feet to the floor's level, with no fluid in it or beside it.
+  const depth = o.floor ? feet.y - (o.floor.y + 1) : 0;
+  let downWhy =
+    !o.floor ? (o.lava ? "lava under the drop" : "no floor known under the drop")
+    : nether && o.floor.y < GAP_DOWN_MIN_Y ? `the floor at y ${o.floor.y} is by the lava sea`
+    : depth <= 0 ? "the floor is not below the feet"
+    : depth > GAP_DOWN_MAX ? `${depth} blocks down is too deep`
+    : "";
+  if (!downWhy) {
+    const column = Array.from({ length: depth }, (_, i) => up(feet, -1 - i));
+    const around = column.flatMap((c) => NEIGHBOURS.filter((n) => n.y === 0).map((n) => add(c, n)));
+    const out = add(up(feet, -depth), d);
+    const probes = await rt.body.blocks([...column, ...around, out, up(out, 1), up(out, -1)]);
+    const fluid = probes.find((b) => HAZARD.test(b.id ?? "") || /magma|fire/.test(b.id ?? ""));
+    if (fluid) downWhy = `${shortId(fluid.id!)} at ${fmtPos(fluid)} by the way down`;
+    else if (probes.some((b) => !b.loaded)) downWhy = "the way down is not loaded";
+  }
+
+  const goDown = async (): Promise<CrossGapResult> => {
+    const went = await digDownHere(rt, ctx, depth);
+    const at = await now();
+    if (went < depth) return { ok: false, at, how: "none", why: `dug down ${went} of ${depth} blocks beside the drop at ${fmtPos(o.edge)} and stopped` };
+    const out = add(at, d);
+    try {
+      await rt.body.pathTo({ x: out.x + 0.5, y: out.y, z: out.z + 0.5 }, { reachRadius: 0.5, timeoutSeconds: 8, allowDig: true, allowPillar: false, allowSwim: false });
+      await waitFor(ctx, async () => {
+        const s = await now();
+        return s.x === out.x && s.z === out.z;
+      }, 8000, 100);
+    } catch {
+      // said below
+    }
+    await rt.body.navStop().catch(() => undefined);
+    const end = await now();
+    if (end.x !== out.x || end.z !== out.z) return { ok: false, at: end, how: "none", why: `dug down ${went} blocks beside the drop at ${fmtPos(o.edge)}, but could not step out ${dirName} to ${fmtPos(out)}` };
+    return { ok: true, at: end, how: "down", why: `dug down ${went} blocks beside the drop at ${fmtPos(o.edge)} and stepped out onto the floor at ${fmtPos(end)}` };
+  };
+
+  const goBridge = async (): Promise<CrossGapResult> => {
+    const left = Math.max(5, Math.round((deadline - Date.now()) / 1000));
+    try {
+      const r = await digTunnel(rt, ctx, { direction: dirName, length: back + 1, bridgeOver: back, maxSeconds: left, minHealth: o.minHealth });
+      const at = await now();
+      return { ok: true, at, how: "bridge", why: `bridged ${back} blocks ${dirName} over the drop at ${fmtPos(o.edge)}${o.lava ? " (lava under it)" : ""}: ${r}` };
+    } catch (e) {
+      if (!(e instanceof JobFailure) || /^stopped for safety/.test(e.message)) throw e;
+      return { ok: false, at: await now(), how: "none", why: `the bridge ${dirName} over the drop at ${fmtPos(o.edge)} stopped: ${e.message.split("\n")[0]}` };
+    }
+  };
+
+  const downFirst = o.prefer === "down" || (o.prefer !== "bridge" && !downWhy && o.toward.y < feet.y - 4);
+  if (downFirst && !downWhy) return goDown();
+  if (!bridgeWhy) return goBridge();
+  if (!downWhy) return goDown();
+  ctx.log(`no way across the drop at ${fmtPos(o.edge)}: no bridge (${bridgeWhy}), no way down (${downWhy})`);
+  return { ok: false, at: feet, how: "none", why: `no bridge (${bridgeWhy}) and no way down (${downWhy})` };
+}
 
 /**
  * A 1x1 shaft straight down in `area`, until a `stopAt` block is under the feet: break it and drop into what lies
