@@ -427,6 +427,11 @@ export type CrossGapInput = CrossGapOptions;
 export type CrossGap = (rt: AgentRuntime, ctx: JobContext, o: CrossGapInput) => Promise<CrossGapResult>;
 /** The way over a drop the searches use (tests put a stand-in here). */
 export const gapCrossing: { cross?: CrossGap } = { cross: crossGap };
+/**
+ * Whether crossGap may lay a bridge (over lava too) or only dig down: off until practice from by the lava sea (PE)
+ * shows no death and no fall (PE1 2027-01-02: a bridge of 4 east at 197 57 15, and 4 s later in the lava sea below).
+ */
+const GAP_BRIDGE = false;
 /** A drop where crossing failed is not tried again within this many blocks. */
 const CROSS_TRIED_R = 8;
 /** Time for one crossing (a bridge of 12 placed and checked one block at a time, or a column dug down). */
@@ -732,12 +737,12 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
   /** Drops where a crossing failed (not tried again close by). */
   const crossTried: Pos[] = [];
   /** Over or down a drop by gapCrossing, toward `o.toward`; true when it got over (the walk goes on from there). */
-  const crossOver = async (o: Omit<CrossGapInput, "maxSeconds" | "minHealth">): Promise<boolean> => {
+  const crossOver = async (o: Omit<CrossGapInput, "maxSeconds" | "minHealth" | "allowBridge">): Promise<boolean> => {
     const before = await rt.body.self();
     const box = timeBoxed(ctx, CROSS_MS + 10_000);
     let r: CrossGapResult;
     try {
-      r = await gapCrossing.cross!(rt, box.sub, { ...o, maxSeconds: CROSS_MS / 1000, minHealth });
+      r = await gapCrossing.cross!(rt, box.sub, { ...o, allowBridge: GAP_BRIDGE, maxSeconds: CROSS_MS / 1000, minHealth });
     } catch (err) {
       if (err instanceof JobCancelled && box.timedOut() && !ctx.signal.aborted) {
         await rt.body.navStop().catch(() => undefined);
