@@ -307,7 +307,27 @@ export async function findStronghold(rt: AgentRuntime, ctx: JobContext, opts: Fi
       ctx.log(`onto the room's column at ${col.x} ${stand.y} ${col.z}: ${(err as Error).message.slice(0, 120)}`);
     }
   }
-  const { digShaft } = await import("./mine.js");
+  const { digShaft, digTunnel } = await import("./mine.js");
+  // None of the three reached: a tunnel at the feet's own level, along x and then along z, to the room's middle
+  // column. SPS6 and SPS8 (2027-01-01) stood 1 to 5 blocks beside the room at y 62 and 64, its ground 4 to 8 higher,
+  // every path to that ground "No path found", and the shaft ended at once with 0 blocks.
+  for (const axis of ["x", "z"] as const) {
+    const s = await rt.body.self();
+    if (onArea(s)) break;
+    const at = Math.floor(axis === "x" ? s.x : s.z);
+    const [lo, hi] = axis === "x" ? [area.x0, area.x1] : [area.z0, area.z1];
+    if (at >= lo && at <= hi) continue;
+    const gap = lo + 1 - at;
+    if (Math.abs(gap) > 12) break;
+    const direction = axis === "x" ? (gap > 0 ? "east" : "west") : gap > 0 ? "south" : "north";
+    try {
+      ctx.log(`to the room's column by a tunnel: ${await digTunnel(rt, ctx, { direction, length: Math.abs(gap), maxSeconds: 90, minHealth })}`);
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      ctx.log(`to the room's column by a tunnel ${direction}: ${err.message.slice(0, 160)}`);
+      break;
+    }
+  }
   let shaft: string;
   try {
     shaft = await digShaft(rt, ctx, { area, stopAt: STRONGHOLD_BLOCK, maxSeconds: Math.max(60, (deadline - Date.now()) / 1000), minHealth });

@@ -1247,6 +1247,40 @@ test("find_stronghold goes on from a given chunk corner and climbs onto the room
   }
 });
 
+test("find_stronghold tunnels in to the room's column at its own level when no path climbs onto the ground over it", async () => {
+  const h = setup();
+  try {
+    const { world, tool } = h;
+    world.worldId = "sp:tunnel-in-test";
+    world.give("minecraft:ender_eye", 2).give("minecraft:diamond_pickaxe", 1);
+    world.followY = true;
+    world.gravity = true;
+    world.headroom = true;
+    world.stronghold = { x: 992, z: 304 };
+    // SPS6 and SPS8 (2027-01-01): beside the room, the ground over it 6 higher, and no path up there.
+    world.player.x = 997.5;
+    world.player.y = 64;
+    world.player.z = 304.5;
+    for (let x = 988; x <= 1002; x++) for (let z = 300; z <= 314; z++) {
+      world.set({ x, y: 63, z }, "minecraft:grass_block");
+      for (let y = 21; y < 63; y++) world.set({ x, y, z }, "minecraft:stone");
+    }
+    for (let x = 993; x <= 999; x++) for (let z = 306; z <= 310; z++) {
+      for (let y = 64; y <= 69; y++) world.set({ x, y, z }, "minecraft:dirt");
+      world.unreachable.add(`${x},70,${z}`);
+    }
+    for (let x = 994; x <= 998; x++) for (let z = 306; z <= 310; z++) {
+      world.set({ x, y: 20, z }, "minecraft:stone_bricks").set({ x, y: 10, z }, "minecraft:mossy_stone_bricks");
+    }
+    const out = await tool("find_stronghold", { x: 992, z: 304, waitSeconds: 50 });
+    // The shaft starts at the feet's level (64) in the room's middle row, not on the ground over it (70).
+    assert.match(out, /\[done\][\s\S]*in the stronghold's first room at 997 11 308 \(its chunk corner 992 304\): broke through the stone_bricks at 997 20 308; now at 997 11 308: a shaft of 43 blocks from y 64 to y 11/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("dig_tunnel steps on from soul sand with the head a block higher than the tunnel", async () => {
   const h = setup();
   try {
