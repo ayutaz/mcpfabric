@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import { AgentRuntime } from "../src/agent/runtime.js";
+import { makeRoom, PILLAR_BLOCK } from "../src/agent/skills.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
@@ -135,5 +136,25 @@ test("a fight holds its swing at an enderman while a zombified piglin stands nex
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();
+  }
+});
+
+test("making room never throws the last 64 pillar blocks (the End's cages), and throws the fortress's blocks first", async () => {
+  // a3-dragon@E2 (2027-01-01) ran out of blocks to pillar with at the End's cages
+  const world = new FakeWorld();
+  world.give("minecraft:diamond_sword", 1, 0).give("minecraft:dirt", 40, 3).give("minecraft:cobblestone", 20, 4).give("minecraft:cobblestone", 10, 5);
+  world.give("minecraft:cobblestone", 5, 6).give("minecraft:andesite", 30, 7);
+  for (let s = 8; s < 36; s++) world.give(s % 2 ? "minecraft:nether_bricks" : "minecraft:soul_sand", 64, s);
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  try {
+    const job = rt.jobs.start("room", "test", (ctx) => makeRoom(rt, ctx, 36).then(() => "ok"));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 20));
+    const left = [...world.slots.values()];
+    const pillars = left.filter((s) => PILLAR_BLOCK.test(s.id)).reduce((t, s) => t + s.count, 0);
+    assert.ok(pillars >= 64, `pillar blocks left: ${pillars} (${JSON.stringify(left)})`);
+    assert.ok(!left.some((s) => /nether_bricks|soul_sand/.test(s.id)), JSON.stringify(left));
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
   }
 });

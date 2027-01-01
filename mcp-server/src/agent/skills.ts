@@ -2757,6 +2757,24 @@ const BULK = /^minecraft:(cobblestone|cobbled_deepslate|netherrack|sand|red_sand
  * thrown. A full inventory also picks nothing up: on 12-12 four collect jobs broke 49 gravel for flint and each
  * ended "inventory +nothing", every drop "still on the ground", with 36 slots of cobblestone, diorite and dirt.
  */
+/** Pillar blocks (the walker's and break_cages') a clear-out always leaves, in all nine kinds together. */
+export const PILLAR_KEEP = 64;
+
+/**
+ * The slots of the biggest stacks of pillar blocks that together make PILLAR_KEEP or more: never thrown to make room.
+ * a3-dragon@E2 (2027-01-01) ran out of blocks to pillar with at the End's cages and stopped there.
+ */
+export function pillarReserve(items: { slot: number; id: string; count: number }[]): Set<number> {
+  const kept = new Set<number>();
+  let sum = 0;
+  for (const it of items.filter((i) => PILLAR_BLOCK.test(i.id)).sort((a, b) => b.count - a.count)) {
+    if (sum >= PILLAR_KEEP) break;
+    kept.add(it.slot);
+    sum += it.count;
+  }
+  return kept;
+}
+
 export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep: string[] = [], away?: Pos): Promise<void> {
   const inv = await rt.body.inventory();
   const items = [...inv.hotbar, ...inv.main];
@@ -2765,12 +2783,15 @@ export async function makeRoom(rt: AgentRuntime, ctx: JobContext, want = 3, keep
   const st = await rt.body.containerState();
   if (st.open) await rt.body.containerClose();
   const seen: Record<string, number> = {};
-  // Junk first, then the bulk stacks beyond two of a kind (the kit's cobblestone builds the End's walls).
+  // Junk first (pillar blocks among it last), then the bulk stacks beyond two of a kind (the kit's cobblestone builds
+  // the End's walls), never the biggest stacks of pillar blocks that make PILLAR_KEEP.
   const mine = items.filter((it) => it.slot >= 0 && it.slot <= 35 && !keep.includes(it.id)).sort((a, b) => b.slot - a.slot);
+  const reserve = pillarReserve(mine);
   const extra = [
-    ...mine.filter((it) => JUNK.test(it.id)),
+    ...mine.filter((it) => JUNK.test(it.id) && !PILLAR_BLOCK.test(it.id)),
+    ...mine.filter((it) => JUNK.test(it.id) && PILLAR_BLOCK.test(it.id)),
     ...mine.filter((it) => BULK.test(it.id) && (seen[it.id] = (seen[it.id] ?? 0) + 1) > 2),
-  ];
+  ].filter((it) => !reserve.has(it.slot));
   const thrown: Record<string, number> = {};
   // Away from the drop about to be fetched (`away`), or along the most open side: the walk to it must not cross them.
   if (extra.length) await (away ? faceAwayFrom(rt, away) : faceOpenSide(rt));

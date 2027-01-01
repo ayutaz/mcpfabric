@@ -10,7 +10,7 @@
 import { fmtItems, fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { craft, openContainerAt, pickUpDrops, placeNextToPlayer, TICK_SCALE, totalItems, travel, waitFor } from "./skills.js";
+import { craft, openContainerAt, pickUpDrops, pillarReserve, placeNextToPlayer, TICK_SCALE, totalItems, travel, waitFor } from "./skills.js";
 
 /** Raw food and what a smoker (or furnace) makes of it. */
 export const RAW_FOOD: Record<string, string> = {
@@ -282,7 +282,8 @@ async function clearHuntJunk(rt: AgentRuntime, ctx: JobContext): Promise<void> {
   let free = 36 - items.length;
   if (free >= ROOM) return;
   const thrown: Record<string, number> = {};
-  for (const it of items.filter((i) => HUNT_JUNK.test(i.id)).sort((a, b) => b.slot - a.slot)) {
+  const reserve = pillarReserve(items); // dirt among them: the walker and break_cages pillar with it
+  for (const it of items.filter((i) => HUNT_JUNK.test(i.id) && !reserve.has(i.slot)).sort((a, b) => b.slot - a.slot)) {
     if (free >= ROOM) break;
     await rt.body.dropSlot(it.slot);
     thrown[it.id] = (thrown[it.id] ?? 0) + it.count;
