@@ -403,6 +403,16 @@ const FLOOR_NEAR = 16;
  * and the walk back to the portal found none either.
  */
 const JUMP_MAX = 8;
+/**
+ * A search boxed in (every way blocked) first walks back along the player's own Nether trail (a spot every 4 blocks,
+ * kept by the runtime), one spot at a time, until this far (blocks, level) from where it got stuck and over CLIMB_BELOW,
+ * at most RETRACE_MS and RETRACE_PER_JOB times a job. Short legs find a way where one long walk back does not: PA8
+ * (2027-01-01) stood on a ledge with drops of 10 to lava round it, and "no route" to any spot it came by 20 to 30
+ * blocks back; PA5 and E3 likewise.
+ */
+const RETRACE_FAR = 24;
+const RETRACE_MS = 150_000;
+const RETRACE_PER_JOB = 3;
 const JUMP_HEALTH = 16;
 /** The times a forest search gives up with no way on before the next run goes back to the portal first. */
 const NO_WAY_ON_BACK = 2;
@@ -1147,6 +1157,47 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
+  /**
+   * Back along the player's own trail from where it stands, a spot (4 blocks) at a time, to RETRACE_FAR off and over
+   * CLIMB_BELOW; true when it got at least 12 blocks back.
+   */
+  const retrace = async (why: string): Promise<boolean> => {
+    let pts: Pos[] = [];
+    try {
+      pts = rt.trail.points(world).map(([x, y, z]) => ({ x, y, z }));
+    } catch {
+      return false;
+    }
+    const me0 = feetOf(await rt.body.self());
+    let i = pts.length - 1;
+    while (i >= 0 && !(horizontalDistance(pts[i]!, me0) <= 6 && Math.abs(pts[i]!.y - me0.y) <= 4)) i--;
+    if (i < 1) return false;
+    ctx.log(`${why}: back the way it came from ${fmtPos(me0)}, a spot of its trail at a time`);
+    const t0 = Date.now();
+    let fails = 0;
+    for (let k = i - 1; k >= 0 && Date.now() - t0 < RETRACE_MS; k--) {
+      const here = feetOf(await rt.body.self());
+      if (horizontalDistance(here, me0) >= RETRACE_FAR && here.y >= CLIMB_BELOW) break;
+      const p = pts[k]!;
+      if (horizontalDistance(p, here) < 2 && Math.abs(p.y - here.y) < 2) continue;
+      const box = timeBoxed(ctx, 20_000);
+      try {
+        await travel(rt, box.sub, p, { reach: 1.5, minHealth });
+        fails = 0;
+      } catch (err) {
+        if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+        await rt.body.navStop().catch(() => undefined);
+        if (++fails >= 3) break;
+      } finally {
+        box.done();
+      }
+    }
+    const now = feetOf(await rt.body.self());
+    const got = horizontalDistance(now, me0) >= 12 || now.y - me0.y >= 4;
+    ctx.log(got ? `back along its trail to ${fmtPos(now)} (${Math.round(horizontalDistance(now, me0))} blocks), and on from there` : `could not go back along its trail (now at ${fmtPos(now)})`);
+    return got;
+  };
+
   /** Walks to `portal` within PORTAL_BACK_MS; true once there, false (logged) when no way leads there in time. */
   const toPortal = async (portal: Pos, awayFrom?: Pos): Promise<boolean> => {
     const box = timeBoxed(ctx, PORTAL_BACK_MS);
@@ -1205,6 +1256,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     let deaf = 0;
     let boxed = 0;
     let wentBack = false;
+    let retraced = 0;
     let said = "";
     for (;;) {
       ctx.checkpoint();
@@ -1276,6 +1328,17 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
+          if (boxed >= 2 && retraced < RETRACE_PER_JOB && !(st.bad ?? []).some((b) => horizontalDistance(b, from) < 8)) {
+            retraced++;
+            st.bad = [...(st.bad ?? []), { ...from }].slice(-40);
+            if (await retrace(`every way from ${fmtPos(from)} is blocked`)) {
+              st.heading = undefined;
+              st.last = feetOf(await rt.body.self());
+              boxed = 0;
+              save();
+              continue;
+            }
+          }
           if (++boxed > 5) {
             // The second time with no way on, and no portal walk yet in this run: back to the player's own portal (open
             // ground it came in by) and on from there. Round a fortress lava and ledges cut the ways (PA1, PA2
