@@ -35,6 +35,8 @@ export interface BlazeStandOptions {
   thinned?: boolean;
   /** A spawner seen to go to after quiet pockets (DECK_AFTER): a stand beside it, at its level. */
   toSpawner?: Pos;
+  /** toSpawner is where the blazes hover (no spawner seen yet), taken for the cage as find_fortress's estimate is. */
+  toGuess?: boolean;
   /** The feet of the stand left under fire: not picked again. */
   avoid?: Pos;
   /** When a hold counts as under fire (FIRE_LIMIT; shorter in tests). */
@@ -1331,7 +1333,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     return { x, y, z };
   };
   /** The cage is find_fortress's estimate, not a spawner seen: with no stand beside it, the pocket where the player is. */
-  let guessed = false;
+  let guessed = !!(opts.toSpawner && opts.toGuess && !sealFirst);
   if (!cage && !holdHere && ((opts.round ?? 1) === 1 || opts.relocate)) {
     // Blazes about here and the spawner found before far off: a pocket here, not the walk to it under their fire. R2
     // (12-20 01:28) hunted by a second spawner, the next blaze_stand went back to the first, 60 blocks off, was shot
@@ -1773,12 +1775,12 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   }
 
   // At the estimate's stand, the real cage in sight now (level with it, the opening dug): a stand beside that one.
-  if (guessed && round < POCKET_ROUNDS) {
+  if (guessed && (round < POCKET_ROUNDS || opts.toSpawner)) {
     const real = await seenSpawner(rt, await rt.body.self());
     if (real && horizontalDistance(real, stand.feet) <= 16 && Math.hypot(real.x - cage.x, real.y - cage.y, real.z - cage.z) > 1.5) {
       ctx.log(`the spawner is in sight at ${fmtPos(real)} from the stand by the estimate: a stand beside it instead (${round + 1}/${POCKET_ROUNDS})`);
       rememberSpawner(rt, world, real);
-      return blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000), round: round + 1 });
+      return blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000), round: round + 1, ...(opts.toSpawner ? { toSpawner: real, toGuess: false } : {}) });
     }
   }
   // Face the cage and hold: the blazes the spawner puts beside it come into the sword.
@@ -2153,24 +2155,31 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const got = (await rods(rt)) - before;
     return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the ${pocket || aside ? "pocket" : "stand"} at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   }
-  /** The nearest spawner seen, within DECK_R (see DECK_AFTER). */
-  const deckSpawner = async (): Promise<Pos | undefined> => {
+  /**
+   * The nearest spawner seen within DECK_R (see DECK_AFTER), else where the blazes hover: D2 (01-01 practice) had seen
+   * none, find_fortress placed it at 10 60 33, and the blazes flew round 10 60 42 by the cage at 9 60 43.
+   */
+  const deckSpawner = async (): Promise<{ at: Pos; guess: boolean } | undefined> => {
     const me = await rt.body.self();
-    return seenSpawners(rt, world, me).find((s) => horizontalDistance(s, me) <= DECK_R);
+    const seen = seenSpawners(rt, world, me).find((s) => horizontalDistance(s, me) <= DECK_R);
+    if (seen) return { at: seen, guess: false };
+    const hover = await hoverCage();
+    return hover ? { at: hover, guess: true } : undefined;
   };
   let gaveUp = "";
+  let deckAt: { at: Pos; guess: boolean } | undefined;
   if (trial && quiet && left > 30 && round >= POCKET_ROUNDS && !(enough && (await enough()))) {
     ctx.log(`no blaze came into reach in ${spend}s in the last pocket either (${round}/${POCKET_ROUNDS}): ending here, not waiting out the other ${Math.round(left)}s`);
     gaveUp = `; no blaze came into reach in ${POCKET_ROUNDS} pockets, so the job ended ${Math.round(left)}s early: a stand by the spawner itself is next (blaze_stand again)`;
-  } else if (trial && quiet && left > 30 && round >= DECK_AFTER && !opts.toSpawner && !(enough && (await enough())) && (await deckSpawner())) {
-    const deck = (await deckSpawner())!;
-    ctx.log(`no blaze came into reach in ${spend}s in ${round} pockets: to the spawner seen at ${fmtPos(deck)}, a stand beside it at its level (${round + 1}/${POCKET_ROUNDS})`);
+  } else if (trial && quiet && left > 30 && round >= DECK_AFTER && !opts.toSpawner && !(enough && (await enough())) && (deckAt = await deckSpawner())) {
+    const deck = deckAt.at;
+    ctx.log(`no blaze came into reach in ${spend}s in ${round} pockets: to ${deckAt.guess ? "where the blazes hover" : "the spawner seen"} at ${fmtPos(deck)}, a stand beside it at its level (${round + 1}/${POCKET_ROUNDS})`);
     const crowd = (await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - (deck.x + 0.5), m.z - (deck.z + 0.5)) <= 24).length;
     if (crowd > THIN_LEFT && left >= THIN_MIN_LEFT_S) {
       ctx.log(`${crowd} blazes about it: off ${THIN_AT} blocks for them to thin out first`);
       await thinOut(rt, ctx, deck, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
     }
-    const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, total - (Date.now() - started) / 1000), round: round + 1, toSpawner: deck, thinned: true, relocate: false, avoid: undefined }).catch((err) => {
+    const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, total - (Date.now() - started) / 1000), round: round + 1, toSpawner: deck, toGuess: deckAt.guess, thinned: true, relocate: false, avoid: undefined }).catch((err) => {
       if (!(err instanceof JobFailure)) throw err;
       return `no stand beside it (${err.message.slice(0, 160)})`;
     });
