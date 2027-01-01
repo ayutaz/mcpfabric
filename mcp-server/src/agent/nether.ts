@@ -1375,7 +1375,11 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const pick = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: st.blocked, blazes: blazeSpots(), edges, maxDistance, toward });
         h = pick.h;
         why = bad ? `out of the ${bad.biome}${toward ? `, back toward ${fmtPos(toward)}` : ""}` : "away from where it has looked";
-        const heard = deaf > 0 ? undefined : (seen.find((s) => s.kind === "heard") as Extract<Sighting, { kind: "heard" }> | undefined);
+        // Not toward endermen heard from inside a soul sand valley or where blazes were seen (a fortress): PA15
+        // (2027-01-02) followed one heard round 47 50 27 from the fortress's valley and was slain by a wither skeleton
+        // at 70 53 38, 2 minutes in.
+        const heardNow = deaf > 0 || bad ? undefined : (seen.find((s) => s.kind === "heard") as Extract<Sighting, { kind: "heard" }> | undefined);
+        const heard = heardNow && !blazeSpots().some((b) => horizontalDistance(b, heardNow.at) < AVOID_R) ? heardNow : undefined;
         if (deaf > 0) deaf--;
         if (heard) {
           if (!chasing) {

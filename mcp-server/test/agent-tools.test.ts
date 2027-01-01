@@ -2348,6 +2348,29 @@ test("find_warped_forest by a forest's fungus with no open nylium counts its bio
   }
 });
 
+test("find_warped_forest does not walk toward endermen heard from a soul sand valley or by blazes seen", async () => {
+  // PA15 (2027-01-02): from the fortress's valley toward one heard round 47 50 27, slain by a wither skeleton at 70 53 38
+  for (const where of ["valley", "blazes"] as const) {
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_nether";
+      world.give("minecraft:diamond_pickaxe", 1, 0);
+      if (where === "valley") for (let cx = -3; cx <= 4; cx++) for (let cz = -3; cz <= 4; cz++) world.biomes.set(`${cx},${cz}`, "minecraft:soul_sand_valley");
+      if (where === "blazes") for (const [i, z] of [30, 34].entries()) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: 36.5, y: 66, z: z + 0.5, health: 20 });
+      world.mobs.push({ uuid: "e", type: "minecraft:enderman", x: 40.5, y: 64, z: 40.5, health: 40 });
+      const seen: string[] = [];
+      const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 5 }));
+      for (let i = 0; i < 300 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      const log = seen.join("\n");
+      assert.doesNotMatch(log, /toward 1 enderman heard/, `${where}\n${log}`);
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();
