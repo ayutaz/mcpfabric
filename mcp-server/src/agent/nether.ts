@@ -120,6 +120,8 @@ export interface SearchState {
   bad?: Pos[];
   /** Warped forest only: from where a step the given way got nowhere. */
   blocked?: { x: number; z: number; h: number }[];
+  /** Warped forest only: how many times a search gave up with no way on since it last went back to a portal. */
+  noWayOn?: number;
 }
 
 /** The eight ways the forest search walks, clockwise on a north-up map from east (x east, z south). */
@@ -394,6 +396,10 @@ const DROP_FLOOR = /(\d+) blocks down to ([a-z_]+) at (-?\d+) (-?\d+) (-?\d+)/;
 const FLOOR_BAD = /lava|fire|magma/;
 /** How far off a drop's floor may be for a search boxed in on a ledge to go down to it. */
 const FLOOR_NEAR = 16;
+/** The times a forest search gives up with no way on before the next run goes back to the portal first. */
+const NO_WAY_ON_BACK = 2;
+/** How long the walk back to the portal may take. */
+const PORTAL_BACK_MS = 240_000;
 /** A drop this deep or more is a fall to fear (A2 on: fall damage, the lava sea under it). */
 const DROP_DEEP = 4;
 /** A step round a drop found this close does not head toward it. */
@@ -1075,6 +1081,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     let chaseLeft = 0;
     let deaf = 0;
     let boxed = 0;
+    let wentBack = false;
     let said = "";
     for (;;) {
       ctx.checkpoint();
@@ -1147,6 +1154,37 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
           if (++boxed > 5) {
+            // The second time with no way on, and no portal walk yet in this run: back to the player's own portal (open
+            // ground it came in by) and on from there. Round a fortress lava and ledges cut the ways (PA1, PA2
+            // 2027-01-01: 9 and 10 minutes of the model's own scripts on such ledges); from the portal PP2 found a
+            // forest in 24 minutes.
+            st.noWayOn = (st.noWayOn ?? 0) + 1;
+            const portal = !wentBack && st.noWayOn >= NO_WAY_ON_BACK ? portalNear(from) : undefined;
+            if (portal) {
+              wentBack = true;
+              ctx.log(`no way on from ${fmtPos(from)} (${st.noWayOn} times): back to the portal at ${fmtPos(portal)}, and the search on from there`);
+              const box = timeBoxed(ctx, PORTAL_BACK_MS);
+              let there = false;
+              try {
+                await travel(rt, box.sub, portal, { reach: 4, minHealth });
+                there = true;
+              } catch (err) {
+                if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+                await rt.body.navStop().catch(() => undefined);
+                ctx.log(`no way back to the portal: ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
+              } finally {
+                box.done();
+              }
+              if (there) {
+                st.noWayOn = 0;
+                st.heading = undefined;
+                st.blocked = [];
+                st.last = feetOf(await rt.body.self());
+                boxed = 0;
+                save();
+                continue;
+              }
+            }
             save();
             throw new JobFailure(`no way on from ${fmtPos(from)}: every way is blocked or more than ${maxDistance} blocks from where the search started (${fmtPos(st.origin)}): ${tally()}.${endermenNote()} Fight endermen where you saw them, or travel_to another part of the Nether and run find_warped_forest again.`);
           }

@@ -1916,6 +1916,46 @@ test("find_warped_forest does not give up at once on ways an earlier run found b
   }
 });
 
+test("find_warped_forest with no way on a second time goes back to the player's portal and searches on from there", async () => {
+  // PA1, PA2 (2027-01-01): ledges by the fortress, 9 and 10 minutes of the model's own scripts; from the portal PP2
+  // found a forest in 24 minutes
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    const w = await rt.world();
+    const portal = { x: -30, y: 64, z: 0 };
+    rt.memory.add(w, { kind: "place", title: "nether portal", fingerprint: "portal:minecraft:nether_portal", pos: { ...portal, dim: "minecraft:the_nether" } });
+    // a ledge of 3 blocks round the player at 30 64 0, open air (no floor) round it; ground again round the portal
+    for (let x = -40; x <= 40; x++)
+      for (let z = -40; z <= 40; z++) {
+        const ledge = Math.max(Math.abs(x - 30), Math.abs(z)) <= 3;
+        const home = Math.max(Math.abs(x + 30), Math.abs(z)) <= 10;
+        if (!ledge && !home) world.blocks.delete(`${x},63,${z}`);
+      }
+    Object.assign(world.player, { x: 30.5, y: 64, z: 0.5 });
+    const here = { x: 30, y: 64, z: 0 };
+    rt.kv.set(w, "nether_search.warped_forest", { origin: here, first: 0, leg: 0, last: here, heading: 0, trail: [here], noWayOn: 1 });
+    // no walk on from the ledge, but the walk back to the portal (the way the player came) goes
+    const seen: string[] = [];
+    world.noPath = (p, t) => Math.hypot(t.x - p.x, t.z - p.z) > 3 && p.x > 0 && !(seen.some((m) => /back to the portal/.test(m)) && t.x < p.x);
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
+    let back = false;
+    for (let i = 0; i < 800 && rt.jobs.get(job.id)!.state === "running" && !back; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      back = world.player.x < -20;
+    }
+    const log = seen.join("\n");
+    assert.match(log, /no way on from \d+ 64 -?\d+ \(2 times\): back to the portal at -30 64 0, and the search on from there/, log);
+    assert.ok(back, `at the portal: ${JSON.stringify(world.player)}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest stops where it is hurt to minHealth on a step, not at the end of the walk", async () => {
   // FX4 12-31 20:56: zombified piglins hit the player on the walk, 17.9 to dead in 30 s, and the step went on.
   const h = setup();
