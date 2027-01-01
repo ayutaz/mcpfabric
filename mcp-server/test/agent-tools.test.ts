@@ -1826,6 +1826,41 @@ test("find_warped_forest backs off the edge of a deep drop its tunnel stopped at
   }
 });
 
+test("find_warped_forest boxed in on a ledge goes down to the solid floor under a drop it found, and on from there", async () => {
+  // PP1 (2027-01-01 11:16): a ledge by the portal with drops of 7 blocks to netherrack round it; the search gave up
+  // three times in four minutes, and a walk down to the floor then went on
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    // the ledge: ground at y 63 within 3 blocks of 0 0; round it, a floor of netherrack at y 55
+    for (let x = -40; x <= 40; x++)
+      for (let z = -40; z <= 40; z++) {
+        if (Math.max(Math.abs(x), Math.abs(z)) <= 3) continue;
+        world.blocks.delete(`${x},63,${z}`);
+        world.set({ x, y: 55, z }, "minecraft:netherrack");
+      }
+    // no walk on at the ledge's height; down to the floor, or along it, is fine
+    world.noPath = (p, t) => t.y > 57 && Math.hypot(t.x - p.x, t.z - p.z) > 3;
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
+    let low = 99;
+    for (let i = 0; i < 800 && rt.jobs.get(job.id)!.state === "running" && low > 56; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      low = Math.min(low, world.player.y);
+    }
+    const log = seen.join("\n");
+    assert.match(log, /blocks down to netherrack at/, log);
+    assert.match(log, /is blocked: down to the floor of the drop at -?\d+ 56 -?\d+, 8 blocks down/, log);
+    assert.equal(low, 56, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest goes back first to where endermen were seen by surroundings, and ends there when they are about", async () => {
   // E1 12-30 17:00-17:12: the model fought endermen ~95 blocks north of the portal by itself and got a pearl; after
   // its death the search knew nothing of the place and went west into a basalt delta.

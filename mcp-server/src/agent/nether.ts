@@ -388,6 +388,12 @@ export function spotsAway(at: Pos, spots: Pos[], r = SPOTS_R): { first: number; 
 
 /** A tunnel stopped at the edge of a drop (dig_tunnel's words): where, and how deep when it said so. */
 const DROP_AHEAD = /a drop ahead at (-?\d+) (-?\d+) (-?\d+), (?:(\d+) blocks down|more than)/;
+/** The floor a tunnel's drop goes down to (dig_tunnel's words): how deep, what block, where. */
+const DROP_FLOOR = /(\d+) blocks down to ([a-z_]+) at (-?\d+) (-?\d+) (-?\d+)/;
+/** Floors a walk never goes down onto. */
+const FLOOR_BAD = /lava|fire|magma/;
+/** How far off a drop's floor may be for a search boxed in on a ledge to go down to it. */
+const FLOOR_NEAR = 16;
 /** A drop this deep or more is a fall to fear (A2 on: fall damage, the lava sea under it). */
 const DROP_DEEP = 4;
 /** A step round a drop found this close does not head toward it. */
@@ -571,6 +577,13 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
    * 55 50 63") had it fall into the lava there.
    */
   const edges: Pos[] = [];
+  /**
+   * Solid floors (above the lava sea) under the drops found, and the ones gone down to. PP1 (2027-01-01 11:16) stood on
+   * a ledge by the portal with drops of 7 blocks to netherrack on every side: every step at its height failed, dig_up
+   * found open air above, and the search gave up three times in four minutes; a walk down to the floor then went on.
+   */
+  const floors: Pos[] = [];
+  const floorsTried = new Set<string>();
   let diagTurn = 0;
   const edgeSkips = { leg: -1, n: 0 };
   /** Off the edge of a drop just found: two blocks straight back from it, walking only (no dig, no pillar). */
@@ -704,6 +717,8 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       if (drop && (drop[4] === undefined || Number(drop[4]) >= DROP_DEEP)) {
         const edge = { x: Number(drop[1]), y: Number(drop[2]), z: Number(drop[3]) };
         edges.push(edge);
+        const fl = DROP_FLOOR.exec(err.message);
+        if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= LEVEL_MIN) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) });
         await offTheEdge(edge);
       }
       return n > 0;
@@ -1136,6 +1151,26 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
             throw new JobFailure(`no way on from ${fmtPos(from)}: every way is blocked or more than ${maxDistance} blocks from where the search started (${fmtPos(st.origin)}): ${tally()}.${endermenNote()} Fight endermen where you saw them, or travel_to another part of the Nether and run find_warped_forest again.`);
           }
           st.blocked = st.blocked.filter((b) => Math.hypot(b.x - from.x, b.z - from.z) > 12);
+          // On a ledge with a solid floor below a drop close by: down to it (travel digs a staircase if it must).
+          const floor = floors
+            .filter((f) => f.y < from.y - 1 && horizontalDistance(f, from) <= FLOOR_NEAR && !floorsTried.has(`${f.x},${f.y},${f.z}`))
+            .sort((a, b) => horizontalDistance(a, from) - horizontalDistance(b, from))[0];
+          if (floor) {
+            floorsTried.add(`${floor.x},${floor.y},${floor.z}`);
+            ctx.log(`every way from ${fmtPos(from)} is blocked: down to the floor of the drop at ${fmtPos(floor)}, ${from.y - floor.y} blocks down, and on from there`);
+            const box = timeBoxed(ctx, 2 * STEP_MS);
+            try {
+              await travel(rt, box.sub, floor, { reach: 2, minHealth });
+            } catch (err) {
+              if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+              await rt.body.navStop().catch(() => undefined);
+              ctx.log(`no way down to ${fmtPos(floor)}: ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
+            } finally {
+              box.done();
+            }
+            st.heading = undefined;
+            continue;
+          }
           // Back to a spot it looked from before (it got there, so there is a way), and on from there: FX2 12-31 gave up
           // three times within 40 to 90 s on a ledge (every step failed in seconds), and the model walked on by hand.
           const back = [...st.trail].reverse().find((t) => horizontalDistance(t, from) >= 24 && horizontalDistance(t, from) <= 128 && !(st.bad ?? []).some((b) => horizontalDistance(b, t) < 16));
