@@ -815,8 +815,13 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
-  /** Back over LEVEL_MIN when the walk went down toward the lava sea. */
-  const keepLevel = async (): Promise<void> => {
+  /**
+   * Back over LEVEL_MIN when the walk went down toward the lava sea: up where it stands, else (open air above: dig_up
+   * climbs nothing there) back to the last spot of `st`'s trail at a safe height, with the low spot marked bad so the
+   * search does not head there again. E3 and PA6/PA7 (2027-01-01) walked down to the lava sea's shore (y 31 to 35)
+   * and stood there for 5 minutes and more: "climbing to y 45 first" climbed 0 blocks, and every walk up found no route.
+   */
+  const keepLevel = async (st?: SearchState): Promise<void> => {
     const s = await rt.body.self();
     if (s.y >= CLIMB_BELOW) return;
     ctx.log(`at y ${Math.floor(s.y)}, near the lava sea (y 31): climbing to y ${LEVEL_MIN} first`);
@@ -826,6 +831,28 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       if (!(err instanceof JobFailure) || /^stopped for safety/.test(err.message)) throw err;
       ctx.log(`could not climb: ${err.message.slice(0, 100)}`);
     }
+    const now = feetOf(await rt.body.self());
+    if (now.y >= CLIMB_BELOW || !st) return;
+    st.bad = [...(st.bad ?? []).filter((b) => horizontalDistance(b, now) >= 16), now].slice(-40);
+    const back = [...(st.trail ?? [])].reverse().find((t) => t.y >= CLIMB_BELOW + 4 && horizontalDistance(t, now) >= 8 && horizontalDistance(t, now) <= 160);
+    if (!back) {
+      save();
+      return;
+    }
+    ctx.log(`still at y ${now.y} by the lava sea: back to ${fmtPos(back)}, where it looked from before at a safe height, and on from there (this low spot marked to keep away from)`);
+    const box = timeBoxed(ctx, 2 * STEP_MS);
+    try {
+      await travel(rt, box.sub, back, { reach: 4, minHealth });
+      st.heading = undefined;
+      st.last = feetOf(await rt.body.self());
+    } catch (err) {
+      if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+      await rt.body.navStop().catch(() => undefined);
+      ctx.log(`no way back up to ${fmtPos(back)}: ${err instanceof Error ? err.message.slice(0, 100) : String(err)}`);
+    } finally {
+      box.done();
+    }
+    save();
   };
 
   /** Under the blazes: climb to their height first (climbToBlazes), so that blaze_stand's pocket is level with them. */
@@ -1212,7 +1239,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
       if (Date.now() > deadline) {
         throw new JobFailure(`time limit reached, no warped forest seen yet: ${tally()}, now at ${fmtPos(me)}, ${Math.round(horizontalDistance(st.origin, me))} blocks from where the search started (${fmtPos(st.origin)}). Run find_warped_forest again: it goes on from here, away from where it has looked.${endermenNote()}`);
       }
-      await keepLevel();
+      await keepLevel(st);
       const from = feetOf(await rt.body.self());
       const crowd = await blazeCrowd();
       let to: Pos;

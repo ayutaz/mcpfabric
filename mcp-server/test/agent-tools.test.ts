@@ -2058,6 +2058,41 @@ test("find_warped_forest with no way on a second time goes back to the player's 
   }
 });
 
+test("find_warped_forest down by the lava sea with open air above goes back to a spot of its trail at a safe height", async () => {
+  // E3, PA6, PA7 (2027-01-01): down on the lava sea's shore (y 31 to 35), "climbing to y 45 first" climbed 0 blocks
+  // under open air and every walk up found no route; 5 minutes and more there
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
+    // a low shore at y 32 east of x 10; the ground at 63 west of it
+    for (let x = 10; x <= 40; x++)
+      for (let z = -20; z <= 20; z++) {
+        world.blocks.delete(`${x},63,${z}`);
+        world.set({ x, y: 32, z }, "minecraft:netherrack");
+      }
+    Object.assign(world.player, { x: 30.5, y: 33, z: 0.5 });
+    const w = await rt.world();
+    const here = { x: 30, y: 33, z: 0 };
+    rt.kv.set(w, "nether_search.warped_forest", { origin: { x: -10, y: 64, z: 0 }, first: 0, leg: 0, last: here, heading: 0, trail: [{ x: -10, y: 64, z: 0 }, { x: 0, y: 64, z: 0 }] });
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
+    let up = false;
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !up; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      up = world.player.y >= 60;
+    }
+    const log = seen.join("\n");
+    assert.match(log, /still at y 33 by the lava sea: back to 0 64 0, where it looked from before at a safe height/, log);
+    assert.ok(up, `${JSON.stringify(world.player)}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest stops where it is hurt to minHealth on a step, not at the end of the walk", async () => {
   // FX4 12-31 20:56: zombified piglins hit the player on the walk, 17.9 to dead in 30 s, and the step went on.
   const h = setup();
