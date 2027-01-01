@@ -644,14 +644,14 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   };
   // One step along the dug tunnel, straight at the cell's middle: the walker stopped at the cell's edge (x 210.0 for
   // the cell at 210, "the step to 210 57 -162 ended at 210.0 57.0 -161.5", D1 D3 D4 R2 12-16 21:00-22:30).
-  const stepInto = async (cell: Pos): Promise<boolean> => {
+  const stepInto = async (cell: Pos, sneak = false): Promise<boolean> => {
     const mid = { x: cell.x + 0.5, z: cell.z + 0.5 };
     try {
       for (let i = 0; i < 24; i++) {
         const s = await rt.body.self();
         if (Math.hypot(s.x - mid.x, s.z - mid.z) < 0.3) break;
         await rt.body.lookAt({ x: mid.x, y: s.y + 1.62, z: mid.z }).catch(() => undefined);
-        await rt.body.setMovement({ forward: true });
+        await rt.body.setMovement({ forward: true, ...(sneak ? { sneak: true } : {}) });
         await ctx.sleep(100);
       }
     } finally {
@@ -761,6 +761,8 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
   for (const next of steps) {
     ctx.checkpoint();
     const head = { ...next, y: level + 1 };
+    /** A floor or wall laid for this step: stepped on sneaking, so that a floor the server took away is not a fall. */
+    let laid = false;
     m = await probe([next, head, ...around(next)]);
     const hit = lava(m, [next, head, ...around(next)]);
     if (hit) return stop(`at lava by ${fmtPos(hit)}`);
@@ -786,6 +788,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
           if (solidProbe(m.get(key(c)))) continue;
           if (!(await floorAt(c))) return stop(`at open space at ${fmtPos(next)} (could not wall ${fmtPos(c)})`);
           placed++;
+          laid = true;
         }
         if (opened >= OPEN_WALL_MAX) return stop(`at open space at ${fmtPos(next)} (${OPEN_WALL_MAX} open cells walled already)`);
         opened++;
@@ -793,7 +796,10 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
         m = await probe([next, head, ...around(next)]);
       }
     }
-    if (!solidProbe(m.get(key({ ...next, y: level - 1 }))) && !(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
+    if (!solidProbe(m.get(key({ ...next, y: level - 1 })))) {
+      if (!(await floorAt({ ...next, y: level - 1 }))) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })}`);
+      laid = true;
+    }
     // A drop beside the step: wall it at the feet first. D3 (12-17 05:01) and D2 (05:20) each fell from y 63 to 37,
     // "the step to" 211 63 -172 and 210 63 -171 over the room under the second spawner.
     {
@@ -805,6 +811,7 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
         if (solidProbe(m.get(key(side)))) continue;
         if (solidProbe((await rt.body.blocks([sideFloor]).catch(() => [] as BlockProbe[]))[0])) continue;
         if (!(await floorAt(side)) && !(await floorAt(sideFloor))) return stop(`by a drop at ${fmtPos(sideFloor)} it could not wall`);
+        laid = true;
       }
     }
     if (!(await dig(head)) || !(await dig(next))) return stop(`digging at ${fmtPos(next)}`);
@@ -816,9 +823,20 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       // beside it, and read at once it was still there; D1 (12-18 08:45) stepped on and fell at 228 51 -165 again.
       await ctx.sleep(FLOOR_SETTLE_MS);
       const [fl] = await rt.body.blocks([under]).catch(() => [] as BlockProbe[]);
-      if (!solidProbe(fl) && !(await floorAt(under))) return stop(`with the floor gone at ${fmtPos(under)} after digging over it`);
+      if (!solidProbe(fl)) {
+        if (!(await floorAt(under))) return stop(`with the floor gone at ${fmtPos(under)} after digging over it`);
+        laid = true;
+      }
     }
-    if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
+    // Over a floor laid here, sneaking, and no walker after it if the step did not take: R6 (01-01 practice 06:31)
+    // walled the tunnel through open space at -30 49 35, stepped on to -32 49 35 and fell into the lava at y 31.
+    if (laid) {
+      if (!(await stepInto(next, true))) {
+        const [fl] = await rt.body.blocks([{ ...next, y: level - 1 }]).catch(() => [] as BlockProbe[]);
+        if (!solidProbe(fl)) return stop(`with no floor at ${fmtPos({ ...next, y: level - 1 })} (gone on the step)`);
+        if (!(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
+      }
+    } else if (!(await stepInto(next)) && !(await goTo(next))) return stop(`on the step to ${fmtPos(next)}`);
   }
   if (opts.stayUnder) {
     ctx.log(`dug away under the floor to ${fmtPos(steps[steps.length - 1] ?? { ...start, y: level })}`);

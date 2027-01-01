@@ -6350,3 +6350,32 @@ test("blaze_stand fights off a skeleton by a hurt player before the wait to heal
     h.rt.close();
   }
 });
+
+test("blaze_stand steps sneaking on to a tunnel floor it laid over open space", async () => {
+  // R6 (01-01 practice 06:31): walled the tunnel through open space at -30 49 35, stepped on and fell into the lava at y 31
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    const call = world.call.bind(world);
+    const sneaks: number[] = [];
+    world.call = (async (method: string, params?: Record<string, unknown>) => {
+      if (method === "control.setInput" && params?.forward && params?.sneak) sneaks.push(Math.floor(world.player.x));
+      return call(method, params);
+    }) as typeof world.call;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 2 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /open space at [56] 5\d 0: walling the tunnel through it/, log);
+    assert.ok(sneaks.some((x) => x >= 4 && x <= 6), `no sneaking step on to the laid floor (${sneaks.join(",")})\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
