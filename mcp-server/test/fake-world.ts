@@ -253,7 +253,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping, reflex: this.shelterTick(), reflexShelterResult: this.shelterResult };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, dimension: p.dimension, gameMode: "survival", onGround: (p as { onGround?: boolean }).onGround ?? true, inWater: /water/.test(this.blocks.get(key(p)) ?? ""), selectedSlot: p.selected, sleeping: this.sleeping, reflex: this.shelterTick(), reflexShelterResult: this.shelterResult };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         // As in the mod: the off hand (slot 40) is not in the list; player.getEquipment shows it.

@@ -3072,15 +3072,20 @@ test("break_cages climbs a column only once the dragon is well off", async () =>
 /** Jumps in the fake world: up 1.05 into the air; a block put under the feet then is stood on. Returns the top y seen. */
 const cageJumps = (world: ReturnType<typeof setup>["world"]) => {
   const seen = { topY: 0 };
+  let base = 0;
   const call = world.call.bind(world);
   world.call = (async (method: string, params: Record<string, unknown> = {}) => {
     const p = world.player as typeof world.player & { onGround?: boolean };
-    if (method === "control.setInput" && params.jump === true && p.onGround !== false) Object.assign(p, { y: Math.floor(p.y) + 1.05, onGround: false });
+    if (method === "control.setInput" && params.jump === true && p.onGround !== false) {
+      base = Math.floor(p.y);
+      Object.assign(p, { y: base + 1.05, onGround: false });
+    }
     const r = await call(method, params);
     if (method === "interact.placeAt" && (r as { placed?: boolean }).placed === true && Number(params.y) === Math.floor(p.y) - 1 && p.onGround === false) {
       Object.assign(p, { y: Number(params.y) + 1, onGround: true });
     }
-    if (method === "control.setInput" && params.jump === false && p.onGround === false) Object.assign(p, { y: Math.floor(p.y), onGround: true });
+    // Let go in the air with no block put: back down where the jump began.
+    if (method === "control.setInput" && params.jump === false && p.onGround === false) Object.assign(p, { y: base, onGround: true });
     seen.topY = Math.max(seen.topY, p.y);
     if (!world.blocks.has("22,80,0")) world.caged.delete("c1");
     return r;
@@ -3296,6 +3301,40 @@ test("break_cages waits on the column for the dragon to fly off before it goes o
     assert.match(log, /the dragon is \d+ blocks off: waiting before the bridge out from 23 0 until it is 40 or more off or by the fountain/, log);
     assert.equal(bridgedNear, 0, "no bridge block while the dragon was near");
     assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("break_cages steps over the column's own cell before it climbs by hand", async () => {
+  // LC1 (practice 2027-01-01 17:14): "no column under the body at -13.3 -36.5" by the column -13 -37, three times.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    world.noPathUp = true;
+    const seen = cageJumps(world);
+    // The first walker hop that finds no path leaves the feet 0.8 off the column's middle (still on it by standsOn).
+    let shifted = false;
+    const call = world.call.bind(world);
+    world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+      try {
+        return await call(method, params);
+      } catch (err) {
+        if (method === "nav.pathTo" && params.allowPillar === true && !shifted) {
+          shifted = true;
+          world.player.x = Math.floor(world.player.x) + 0.5 + 0.8;
+        }
+        throw err;
+      }
+    }) as typeof world.call;
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.doesNotMatch(log, /no column under the body/, log);
+    assert.ok(seen.topY >= 80, `got up to y ${seen.topY}:\n${log}\n${String(j.result)}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

@@ -790,6 +790,18 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
         return false;
       }
       await holdItem(rt, block);
+      // Over the column's own cell first: jumpAndPlace puts the block only in a cell under the body, and standsOn lets the
+      // feet be up to 0.85 off its middle (LC1, practice 2027-01-01 17:14: "no column under the body at -13.3 -36.5" by
+      // the column -13 -37, three times).
+      for (let k = 0; k < 12; k++) {
+        const me = await rt.body.self();
+        const [dx, dz] = [col.x + 0.5 - me.x, col.z + 0.5 - me.z];
+        if (Math.abs(dx) < 0.2 && Math.abs(dz) < 0.2) break;
+        await rt.body.lookAt({ x: col.x + 0.5, y: me.y + 1.62, z: col.z + 0.5 }).catch(() => undefined);
+        await rt.body.setMovement({ forward: true, sneak: true }).catch(() => undefined);
+        await ctx.sleep(80);
+        await rt.body.setMovement({ forward: false, sneak: false }).catch(() => undefined);
+      }
       if (jumps === 0) ctx.log(`the walker's hop up the column at ${col.x} ${col.z} got no higher (${why}): jumping and putting ${block.replace(/^minecraft:/, "")} under the feet`);
       const r = await jumpAndPlace(rt, ctx, y, (x, z) => x === col.x && z === col.z, 2000, block);
       if (r === true) {
