@@ -6538,6 +6538,28 @@ test("blaze_stand goes to a stand beside a spawner seen, at its level, after two
   }
 });
 
+test("blaze_stand never strikes a calm zombified piglin by a hurt player: its whole group would turn on the player", async () => {
+  // A85-1 (01-01 practice 22:29): "health 14 with zombified_piglin 9.4m: fighting it first", then three deaths to them
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.player.health = 14;
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "z1", type: "minecraft:zombified_piglin", x: 3.5, y: 64, z: 0.5, health: 20 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, healFirstSeconds: 1 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.doesNotMatch(log, /fighting it first/, log);
+    assert.doesNotMatch(log, /zombified_piglin [\d.]+m: no waiting in the open/, log);
+    assert.equal(world.mobs.find((m) => m.uuid === "z1")?.health, 20, "not struck");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand fights off a skeleton by a hurt player before the wait to heal, not a pocket right there", async () => {
   // R4 (01-01 practice 23:31): walled in at health 15 for a skeleton 4.6 m off, 10 minutes, 0 killed
   const h = setup();

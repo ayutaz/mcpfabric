@@ -1066,7 +1066,10 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
   if (me.health >= START_HEALTH) return false;
   // Not in the open beside something that hits: 24 of 171 such waits in the drills of 12-17/18 ended dead within 90 s,
   // D3 (12-18 09:49) at health 13 with a skeleton on it and a wither skeleton 2 m off.
-  const near = async () => (await rt.body.entities(HEAL_CLEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/blaze$/.test(m.type));
+  // Zombified piglins left alone (neutral until struck): A85-1 (01-01 practice 22:29) struck a calm one here as one of
+  // "one or two to fight", and its angry group killed the player three times by the portal in 3 minutes.
+  const near = async () =>
+    (await rt.body.entities(HEAL_CLEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/blaze$|zombified_piglin$/.test(m.type));
   let close = await near();
   // One or two of them, no wither skeleton, health to spare: fought, not a pocket right here that holds the job.
   // R4 (01-01 practice 23:31) walled in at health 15 for a skeleton 4.6 m off, held it 10 minutes and killed nothing.
