@@ -217,6 +217,26 @@ test("a fight steps to open ground an enderman up on a ledge is in sight from, w
   }
 });
 
+test("a fight for pearls faces an enderman close by and out of reach with the shield up, neither letting it be nor eating", async () => {
+  // E4 (2027-01-02 01:45): dug 4 blocks down, "the enderman at 26 55 -267 stayed 3m off for 15 s: out of reach, let be",
+  // then "ate cooked_beef between endermen" three times at health 15 to 14, and slain by that enderman
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.slots.set(33, { id: "minecraft:shield", count: 1 });
+    world.noPathUp = true;
+    Object.assign(world.player, { health: 15, food: 14 });
+    world.mobs.push({ uuid: "rim", type: "minecraft:enderman", x: 2.5, y: 68, z: 0.5, health: 40, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 24, maxSeconds: 8, pearls: 6, waitSeconds: 20 });
+    assert.match(out, /the enderman at 3 68 1 is \d(\.\d)?m off and out of reach: shield up toward it, not let be/, out);
+    assert.doesNotMatch(out, /let be for now/, out);
+    assert.doesNotMatch(out, /between endermen/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("a fight for wool stops once the beds carried and the beds its wool makes come to `beds`, before walking if they already do", async () => {
   // E3 (2027-01-01): 14 white wool and 2 beds 145 s before its 300 s hunt ended, then 171 s more with wool for the last 2.
   const h = full();

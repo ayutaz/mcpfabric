@@ -3474,6 +3474,16 @@ const ENDER_SIGHT_RINGS = [3, 6, 9];
 const ENDER_SIGHT_ANGLES = 12;
 const ENDER_CROWD = 8;
 /**
+ * An enderman this close that the chase gets no nearer to (up at a pit's rim, on the step above) is not let be: it
+ * strikes from there. The hunt faces it with the shield up between tries at a swing, and eats with none this close.
+ * E4 (2027-01-02 01:45): travel dug the player 4 blocks down where it stood; "the enderman at 26 55 -267 stayed 3m off
+ * for 15 s: out of reach, let be", then "ate cooked_beef between endermen" three times at health 15 to 14, and it was
+ * slain by that enderman. PA13 (01:14): 13 to 1.8 health in 12 s while eating, in a hunt.
+ */
+const ENDER_GUARD_R = 5;
+/** How long a chase of one so close may get no nearer before the shield goes up toward it. */
+const ENDER_GUARD_MS = 2500;
+/**
  * How far a seeking hunt looks for its animals before a blind leg (blocks). Within the 64 that the Nether jobs take
  * entities from without a line of sight (team-lead 12-30: taken as what a player would hear or see from a rise).
  */
@@ -4240,6 +4250,8 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   /** Endermen looked in the eyes to call them over: how often and when last (twice at most each). */
   const glanced = new Map<string, { n: number; at: number }>();
   const sighted = new Set<string>();
+  /** Endermen faced with the shield up at arm's length and out of reach (logged once each). */
+  const guarded = new Set<string>();
   let enderWalks = 0;
   let pearlCheck = 0;
   let bedCheck = 0;
@@ -4552,7 +4564,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
         continue;
       }
       // Hunting pearls: eat between endermen, with none at arm's length (the hunt is one long job, not one per fight).
-      if (opts.pearls && mobs.every((x) => x.distance > 4) && (self.food <= 14 || (self.health < ENDER_HUNT_HEALTH && self.food < 20))) {
+      if (opts.pearls && around.every((x) => !types?.includes(x.type) || x.distance > ENDER_GUARD_R) && (self.food <= 14 || (self.health < ENDER_HUNT_HEALTH && self.food < 20))) {
         await lower();
         const food = await eatBest(rt, ctx).catch(() => undefined);
         await equipWeapon(rt).catch(() => undefined);
@@ -4574,6 +4586,32 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           if (m.distance >= ENDER_CALL_FROM && self.health >= ENDER_HUNT_HEALTH && !crowd && (await callOver(m, self, `${fmtDistance(m.distance)} off`))) continue;
         }
         else if (m.distance < chase.best - 1.5) chase = { uuid: m.uuid, best: m.distance, since: now };
+        else if (now - chase.since > ENDER_GUARD_MS && /enderman$/.test(m.type) && m.distance <= ENDER_GUARD_R) {
+          // Close and out of reach: it strikes from there. Face it with the shield up and swing when it comes within
+          // reach; looked at again in a few seconds, never let be (see ENDER_GUARD_R).
+          if (!guarded.has(m.uuid)) {
+            guarded.add(m.uuid);
+            ctx.log(`the enderman at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} is ${fmtDistance(m.distance)} off and out of reach: shield up toward it, not let be`);
+          }
+          await rt.body.navStop().catch(() => undefined);
+          await rt.body.lookAt({ x: m.x, y: m.y + 1.2, z: m.z }).catch(() => undefined);
+          if (m.distance <= 3.6 && Date.now() - lastHit >= cooldown) {
+            await lower();
+            const r = await rt.body.attack(m.uuid).catch(() => ({ ok: false }));
+            if (r.ok !== false) {
+              hits++;
+              lastHit = Date.now();
+            }
+          }
+          if (shield && !blocking) {
+            await rt.body.startUsing().catch(() => undefined);
+            blocking = true;
+            raised++;
+          }
+          await ctx.sleep(400);
+          chase = { uuid: m.uuid, best: m.distance, since: Date.now() };
+          continue;
+        }
         else if (now - chase.since > CHASE_STALL_MS) {
           // An enderman on a ledge comes itself when looked in the eyes (over the raised shield, see the hold), then
           // not stared at: call it over once before letting it be. FA3 (2027-01-01): with them let be, the model
