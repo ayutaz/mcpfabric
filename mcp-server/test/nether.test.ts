@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { JobCancelled } from "../src/agent/jobs.js";
-import { ARM, AVOID_R, awaySide, chooseHeading, detourRoute, endermenToGo, HEADINGS, headingOf, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass } from "../src/agent/nether.js";
+import { ARM, AVOID_R, awaySide, chooseHeading, detourRoute, endermenToGo, HEADINGS, headingOf, noteLedge, otherSide, spiralCorner, spotsAway, timeBoxed, triangulate, yawCompass, type SearchState } from "../src/agent/nether.js";
 
 test("the search spiral turns clockwise with arms one ARM longer every two turns", () => {
   const o = { x: 10, y: 64, z: -5 };
@@ -133,6 +133,26 @@ test("headingOf names the nearest of the eight ways (x east, z south)", () => {
   assert.equal(HEADINGS[headingOf(o, { x: 0, z: -10 })]!.name, "north");
   assert.equal(HEADINGS[headingOf(o, { x: -10, z: 10 })]!.name, "south-west");
   assert.equal(HEADINGS[headingOf(o, { x: 12, z: -32 })]!.name, "north");
+});
+
+test("a ledge boxed in on twice is given up: steps past it score less, and the other side is past the start, away from it", () => {
+  // PA10, PA15B (2027-01-02): back at the ledge at -49 53 -23 from run to run, "down to the floor of the drop, 9 blocks down"
+  const st: SearchState = { origin: { x: 10, y: 60, z: 41 }, first: 0, leg: 0 };
+  assert.equal(noteLedge(st, { x: -49, y: 53, z: -23 }).n, 1);
+  assert.equal(noteLedge(st, { x: -20, y: 58, z: -86 }).n, 1);
+  assert.equal(noteLedge(st, { x: -47, y: 50, z: -24 }).n, 2);
+  assert.deepEqual(st.ledges?.map((l) => [l.x, l.z, l.n]), [[-49, -23, 2], [-20, -86, 1]]);
+  // the other side: 64 past the start on the line from the ledge through it (south-east of it here)
+  const away = otherSide(st.origin, { x: -49, z: -23 });
+  assert.ok(Math.abs(Math.hypot(away.x - 10, away.z - 41) - 64) < 2 && away.x > 10 && away.z > 41, JSON.stringify(away));
+  // a ledge by the start: back against the way walked (east) to 64 off
+  assert.deepEqual(otherSide({ x: 0, y: 64, z: 0 }, { x: 4, z: 0 }, 0), { x: -64, y: 64, z: 0 });
+  // the way least looked at leads west, to the ledge given up: not that way, nor diagonally past it
+  const base = { origin: { x: 0, y: 64, z: 0 }, trail: [{ x: 40, y: 64, z: 0 }, { x: 0, y: 64, z: 40 }, { x: 0, y: 64, z: -40 }], bad: [], blocked: [], blazes: [], edges: [], maxDistance: 480 };
+  const here = { x: 0, y: 64, z: 0 };
+  assert.equal(HEADINGS[chooseHeading({ ...base, here }).h]!.name, "west");
+  const h = HEADINGS[chooseHeading({ ...base, here, shun: [{ x: -50, y: 64, z: 0 }] }).h]!.name;
+  assert.doesNotMatch(h, /west/, h);
 });
 
 test("chooseHeading walks away from where it looked, keeps its way, and leans out of a bad biome", () => {

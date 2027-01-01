@@ -122,6 +122,48 @@ export interface SearchState {
   blocked?: { x: number; z: number; h: number }[];
   /** Warped forest only: how many times a search gave up with no way on since it last went back to a portal. */
   noWayOn?: number;
+  /** Warped forest only: where the walk was boxed in (every way blocked), and how many times (kept from run to run). */
+  ledges?: { x: number; y: number; z: number; n: number }[];
+  /** Warped forest only: the other side, where the walk heads once it gave a ledge's way up (cleared there). */
+  away?: Pos;
+}
+
+/**
+ * Boxed in again within LEDGE_R of where the forest search was boxed in before (this run or an earlier one), the
+ * LEDGE_GIVE_UP-th time: that way is given up. Steps that pass within SHUN_R of such a ledge score SHUN_COST less,
+ * and the walk heads for the other side (AWAY_FAR past where the search started, away from the ledge) until within
+ * AWAY_NEAR of it. PA10 and PA15B (2027-01-02) came back to the ledge at -49 53 -23 ("down to the floor of the drop,
+ * 9 blocks down") from run to run, and PA15B round -23 43 -83 three times in three minutes; E3 (2027-01-01) round
+ * 62 40 -60 three times in six.
+ */
+const LEDGE_R = 16;
+const LEDGE_GIVE_UP = 2;
+const SHUN_R = 40;
+const SHUN_COST = 250;
+const AWAY_FAR = 64;
+const AWAY_NEAR = 16;
+
+/** Counts a boxing-in at `at` on the ledges of `st` (a new one, or one within LEDGE_R); the ledge counted. */
+export function noteLedge(st: SearchState, at: Pos): { x: number; y: number; z: number; n: number } {
+  const ledges = [...(st.ledges ?? [])];
+  let ledge = ledges.find((l) => Math.hypot(l.x - at.x, l.z - at.z) < LEDGE_R);
+  if (ledge) ledge.n++;
+  else ledges.push((ledge = { x: at.x, y: at.y, z: at.z, n: 1 }));
+  st.ledges = ledges.slice(-16);
+  return ledge;
+}
+
+/**
+ * The other side from a ledge given up: AWAY_FAR past `origin` (where the search started) on the line from the ledge
+ * through it; from a ledge by the origin, AWAY_FAR + the gap back from the ledge against `heading` (the way walked).
+ */
+export function otherSide(origin: Pos, ledge: { x: number; z: number }, heading?: number): Pos {
+  const dx = origin.x - ledge.x;
+  const dz = origin.z - ledge.z;
+  const d = Math.hypot(dx, dz);
+  if (d >= LEDGE_R) return { x: Math.floor(origin.x + (dx / d) * AWAY_FAR), y: origin.y, z: Math.floor(origin.z + (dz / d) * AWAY_FAR) };
+  const back = HEADINGS[((heading ?? 0) + 4) % 8]!;
+  return { x: Math.floor(ledge.x + back.x * (AWAY_FAR + d)), y: origin.y, z: Math.floor(ledge.z + back.z * (AWAY_FAR + d)) };
 }
 
 /** The eight ways the forest search walks, clockwise on a north-up map from east (x east, z south). */
@@ -165,6 +207,8 @@ export interface HeadingInput {
   maxDistance: number;
   /** In a bad biome, the way out: back where the walk was in a good one (or the portal); it outweighs the rest. */
   toward?: Pos;
+  /** Ledges given up (LEDGE_GIVE_UP): not walked past again. */
+  shun?: Pos[];
 }
 
 /**
@@ -192,6 +236,7 @@ export function chooseHeading(i: HeadingInput): { h: number; scores: number[] } 
     for (const b of i.bad) bad += far(b, p32) < 40 ? 50 : far(b, p64) < 40 ? 25 : 0;
     s -= Math.min(150, bad);
     if (i.blazes.some((b) => far(b, p32) < AVOID_R || far(b, p64) < AVOID_R)) s -= 80;
+    if (i.shun?.some((b) => far(b, p32) < SHUN_R || far(b, p64) < SHUN_R)) s -= SHUN_COST;
     if (i.heading !== undefined && toward === undefined) {
       const t = turnOf(h, i.heading);
       s += t === 0 ? 30 : t === 1 ? 12 : t >= 3 ? -10 : 0;
@@ -1371,10 +1416,16 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         // Out of a bad biome toward where the walk last stood outside one, not to the portal in memory: from the fortress
         // in a soul sand valley that sent PA8, PA9 and E3 (2027-01-01) west past the portal into the basalt deltas and
         // ledges for 20 minutes, while the forests were north and north-east (no memory, PA3 and PA4: 28 and 33 min).
-        const toward = bad ? outside : undefined;
-        const pick = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: st.blocked, blazes: blazeSpots(), edges, maxDistance, toward });
+        // Else, a ledge's way given up: toward the other side (PA10, PA15B 2027-01-02).
+        if (st.away && horizontalDistance(st.away, from) <= AWAY_NEAR) {
+          ctx.log(`on the other side at ${fmtPos(from)} (${fmtPos(st.away)}): on with the search from here`);
+          st.away = undefined;
+        }
+        const toward = bad ? outside : st.away;
+        const shun = (st.ledges ?? []).filter((l) => l.n >= LEDGE_GIVE_UP);
+        const pick = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: st.blocked, blazes: blazeSpots(), edges, maxDistance, toward, shun });
         h = pick.h;
-        why = bad ? `out of the ${bad.biome}${toward ? `, back toward ${fmtPos(toward)}` : ""}` : "away from where it has looked";
+        why = bad ? `out of the ${bad.biome}${toward ? `, back toward ${fmtPos(toward)}` : ""}` : toward ? `toward the other side, ${fmtPos(toward)}, a ledge's way given up` : "away from where it has looked";
         // Not toward endermen heard from inside a soul sand valley or where blazes were seen (a fortress): PA15
         // (2027-01-02) followed one heard round 47 50 27 from the fortress's valley and was slain by a wither skeleton
         // at 70 53 38, 2 minutes in.
@@ -1399,6 +1450,25 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         } else chasing = false;
         if (pick.scores[h]! <= -500) {
           // Every way from here is blocked or out of bounds.
+          if (boxed === 0) {
+            // Boxed in again where it was boxed in before: that way given up, back the way it came, and on toward the
+            // other side (PA10, PA15B 2027-01-02: back at the ledge at -49 53 -23 from run to run).
+            const ledge = noteLedge(st, from);
+            if (ledge.n >= LEDGE_GIVE_UP) {
+              st.away = otherSide(st.origin, ledge, st.heading);
+              ctx.log(`every way from ${fmtPos(from)} is blocked, time ${ledge.n} round ${fmtPos(ledge)}: that way given up, the search on toward the other side, ${fmtPos(st.away)}`);
+              save();
+              if (retraced < RETRACE_PER_JOB) {
+                retraced++;
+                if (await retrace(`given up round ${fmtPos(ledge)}`)) {
+                  st.heading = undefined;
+                  st.last = feetOf(await rt.body.self());
+                  save();
+                  continue;
+                }
+              }
+            }
+          }
           if (boxed >= 2 && retraced < RETRACE_PER_JOB && !(st.bad ?? []).some((b) => horizontalDistance(b, from) < 8)) {
             retraced++;
             st.bad = [...(st.bad ?? []), { ...from }].slice(-40);
@@ -1541,7 +1611,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     if (crowd) ctx.log(`blazes about (round ${fmtPos(crowd)}): the first arm goes ${DIRS[first]!.name}, away from them`);
     else if (seen?.middle) ctx.log(`blazes seen before round ${fmtPos(seen.middle)} (${seen.n} spots): the first arm goes ${DIRS[first]!.name}, away from them`);
     // A forest search keeps what it learnt of the land (where it looked, the bad biomes), not the way it was going.
-    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots, basalt: state?.basalt, trail: state?.trail, bad: state?.bad, blocked: state?.blocked };
+    state = { origin: { ...here0, y: level }, first, leg: 0, endermenAt: state?.endermenAt, unreachable: state?.unreachable, forest: state?.forest, blazeSpots: state?.blazeSpots, basalt: state?.basalt, trail: state?.trail, bad: state?.bad, blocked: state?.blocked, ledges: state?.ledges };
     if (fortress) ctx.log(`a new search for a fortress from ${fmtPos(state.origin)}: a square spiral, first arm ${DIRS[state.first]!.name}, ${arm} blocks more each turn, a look every ${STEP}`);
     else ctx.log(`a new search for a warped forest from ${fmtPos(state.origin)}: first ${DIRS[state.first]!.name}, then each step the way least looked at, out of soul sand valleys, basalt deltas and crimson forests, toward endermen heard; a look every ${STEP}`);
     save();
