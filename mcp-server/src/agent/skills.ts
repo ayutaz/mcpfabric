@@ -442,7 +442,7 @@ function noRouteHint(moves: Required<NavMoves>): string {
  * reaches into the next column: PA1 (2027-01-01 10:20) stood 0.22 off it on a ledge under soul soil two blocks over
  * that next column, its jumps rose 0.2 blocks, and every pillar step failed for 9 minutes.
  */
-async function centreInCell(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+export async function centreInCell(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
   const first = await rt.body.self();
   const mid = { x: Math.floor(first.x) + 0.5, z: Math.floor(first.z) + 0.5 };
   let off = false;

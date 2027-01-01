@@ -719,7 +719,9 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /\[done\][\s\S]*the eyes point at the chunk corner 192 64/, out);
     assert.match(out, /a throw beside it flew [\s\S]*: the stronghold starts in the chunk at 192 64/);
     assert.match(out, /lava at 196 50 67: moved the shaft over to 19\d 51 6\d/);
-    assert.match(out, /standing over the edge of 19\d 6\d[\s\S]* too: breaking those blocks as well/);
+    // Off the middle, it steps to the middle of the column before each level rather than breaking the block beside it
+    // too (SPS2 2027-01-01: two blocks a level all the way down).
+    assert.doesNotMatch(out, /standing over the edge of/);
     assert.match(out, /in the stronghold's first room at 19\d 11 6\d \(its chunk corner 192 64, confirmed by a throw beside it\): broke through the stone_bricks at 19\d 20 6\d/);
     assert.ok(world.player.y < 12 && world.player.y >= 11, `dropped into the room: ${world.player.y}`);
     // Cut off and started again, it goes on from the corner it took, with no first throws.

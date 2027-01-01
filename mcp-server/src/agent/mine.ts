@@ -8,7 +8,7 @@ import type { BlockProbe, NearbyEntity, SelfState } from "./body.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
+import { centerOf, centreInCell, collect, craft, eatBest, eyeOf, fight, Guard, holdItem, pickUpDrops, PROVOKABLE, travel, vitals, waitFor, waitNavigation } from "./skills.js";
 import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 export interface MineOptions {
@@ -1296,9 +1296,18 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
 
   let failed = 0;
   let edgeSaid = false;
+  let centred = 0;
   for (;;) {
     ctx.checkpoint();
-    const self = await rt.body.self();
+    let self = await rt.body.self();
+    // Off the middle of a column two wide (a level where the edge block went too): step to the middle, so that the
+    // next level is one block, not two. SPS2 (2027-01-01) broke two blocks a level all the way down, 68 levels at
+    // 2.6 s a level.
+    if (centred < 8 && alsoUnder(self, up(feetOf(self), -1)).length) {
+      centred++;
+      await centreInCell(rt, ctx).catch(() => false);
+      self = await rt.body.self();
+    }
     const feet = feetOf(self);
     if (Date.now() > deadline) throw new JobFailure(summary("time limit reached", feet));
     if (!inArea(feet)) throw new JobFailure(summary(`not over the spot (${x0} ${z0} to ${x1} ${z1}) but at ${fmtPos(feet)}`, feet));
