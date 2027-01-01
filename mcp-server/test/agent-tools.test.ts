@@ -2058,35 +2058,6 @@ test("find_warped_forest with no way on a second time goes back to the player's 
   }
 });
 
-test("find_warped_forest started by the blaze spawner walks back to the player's portal first and searches from there", async () => {
-  // PA4 (2027-01-01): the model did not walk back to the portal first although its goal said so, and searched from the
-  // fortress; round a fortress lava and ledges cut the ways (PA1, PA2)
-  const h = setup();
-  try {
-    const { world, rt } = h;
-    world.player.dimension = "minecraft:the_nether";
-    world.followY = true;
-    world.give("minecraft:diamond_pickaxe", 1, 0).give("minecraft:netherrack", 32, 2);
-    const w = await rt.world();
-    rt.memory.add(w, { kind: "place", title: "nether portal", fingerprint: "portal:minecraft:nether_portal", pos: { x: -30, y: 64, z: 0, dim: "minecraft:the_nether" } });
-    rt.kv.set(w, "blaze_spawner", { x: 32, y: 64, z: 2, at: Date.now() });
-    Object.assign(world.player, { x: 30.5, y: 64, z: 0.5 });
-    const seen: string[] = [];
-    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 20 }));
-    let back = false;
-    for (let i = 0; i < 800 && rt.jobs.get(job.id)!.state === "running" && !back; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      back = seen.some((m) => /a new search for a warped forest from/.test(m));
-    }
-    const log = seen.join("\n");
-    assert.match(log, /starting by the fortress \(the blaze spawner at 32 64 2\): back to the portal at -30 64 0 first/, log);
-    assert.match(log, /a new search for a warped forest from -(2[6-9]|3[0-4]) 64 -?\d+/, log);
-  } finally {
-    await h.rt.jobs.cancel().catch(() => undefined);
-    h.rt.close();
-  }
-});
-
 test("find_warped_forest stops where it is hurt to minHealth on a step, not at the end of the walk", async () => {
   // FX4 12-31 20:56: zombified piglins hit the player on the walk, 17.9 to dead in 30 s, and the step went on.
   const h = setup();

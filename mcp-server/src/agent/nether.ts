@@ -15,7 +15,7 @@
  * before lava, water and drops it cannot fill) where travel finds no way. The spiral is kept by world: run again, it
  * goes on with the arm it was on.
  */
-import { knownSpawners, pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
+import { pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
 import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
@@ -406,13 +406,6 @@ const JUMP_MAX = 8;
 const JUMP_HEALTH = 16;
 /** The times a forest search gives up with no way on before the next run goes back to the portal first. */
 const NO_WAY_ON_BACK = 2;
-/**
- * A warped-forest search that starts this close to the blaze spawner (or among blazes) starts from the player's own
- * portal instead, when it has one 24 to 200 blocks off. a0-pearls begins where a0-rods ended, by the spawner; round a
- * fortress lava and ledges cut the ways (PA1, PA2: no way on, 9 and 10 minutes of hand digging on its ledges), and the
- * model did not always walk back to the portal first when its goal said so (PA4 2027-01-01).
- */
-const FORTRESS_NEAR = 40;
 /** How long the walk back to the portal may take. */
 const PORTAL_BACK_MS = 240_000;
 /** A drop this deep or more is a fall to fear (A2 on: fall damage, the lava sea under it). */
@@ -1345,18 +1338,6 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
     }
   };
 
-  // By the fortress (where a0-rods left the player): from the player's own portal instead.
-  if (!fortress) {
-    const at = feetOf(await rt.body.self());
-    const spawner: Pos | undefined = knownSpawners(rt, world, at)[0];
-    const bySpawner = spawner && horizontalDistance(spawner, at) <= FORTRESS_NEAR ? spawner : undefined;
-    const crowd = bySpawner ? undefined : await blazeCrowd();
-    const portal = bySpawner || crowd ? portalNear(at) : undefined;
-    if (portal) {
-      ctx.log(`starting by the fortress (${bySpawner ? `the blaze spawner at ${fmtPos(bySpawner)}` : `blazes round ${fmtPos(crowd!)}`}): back to the portal at ${fmtPos(portal)} first, and the search from there (round a fortress lava and ledges cut the ways)`);
-      if (await toPortal(portal, bySpawner ?? crowd)) walked += Math.round(horizontalDistance(at, await rt.body.self()));
-    }
-  }
   // Where the spiral starts: the state of an earlier run in this world, else here.
   const here0 = feetOf(await rt.body.self());
   // P7 12-29: walked 500 blocks off by travel_to, the next run went "on with the search from 10 60 41, arm 1", back
