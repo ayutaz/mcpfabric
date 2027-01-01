@@ -449,6 +449,8 @@ export interface TravelOptions extends NavMoves {
 const TRAVEL_STALL_GAIN = 6;
 /** How many times one travel walks back onto the way walked before after straying off it. */
 const TRAIL_REJOINS = 3;
+/** How many times one travel digs down where the way walked before goes straight down. */
+const TRAIL_DESCENTS = 3;
 
 /** The walker's move flags, all on unless the caller turned one off. */
 function navMoves(opts: NavMoves): Required<NavMoves> {
@@ -1530,6 +1532,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let routeAt = 0;
   let routeFails = 0;
   let rejoins = 0;
+  let descents = 0;
   let stall = { best: Infinity, at: Date.now() };
   if (route) ctx.log(`along the way walked before: ${route.length} spots, about ${fmtDistance(routeLength(route))}`);
   for (let i = 0; i < 300; i++) {
@@ -1569,6 +1572,30 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     if (route && !leg) ctx.log(`off the way walked before at ${fmtPos(self)}: going on straight`);
     if (!leg?.pos) route = undefined;
     else routeAt = leg.at;
+    // The way goes straight down here (a column climbed by pillaring or digging up on the way out): the walker finds
+    // no path down it. E3's trail (2027-01-01) climbed 24 blocks so at 163 -218; SPE1 and SPE2 walking back found "no
+    // path" to every spot under it, strayed off into the ridges and died (a wither skeleton, lava). Dig down on the
+    // spot instead, as far as the way goes down.
+    if (route && leg?.pos && descents < TRAIL_DESCENTS) {
+      const top = route[leg.at]!;
+      let j = leg.at;
+      while (j + 1 < route.length && horizontalDistance(route[j + 1]!, top) <= 4) j++;
+      const drop = Math.floor(top.y - route[j]!.y);
+      if (drop >= 4 && horizontalDistance(self, top) <= 4 && Math.abs(self.y - top.y) <= 4) {
+        descents++;
+        if (rolling) {
+          await rt.body.navStop();
+          rolling = undefined;
+        }
+        const went = await digDownHere(rt, ctx, drop + Math.max(0, Math.floor(self.y - top.y)));
+        ctx.log(`the way walked before goes ${drop} blocks down at ${fmtPos(top)}: dug down ${went} where it stood`);
+        if (went > 0) {
+          routeAt = j;
+          failures = 0;
+          continue;
+        }
+      }
+    }
     const spotOf = (p: Pos): Waypoint => ({ pos: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) }, reach: 2 });
     const onTrail: Waypoint | undefined = leg?.pos ? spotOf(leg.pos) : undefined;
     // With no path to that spot (a drop or a climb the walker will not take), spots further along before a straight leg.

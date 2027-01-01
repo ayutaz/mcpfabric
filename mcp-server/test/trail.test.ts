@@ -139,3 +139,40 @@ test("travel with stallSeconds gives up on a walk that gets no nearer, as a hunt
     rt.close();
   }
 });
+
+test("travel_to along the way walked before digs down where it climbed a column, with no path down it", async () => {
+  // E3's trail (2027-01-01) climbed 24 blocks by pillaring at 163 -218; SPE1 and SPE2 found no path down it.
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  world.followY = true;
+  world.gravity = true;
+  world.player.dimension = NETHER;
+  world.give("minecraft:diamond_pickaxe", 1);
+  for (let x = -4; x <= 40; x++) world.set({ x, y: 64, z: 0 }, "minecraft:netherrack");
+  // The column climbed (and the ground round it, where the walker ends up beside it).
+  for (let x = 37; x <= 43; x++) for (let z = -3; z <= 3; z++) for (let y = 64; y <= 84; y++) world.set({ x, y, z }, "minecraft:cobblestone");
+  for (let x = 41; x <= 124; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 84, z }, "minecraft:netherrack");
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  try {
+    const out: { x: number; y: number; z: number }[] = [];
+    for (let x = 0; x <= 36; x += 4) out.push({ x, y: 65, z: 0 });
+    for (let y = 69; y <= 85; y += 4) out.push({ x: 40, y, z: 0 });
+    for (let x = 44; x <= 120; x += 4) out.push({ x, y: 85, z: 0 });
+    await rt.world();
+    for (const p of out) {
+      Object.assign(world.player, { ...p, x: p.x + 0.5, z: p.z + 0.5 });
+      await rt.body.self();
+    }
+    Object.assign(world.player, { x: 120.5, y: 85, z: 0.5 });
+    // From up on the walkway no path goes down; elsewhere only to spots by the way out.
+    world.noPath = (p, t) => (p.y > 80 && t.y < 80) || !out.some((q) => Math.hypot(q.x - t.x, q.z - t.z) <= 3 && Math.abs(q.y - t.y) <= 1);
+    const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 0, y: 65, z: 0 }, { reach: 3 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    const j = rt.jobs.get(job.id)!;
+    assert.match(String(j.result), /arrived near 0 65 0/, `${j.result} | ${j.log.join(" | ")}`);
+    assert.match(j.log.join(" | "), /the way walked before goes 20 blocks down at 4[01] 85 [01]: dug down 20 where it stood/);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});
