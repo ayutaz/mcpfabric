@@ -578,7 +578,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
    */
   const edges: Pos[] = [];
   /**
-   * Solid floors (above the lava sea) under the drops found, and the ones gone down to. PP1 (2027-01-01 11:16) stood on
+   * Solid floors (at y 40 or more, over the lava sea) under the drops found, and the ones gone down to. PP1 (2027-01-01 11:16) stood on
    * a ledge by the portal with drops of 7 blocks to netherrack on every side: every step at its height failed, dig_up
    * found open air above, and the search gave up three times in four minutes; a walk down to the floor then went on.
    */
@@ -718,7 +718,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const edge = { x: Number(drop[1]), y: Number(drop[2]), z: Number(drop[3]) };
         edges.push(edge);
         const fl = DROP_FLOOR.exec(err.message);
-        if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= LEVEL_MIN) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) });
+        if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= CLIMB_BELOW) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) });
         await offTheEdge(edge);
       }
       return n > 0;
