@@ -977,6 +977,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.sleepRefusal = "You may not rest now; there are monsters nearby";
     const refused = await tool("sleep_in_bed", { waitSeconds: 30 });
     assert.match(refused, /\[failed\][\s\S]*monsters nearby/);
+    // setSpawn by day: one click, the game's answer ends it, and the bed stays where it is.
+    wake();
+    world.sleepRefusal = "You can sleep only at night";
+    const spawn = await tool("sleep_in_bed", { setSpawn: true, waitSeconds: 30 });
+    assert.match(spawn, /\[done\][\s\S]*respawn point set at the red_bed at[\s\S]*leave the bed there/, spawn);
+    assert.equal(world.count("minecraft:red_bed"), 0, "the bed stays placed");
     // The game ignores the clicks (seen on a dedicated server): give up on that bed with advice.
     wake();
     world.sleepRefusal = undefined;

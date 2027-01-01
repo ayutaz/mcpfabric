@@ -4482,6 +4482,12 @@ const SMALL_MOB = /^minecraft:(salmon|cod|tropical_fish|pufferfish|chicken|rabbi
 
 export interface SleepOptions {
   maxSeconds?: number;
+  /**
+   * Only set the respawn point: click the bed once and end as soon as the game answers, by day too (the game sets the
+   * point before it checks the time or monsters). a3-dragon@E2 (12-31 04:20-04:23) spent 2.4 minutes of looks,
+   * screenshots and place_block tries to put a bed down in the portal room and click it.
+   */
+  setSpawn?: boolean;
 }
 
 const BED = /^minecraft:[a-z_]+_bed$/;
@@ -4908,6 +4914,9 @@ async function sleepInBedOnce(rt: AgentRuntime, ctx: JobContext, opts: SleepOpti
       const all = ev.events.map((e) => String(e.data?.text ?? "")).filter(Boolean);
       // "Respawn point set" also proves the server took the click (it comes before the time/monster checks).
       answered = all.length > 0;
+      if (opts.setSpawn && all.some((t) => /respawn point|only at night|not possible to rest|monsters nearby/i.test(t))) {
+        return `respawn point set at the ${shortId(bed.id)} at ${fmtPos(bed)} (the game said "${all[all.length - 1]!.slice(0, 80)}"): leave the bed there; a death wakes you beside it with everything you carry`;
+      }
       const texts = all.filter((t) => !/respawn point/i.test(t));
       if (texts.length) said = texts[texts.length - 1]!.slice(0, 120);
     }

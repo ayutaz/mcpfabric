@@ -1365,10 +1365,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "Background job: use a bed within 24 blocks, or place one from your inventory next to you (in a dug shelter or a tunnel it first digs a bed-sized space beside you: two cells in a row and the two above them, never your roof), and lie down in it. Flowers and grass where the bed goes or beside it are broken first; with water or a drop all round it walks to a flat dry spot within 8 blocks. Sleeping skips the night (no hostile mobs) and sets your respawn point there. Refused in the Nether and the End, where a bed explodes. Before dusk it waits and retries; 'monsters nearby' starts a short fight (twice) and tries again; 'obstructed' or monsters it cannot reach end the job with the game's message, and a bed the job placed goes back into your inventory. Once asleep, do not move until morning.",
     inputSchema: {
       maxSeconds: z.number().int().min(10).max(300).optional().default(90).describe("How long to keep trying (waiting for dusk included)."),
+      setSpawn: z.boolean().optional().default(false).describe("Only set the respawn point, by day too: place the bed (or use one within 24 blocks), click it once and end when the game answers; the bed stays."),
       waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) => startJob(rt, session, "sleep", "in a bed", args.waitSeconds, (ctx) => sleepInBed(rt, ctx, { maxSeconds: args.maxSeconds })),
+    run: async (rt, session, args) =>
+      startJob(rt, session, "sleep", args.setSpawn ? "set the respawn point at a bed" : "in a bed", args.waitSeconds, (ctx) => sleepInBed(rt, ctx, { maxSeconds: args.maxSeconds, setSpawn: args.setSpawn })),
   },
   {
     name: "craft_item",
