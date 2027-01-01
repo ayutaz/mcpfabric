@@ -460,12 +460,14 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.ok(world.looks.some((l) => l.x === 10.5 && Math.abs(l.y - 66.55) < 0.01), "its eyes were looked at");
     assert.equal(world.paths.length, 0);
     // hunting for food: with none in range it explores up to `seek` legs looking for them
-    const seekHunt = await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    let seekHunt = await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    // Under load the legs take past the first wait (2027-01-02, CPU at 91%): wait on to the end.
+    if (/\[running\]/.test(seekHunt)) seekHunt = await tool("job_status", { waitSeconds: 50 });
     assert.match(seekHunt, /\[done\][\s\S]*no cow within 12: 0 hits with stone_sword, 0 targets killed or gone, 2 legs explored/);
     assert.ok(world.paths.length >= 2, "each leg walked out to look");
     // a search that found nothing turns the next one another way (not the same empty land or sea again)
     const p0 = { x: world.player.x, z: world.player.z };
-    await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    if (/\[running\]/.test(await tool("fight", { types: ["cow"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 }))) await tool("job_status", { waitSeconds: 50 });
     const a1 = Math.atan2(p0.z, p0.x);
     const a2 = Math.atan2(world.player.z - p0.z, world.player.x - p0.x);
     const turn = Math.abs(((((a2 - a1) * 180) / Math.PI + 540) % 360) - 180);
@@ -5677,7 +5679,9 @@ test("a seeking hunt walks to the animals it sees beyond its radius before any b
     world.mobs.push({ uuid: "w2", type: "minecraft:sheep", kind: "passive", x: 40.5, y: 64, z: 8.5, health: 8, drop: "minecraft:white_wool" });
     // one deep below (a cave's): not walked to
     world.mobs.push({ uuid: "c1", type: "minecraft:sheep", kind: "passive", x: -30.5, y: 30, z: 0.5, health: 8 });
-    const out = await tool("fight", { types: ["sheep"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    let out = await tool("fight", { types: ["sheep"], radius: 12, seek: 2, maxSeconds: 60, waitSeconds: 50 });
+    // Under load (2027-01-02: nine render clients, CPU at 91%) the two legs take past the first wait: wait on to the end.
+    if (/\[running\]/.test(out)) out = await tool("job_status", { waitSeconds: 50 });
     assert.match(out, /\[done\]/);
     assert.ok(world.calls.includes("attack:w1") && world.calls.includes("attack:w2"), `went over and hit both: ${out}`);
     assert.ok(!world.calls.includes("attack:c1"), "left the one in the cave");
