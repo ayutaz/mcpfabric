@@ -149,7 +149,9 @@ async function twoThrows(rt: AgentRuntime, ctx: JobContext, baseline: number, de
   const target = { x: Math.round(a.x + Math.cos(side) * baseline), y: Math.round(a.y), z: Math.round(a.z + Math.sin(side) * baseline) };
   ctx.progress(`first eye ${a.bearing.toFixed(1)}° (${compass(a.bearing)}); walking ${baseline} blocks sideways to ${fmtPos(target)}`);
   try {
-    await travel(rt, ctx, target, { reach: 6, sprint: true, surface: true });
+    // Near enough is enough for a baseline: SPT1 and SPS2 (2027-01-01) stood 15 to 18 blocks short of the spot, "no path"
+    // three times over, before the walk gave up and the second eye was thrown from there anyway.
+    await travel(rt, ctx, target, { reach: 20, sprint: true, surface: true, stallSeconds: 30 });
   } catch (err) {
     ctx.log(`walk sideways stopped: ${(err as Error).message}`);
   }
