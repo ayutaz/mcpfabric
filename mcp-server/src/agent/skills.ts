@@ -3314,6 +3314,11 @@ export interface FightOptions {
   douse?: boolean;
   /** With `hold`: ends the hold ("enough") once this says so, looked at every UNTIL_EVERY_MS (blaze_stand: the rods asked for). */
   until?: () => Promise<boolean>;
+  /**
+   * Endermen: stop once the player carries this many ender pearls, and until then, with none within `radius`, walk to
+   * endermen seen up to ENDER_SIGHT blocks off before giving up (the hunt goes on without a new call).
+   */
+  pearls?: number;
 }
 
 /** How often a hold asks its `until`. */
@@ -3325,6 +3330,17 @@ const FIRE = /^minecraft:(soul_)?fire$/;
 
 /** How far one `seek` leg walks before looking around again. */
 const SEEK_LEG = 64;
+/**
+ * How far a hunt for pearls looks for endermen beyond its radius, and how far above or below (a forest's slopes). FA2
+ * and FA3 (2027-01-01) took 20 and 25 minutes in the forest for 6 pearls: 8 and 11 fights ended "no enderman within
+ * 32", and each was followed by a model turn (7 minutes in all) and a walk or a search to the next (3 to 8 minutes).
+ */
+const ENDER_SIGHT = 64;
+const ENDER_SIGHT_DY = 16;
+/** Most walks to endermen seen further off in one hunt. */
+const ENDER_WALKS = 16;
+/** An enderman this far off or more is first looked in the eyes to come over (it teleports near), then walked to. */
+const ENDER_CALL_FROM = 6;
 /**
  * How far a seeking hunt looks for its animals before a blind leg (blocks). Within the 64 that the Nether jobs take
  * entities from without a line of sight (team-lead 12-30: taken as what a player would hear or see from a rise).
@@ -4046,8 +4062,26 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   let chase: { uuid: string; best: number; since: number } | undefined;
   /** Targets a swing was held back at for a zombified piglin next to them (logged once each). */
   const sweepHeld = new Set<string>();
-  /** Endermen looked in the eyes to call them over (once each), before they are let be. */
-  const glanced = new Set<string>();
+  /** Endermen looked in the eyes to call them over: how often and when last (twice at most each). */
+  const glanced = new Map<string, { n: number; at: number }>();
+  let enderWalks = 0;
+  let pearlCheck = 0;
+  /** Look an enderman in the eyes over the raised shield, then down toward it: it comes once no longer stared at. */
+  const callOver = async (m: NearbyEntity, self: Pos, why: string): Promise<boolean> => {
+    const g = glanced.get(m.uuid);
+    if (!/enderman$/.test(m.type) || !shield || (g && (g.n >= 2 || Date.now() - g.at < ENDER_REGLANCE_MS))) return false;
+    if (!(await eyesInSight(rt, self, m).catch(() => false))) return false;
+    glanced.set(m.uuid, { n: (g?.n ?? 0) + 1, at: Date.now() });
+    await rt.body.navStop().catch(() => undefined);
+    await rt.body.startUsing().catch(() => undefined);
+    blocking = true;
+    await rt.body.lookAt({ x: m.x, y: m.y + ENDER_EYE, z: m.z }).catch(() => undefined);
+    ctx.log(`the enderman at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} ${why}: looked it in the eyes to call it over`);
+    await ctx.sleep(ENDER_GLANCE_MS);
+    await rt.body.lookAt(floorToward(await rt.body.self(), m)).catch(() => undefined);
+    await lower();
+    return true;
+  };
   let outOfReach = 0;
   const summary = (why: string) =>
     `${why}: ${hits} hit${hits === 1 ? "" : "s"} with ${weapon}, ${gone} target${gone === 1 ? "" : "s"} killed or gone${outOfReach ? `, ${outOfReach} left out of reach` : ""}${legs ? `, ${legs} leg${legs === 1 ? "" : "s"} explored to find them` : ""}${raised ? `, shield raised ${raised} time${raised === 1 ? "" : "s"}` : ""}`;
@@ -4056,6 +4090,11 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
     for (;;) {
       ctx.checkpoint();
       if (Date.now() > deadline) return summary("time limit");
+      if (opts.pearls && Date.now() - pearlCheck > UNTIL_EVERY_MS) {
+        pearlCheck = Date.now();
+        const have = (await rt.body.itemCounts().catch(() => ({}) as Record<string, number>))["minecraft:ender_pearl"] ?? 0;
+        if (have >= opts.pearls) return summary(`enough: ${have} ender pearls`);
+      }
       let self: SelfState;
       try {
         self = await vitals(rt, minHealth);
@@ -4258,6 +4297,27 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           quietSince = 0;
           continue;
         }
+        // Hunting pearls: endermen seen further off (up to ENDER_SIGHT, about level): walk there and go on.
+        if (Date.now() - quietSince > 1500 && opts.pearls && types?.some((t) => /enderman$/.test(t)) && enderWalks < ENDER_WALKS) {
+          const here = await rt.body.self();
+          const far = (await rt.body.entities(ENDER_SIGHT, ["hostile"]).catch(() => [] as NearbyEntity[]))
+            .filter((e) => /enderman$/.test(e.type) && e.distance > radius && Math.abs(e.y - here.y) <= ENDER_SIGHT_DY && (walkedTo.get(e.uuid) ?? 0) < 2 && !((skip.get(e.uuid) ?? 0) > Date.now()))
+            .sort((a, b) => a.distance - b.distance)[0];
+          if (far) {
+            enderWalks++;
+            walkedTo.set(far.uuid, (walkedTo.get(far.uuid) ?? 0) + 1);
+            const to = { x: Math.round(far.x), y: Math.round(far.y), z: Math.round(far.z) };
+            ctx.log(`no enderman within ${radius}: walking to one seen at ${fmtPos(to)} (${fmtDistance(far.distance)})`);
+            try {
+              await travel(rt, ctx, to, { reach: 8, allowSwim: false, minHealth });
+            } catch (err) {
+              if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+              ctx.log(`walk to the enderman at ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
+            }
+            quietSince = 0;
+            continue;
+          }
+        }
         if (Date.now() - quietSince > 1500) {
           // A whole search that way found nothing: the next one tries another way.
           if (legs > 0 && gone === 0) rt.kv.set(world, SEEK_KEY, (heading + 137.5) % 360);
@@ -4288,22 +4348,17 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
       ctx.progress(`${shortId(m.type)}${m.health !== undefined ? ` ${m.health.toFixed(0)}hp` : ""} at ${fmtDistance(m.distance)} · health ${self.health.toFixed(0)}`);
       if (m.distance > 2.9) {
         const now = Date.now();
-        if (chase?.uuid !== m.uuid) chase = { uuid: m.uuid, best: m.distance, since: now };
+        if (chase?.uuid !== m.uuid) {
+          chase = { uuid: m.uuid, best: m.distance, since: now };
+          // Called over first, not walked up to: it teleports near the player (team-lead 01-01: make the call the rule).
+          if (m.distance >= ENDER_CALL_FROM && (await callOver(m, self, `${fmtDistance(m.distance)} off`))) continue;
+        }
         else if (m.distance < chase.best - 1.5) chase = { uuid: m.uuid, best: m.distance, since: now };
         else if (now - chase.since > CHASE_STALL_MS) {
           // An enderman on a ledge comes itself when looked in the eyes (over the raised shield, see the hold), then
           // not stared at: call it over once before letting it be. FA3 (2027-01-01): with them let be, the model
           // turned to fight hold and stood 10 minutes for 2 kills.
-          if (/enderman$/.test(m.type) && shield && !glanced.has(m.uuid) && (await eyesInSight(rt, self, m).catch(() => false))) {
-            glanced.add(m.uuid);
-            await rt.body.navStop().catch(() => undefined);
-            await rt.body.startUsing().catch(() => undefined);
-            blocking = true;
-            await rt.body.lookAt({ x: m.x, y: m.y + ENDER_EYE, z: m.z }).catch(() => undefined);
-            ctx.log(`the enderman at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} stayed ${fmtDistance(m.distance)} off: looked it in the eyes to call it over`);
-            await ctx.sleep(ENDER_GLANCE_MS);
-            await rt.body.lookAt(floorToward(await rt.body.self(), m)).catch(() => undefined);
-            await lower();
+          if (await callOver(m, self, `stayed ${fmtDistance(m.distance)} off`)) {
             chase = { uuid: m.uuid, best: m.distance, since: Date.now() };
             continue;
           }

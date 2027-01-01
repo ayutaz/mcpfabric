@@ -158,3 +158,23 @@ test("making room never throws the last 64 pillar blocks (the End's cages), and 
     rt.close();
   }
 });
+
+test("a fight for pearls walks to endermen seen beyond its radius, calls them over first, and stops once it has enough", async () => {
+  // FA2, FA3 (2027-01-01): 8 and 11 fights ended "no enderman within 32", each followed by a model turn and a walk
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.slots.set(33, { id: "minecraft:shield", count: 1 });
+    world.mobs.push({ uuid: "near", type: "minecraft:enderman", x: 10, y: 64, z: 0, health: 40, drop: "minecraft:ender_pearl" });
+    world.mobs.push({ uuid: "far", type: "minecraft:enderman", x: 0, y: 64, z: 40, health: 40, drop: "minecraft:ender_pearl" });
+    world.mobs.push({ uuid: "spare", type: "minecraft:enderman", x: -30, y: 64, z: -30, health: 40, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 16, maxSeconds: 45, pearls: 2, waitSeconds: 50 });
+    assert.match(out, /the enderman at 10 64 0 10m off: looked it in the eyes to call it over/, out);
+    assert.match(out, /no enderman within 16: walking to one seen at 0 64 40/, out);
+    assert.match(out, /enough: 2 ender pearls/, out);
+    assert.ok(world.mobs.some((m) => m.uuid === "spare"), "the third is left alone");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
