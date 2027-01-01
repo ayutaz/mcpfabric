@@ -3382,6 +3382,13 @@ const ENDER_CALL_FROM = 6;
  * off at health 11 to 14, called more over, and was slain by them.
  */
 const ENDER_HUNT_HEALTH = 14;
+/**
+ * An enderman out of reach and out of sight (up on a ledge) is looked for from open ground this far round the player
+ * (blocks), the nearest spot its eyes are in sight from, once per enderman. PA4 (2027-01-01) spent 15 minutes in a
+ * forest of ledges letting endermen 30 blocks up be, one after another, none of them in sight from where it stood.
+ */
+const ENDER_SIGHT_RINGS = [3, 6, 9];
+const ENDER_SIGHT_ANGLES = 12;
 const ENDER_CROWD = 8;
 /**
  * How far a seeking hunt looks for its animals before a blind leg (blocks). Within the 64 that the Nether jobs take
@@ -3535,6 +3542,43 @@ async function eyesInSight(rt: AgentRuntime, me: Pos, m: Pos): Promise<boolean> 
   }
   const probes = await rt.body.blocks([...cells.values()]).catch(() => [] as BlockProbe[]);
   return !probes.some((b) => b.loaded && !b.air && (b.height ?? 1) > 0);
+}
+
+/**
+ * The nearest standing spot round `me` (ENDER_SIGHT_RINGS out, floor within a block of the player's) with `m`'s eyes
+ * in sight from it: solid floor, not lava, with room for the player above.
+ */
+async function sightSpot(rt: AgentRuntime, me: Pos, m: Pos): Promise<Pos | undefined> {
+  const y0 = Math.floor(me.y);
+  const spots: Pos[] = [];
+  for (const r of ENDER_SIGHT_RINGS)
+    for (let i = 0; i < ENDER_SIGHT_ANGLES; i++) {
+      const a = (i / ENDER_SIGHT_ANGLES) * 2 * Math.PI;
+      const x = Math.floor(me.x + r * Math.cos(a));
+      const z = Math.floor(me.z + r * Math.sin(a));
+      for (const dy of [0, -1, 1]) spots.push({ x, y: y0 + dy, z });
+    }
+  const cells = spots.flatMap((p) => [{ ...p, y: p.y - 1 }, p, { ...p, y: p.y + 1 }]);
+  const probes = await rt.body.blocks(cells).catch(() => [] as BlockProbe[]);
+  const at = new Map(probes.map((b) => [`${b.x},${b.y},${b.z}`, b]));
+  const open = (p: Pos) => {
+    const b = at.get(`${p.x},${p.y},${p.z}`);
+    return !!b && b.loaded && (b.air || (b.height ?? 1) === 0) && !/lava|fire/.test(b.id ?? "");
+  };
+  const floor = (p: Pos) => {
+    const b = at.get(`${p.x},${p.y},${p.z}`);
+    return !!b && b.loaded && !b.air && (b.height ?? 1) > 0 && !/lava|magma|fire/.test(b.id ?? "");
+  };
+  const seen = new Set<string>();
+  for (const p of spots) {
+    const k = `${p.x},${p.z}`;
+    if (seen.has(k)) continue;
+    if (!floor({ ...p, y: p.y - 1 }) || !open(p) || !open({ ...p, y: p.y + 1 })) continue;
+    seen.add(k);
+    const stand = { x: p.x + 0.5, y: p.y, z: p.z + 0.5 };
+    if (await eyesInSight(rt, stand, m)) return stand;
+  }
+  return undefined;
 }
 
 /** The floor two blocks out from the player toward a mob: where a hold looks while an enderman it angered comes. */
@@ -4106,6 +4150,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const sweepHeld = new Set<string>();
   /** Endermen looked in the eyes to call them over: how often and when last (twice at most each). */
   const glanced = new Map<string, { n: number; at: number }>();
+  const sighted = new Set<string>();
   let enderWalks = 0;
   let pearlCheck = 0;
   /** Look an enderman in the eyes over the raised shield, then down toward it: it comes once no longer stared at. */
@@ -4430,6 +4475,25 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           if (await callOver(m, self, `stayed ${fmtDistance(m.distance)} off`)) {
             chase = { uuid: m.uuid, best: m.distance, since: Date.now() };
             continue;
+          }
+          // Out of sight too (up on a ledge): a few steps to open ground its eyes are in sight from, then the call.
+          if (/enderman$/.test(m.type) && shield && !sighted.has(m.uuid) && !glanced.has(m.uuid)) {
+            sighted.add(m.uuid);
+            const spot = await sightSpot(rt, self, m).catch(() => undefined);
+            if (spot) {
+              ctx.log(`the enderman at ${fmtPos({ x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) })} is out of reach and out of sight: stepping to ${fmtPos(spot)}, where its eyes are in sight`);
+              try {
+                await travel(rt, ctx, spot, { reach: 0.8, allowSwim: false, minHealth });
+              } catch (err) {
+                if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
+              }
+              const now2 = await rt.body.self();
+              const again = (await rt.body.entities(ENDER_SIGHT, ["hostile"]).catch(() => [] as NearbyEntity[])).find((x) => x.uuid === m.uuid);
+              if (again && (await callOver(again, now2, `${fmtDistance(again.distance)} off, up out of reach`))) {
+                chase = { uuid: m.uuid, best: again.distance, since: Date.now() };
+                continue;
+              }
+            }
           }
           skip.set(m.uuid, now + CHASE_SKIP_MS);
           outOfReach++;

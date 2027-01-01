@@ -197,3 +197,22 @@ test("a fight for pearls eats and heals before walking to an enderman further of
     h.rt.close();
   }
 });
+
+test("a fight steps to open ground an enderman up on a ledge is in sight from, when it is out of reach and out of sight, and calls it over from there", async () => {
+  // PA4 (2027-01-01): 15 minutes in a forest of ledges letting endermen 30 blocks up be, none in sight from where it stood
+  const h = full();
+  try {
+    const { world, tool } = h;
+    world.slots.set(33, { id: "minecraft:shield", count: 1 });
+    world.noPathUp = true;
+    // a roof over the player hides the enderman up the ledge
+    for (let x = -1; x <= 2; x++) for (let z = -1; z <= 3; z++) world.blocks.set(`${x},66,${z}`, "minecraft:stone");
+    world.mobs.push({ uuid: "ledge", type: "minecraft:enderman", x: 0.5, y: 80, z: 12.5, health: 40, drop: "minecraft:ender_pearl" });
+    const out = await tool("fight", { types: ["enderman"], radius: 24, maxSeconds: 45, waitSeconds: 50 });
+    assert.match(out, /the enderman at 1 80 13 is out of reach and out of sight: stepping to -?\d+(\.5)? 64 -?\d+(\.5)?, where its eyes are in sight/, out);
+    assert.match(out, /off, up out of reach: looked it in the eyes to call it over/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
