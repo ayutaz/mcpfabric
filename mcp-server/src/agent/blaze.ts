@@ -9,7 +9,7 @@
  * itself with place_block_at; R2 found the fortress five times in 60 hours and never held a rod.
  */
 import type { BlockProbe, NearbyEntity } from "./body.js";
-import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
+import { fmtDistance, fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
 import { type FireTally, PackStop, centerOf, craft, eatBest, fight, holdItem, isNotFound, makeRoom, shieldNote, shieldToOffhand, shieldWear, touchesYou, travel, vitals, waitFor, waitNavigation } from "./skills.js";
@@ -229,6 +229,16 @@ const POCKET_ROUNDS = 3;
 const HEAL_IN_S = 90;
 /** How far from the stand (blocks, level) the rods left lying are picked up when the hold ends. */
 const SWEEP_RADIUS = 8;
+/**
+ * A wither skeleton or brute within 10 blocks leaves the rods lying only when it comes on (GUARD_WATCH_MS) or stands
+ * within GUARD_DROP_R of a rod or GUARD_ME_R of the player; the rods farther from it are fetched. E4 (01-02 00:43)
+ * left 2 rods by its stand for a wither skeleton up on the deck by the blazes, and the stage ended 8 minutes later.
+ */
+const GUARD_WATCH_MS = 2500;
+const GUARD_DROP_R = 5;
+const GUARD_ME_R = 5;
+/** A guard this much higher or lower than the rod or the player is on another floor. */
+const GUARD_FLOOR_DY = 3;
 
 export const WALL_BLOCK = /^minecraft:(netherrack|cobblestone|cobbled_deepslate|blackstone|basalt|nether_bricks|dirt|andesite|diorite|granite|tuff|stone|deepslate)$/;
 const DANGER = /lava|fire|magma|soul_sand_fire/;
@@ -578,8 +588,26 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
     return 0;
   }
   if (guards.length) {
-    ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${guards[0]!.type.replace("minecraft:", "")} is within 10 blocks: left there`);
-    return 0;
+    const what = guards[0]!.type.replace("minecraft:", "");
+    const sameFloor = (g: NearbyEntity, p: Pos, r: number) => horizontalDistance(g, p) <= r && Math.abs(g.y - p.y) <= GUARD_FLOOR_DY;
+    const me0 = await rt.body.self();
+    await ctx.sleep(GUARD_WATCH_MS);
+    const later = (await rt.body.entities(16, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => GUARD_MOB.test(m.type) && m.distance <= 12);
+    const coming = later.find((g) => {
+      const was = guards.find((o) => o.uuid === g.uuid);
+      return (was && g.distance < was.distance - 1) || sameFloor(g, me0, GUARD_ME_R);
+    });
+    if (coming) {
+      ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${coming.type.replace("minecraft:", "")} ${fmtDistance(coming.distance)} off is coming on: left there`);
+      return 0;
+    }
+    const clear = drops.filter((d) => !later.some((g) => sameFloor(g, d, GUARD_DROP_R)));
+    if (!clear.length) {
+      ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} by the stand, but a ${what} stands by ${drops.length > 1 ? "them" : "it"}: left there`);
+      return 0;
+    }
+    ctx.log(`a ${what} within 10 blocks, not coming on in ${GUARD_WATCH_MS / 1000}s: fetching the ${clear.length} rod${clear.length > 1 ? "s" : ""} over ${GUARD_DROP_R} blocks from it`);
+    drops = clear;
   }
   const start = await rods(rt);
   ctx.log(`${drops.length} blaze rod drop${drops.length > 1 ? "s" : ""} left by the stand: picking ${drops.length > 1 ? "them" : "it"} up`);
@@ -621,6 +649,14 @@ async function sweepRods(rt: AgentRuntime, ctx: JobContext, feet: Pos): Promise<
       misses.push(`${fmtPos(d)} (${why || `walked to ${Math.hypot(me.x - d.x, me.z - d.z).toFixed(1)} m of it`})`);
     }
     if ((await rt.body.self()).health < 10) break;
+    if (guards.length) {
+      const me = await rt.body.self();
+      const g = (await rt.body.entities(8, ["hostile"]).catch(() => [] as NearbyEntity[])).find((m) => GUARD_MOB.test(m.type) && horizontalDistance(m, me) <= GUARD_ME_R && Math.abs(m.y - me.y) <= GUARD_FLOOR_DY);
+      if (g) {
+        ctx.log(`a ${g.type.replace("minecraft:", "")} came within ${GUARD_ME_R} blocks: back to the stand`);
+        break;
+      }
+    }
   }
   if (misses.length) ctx.log(`rod drops not reached: ${misses.join("; ")}`);
   try {

@@ -4331,6 +4331,38 @@ test("blaze_stand picks up the rods left round the stand and shuts the opening w
   }
 });
 
+for (const [what, wx, wz, fetched] of [
+  ["fetches the rods a wither skeleton 9 m off does not come on to", -6.5, -5.5, true],
+  ["leaves a rod a wither skeleton stands by", 6.5, 7.5, false],
+] as const) {
+  test(`blaze_stand ${what}`, async () => {
+    // E4 (01-02 00:43): 2 rods left by the stand for a wither skeleton within 10 blocks that never came on
+    const h = setup();
+    try {
+      const { world, rt } = h;
+      world.player.dimension = "minecraft:the_nether";
+      for (let x = -8; x <= 8; x++) for (let z = -8; z <= 8; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+      world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+      world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -4.5, y: 65, z: 0.5, health: 20 });
+      world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: wx, y: 64, z: wz, health: 20 });
+      world.drops.push({ uuid: "r1", id: "minecraft:blaze_rod", count: 1, x: 6.5, y: 64, z: 3.5 });
+      const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 4, round: 3 }));
+      for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+      const log = rt.jobs.get(job.id)!.log.join("\n");
+      if (fetched) {
+        assert.match(log, /a wither_skeleton within 10 blocks, not coming on in 2.5s: fetching the 1 rod over 5 blocks from it/, log);
+        assert.equal(world.count("minecraft:blaze_rod"), 1, log);
+      } else {
+        assert.match(log, /1 blaze rod drop by the stand, but a wither_skeleton stands by it: left there/, log);
+        assert.equal(world.count("minecraft:blaze_rod"), 0, log);
+      }
+    } finally {
+      await h.rt.jobs.cancel().catch(() => undefined);
+      h.rt.close();
+    }
+  });
+}
+
 test("blaze_stand stays shut and stops when it is hurt with nothing to eat", async () => {
   const h = setup();
   try {
