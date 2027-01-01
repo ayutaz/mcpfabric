@@ -61,6 +61,8 @@ public final class BotController {
 	private final SurvivalReflex survival = new SurvivalReflex();
 	/** Reflex: swims out of lava to the nearest bank and puts the fire out (see {@link LavaReflex}). */
 	private final LavaReflex lava = new LavaReflex();
+	/** Reflex: empties a water bucket where a long fall lands (see {@link FallReflex}). */
+	private final FallReflex fall = new FallReflex();
 	/** The air reflex sinks toward its way out: sneak instead of the swim reflex's jump. */
 	private boolean airSink;
 	private LocalPlayer lastPlayer;
@@ -225,6 +227,11 @@ public final class BotController {
 				lava.cancel(mc, p);
 			}
 			boolean inLavaReflex = lava.active();
+			if (reflexes && !inLavaReflex) {
+				fall.tick(mc, p);
+			} else {
+				fall.cancel(p);
+			}
 			if (reflexes && !inLavaReflex) {
 				shelter.tick(mc, p);
 			} else if (!reflexes) {
@@ -720,6 +727,11 @@ public final class BotController {
 		fwd = back = left = right = jumpHeld = sneak = sprint = false;
 		jumpOnceTicks = 0;
 		navJump = false;
+	}
+
+	/** Times the fall reflex emptied the bucket under a fall since the client started, and how the last one ended. */
+	public synchronized String reflexFall() {
+		return "pours=" + fall.pours() + (fall.lastResult() == null ? "" : " last=" + fall.lastResult());
 	}
 
 	/** What the survival reflex did since the client started: eats, flees and shield raises. */
