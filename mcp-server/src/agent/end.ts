@@ -1010,6 +1010,9 @@ export async function breakCagedCrystals(rt: AgentRuntime, ctx: JobContext, opts
       // Out along a bridge at the crystal's height, shot from its end, back along it and down the one column: in F1
       // (12-28) the walk down and over to the far column's foot got stuck and the model did it this way by hand in three
       // minutes. The second column stays the way when the bridge cannot be laid.
+      // Out on the bridge only while the dragon is away too: LB1 (practice 2027-01-01 14:56) waited for it before the
+      // column, climbed, opened the cage and was thrown off the bridge's fourth block by it some 10 s later.
+      await dragonClear(`the bridge out from ${near.x} ${near.z}`);
       const out = await bridgeOut(near, far, cy);
       if (out) {
         const gone = await shootThrough(far);

@@ -3193,6 +3193,45 @@ test("break_cages lays its bridge with stone bricks rather than netherrack, whic
   }
 });
 
+test("break_cages waits on the column for the dragon to fly off before it goes out on the bridge", async () => {
+  // LB1 (practice 2027-01-01 14:56): thrown off the bridge's fourth block by the dragon some 10 s after the column.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    cageSetup(world);
+    let opened = 0;
+    let bridgedNear = 0;
+    // The dragon comes by as the cage opens (on the call itself: the fake world answers without giving timers a turn).
+    const call = world.call.bind(world);
+    world.call = (async (method: string, params: Record<string, unknown> = {}) => {
+      const r = await call(method, params);
+      if (method === "interact.breakBlock" && !opened && !world.blocks.has("22,80,0")) {
+        opened = Date.now();
+        world.mobs.push({ uuid: "dragon", type: "minecraft:ender_dragon", kind: "hostile", x: 30.5, y: 85, z: 12.5, health: 200 });
+      }
+      return r;
+    }) as typeof world.call;
+    const watch = setInterval(() => {
+      if (!world.blocks.has("22,80,0")) {
+        if (opened && Date.now() - opened > 2500) world.mobs = world.mobs.filter((m) => m.uuid !== "dragon");
+        if (world.mobs.some((m) => m.uuid === "dragon") && [24, 25, 26, 27, 28].some((x) => world.blocks.has(`${x},79,0`))) bridgedNear++;
+        world.caged.delete("c1");
+      }
+    }, 20);
+    const job = rt.jobs.start("break_cages", "test", (ctx) => breakCagedCrystals(rt, ctx, { maxSeconds: 60 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /the dragon is \d+ blocks off: waiting before the bridge out from 23 0 until it is 40 or more off or by the fountain/, log);
+    assert.equal(bridgedNear, 0, "no bridge block while the dragon was near");
+    assert.match(log, /caged crystal at 21 80 1 destroyed from the bridge/, log + "\n" + String(j.result));
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("break_cages starts with the cage tried least in earlier jobs", async () => {
   // E2 2027-01-01: each job after a death began again at the first cage in sight, the one it had been thrown off.
   const h = setup();
