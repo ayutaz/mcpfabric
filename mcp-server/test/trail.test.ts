@@ -170,7 +170,7 @@ test("travel_to along the way walked before digs down where it climbed a column,
     for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 25));
     const j = rt.jobs.get(job.id)!;
     assert.match(String(j.result), /arrived near 0 65 0/, `${j.result} | ${j.log.join(" | ")}`);
-    assert.match(j.log.join(" | "), /the way walked before goes 20 blocks down at 4[01] 85 [01]: dug down 20 where it stood/);
+    assert.match(j.log.join(" | "), /the way walked before goes 20 blocks down at 4[01] 85 [01], with no path down: dug down 20 where it stood/);
   } finally {
     await rt.jobs.cancel().catch(() => undefined);
     rt.close();
