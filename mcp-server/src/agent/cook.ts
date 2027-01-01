@@ -23,6 +23,15 @@ export const RAW_FOOD: Record<string, string> = {
   "minecraft:salmon": "minecraft:cooked_salmon",
   "minecraft:potato": "minecraft:baked_potato",
 };
+/**
+ * Raw ore a furnace (never a smoker) smelts, and what it makes. ST1 (01-01 practice): the spare shield's one iron took
+ * a0-stock to 16 minutes, with a furnace the model could not set down underground and a climb out before smelting by
+ * hand; with the ore in the bag, the cook by the spawn smelts it with the meat.
+ */
+export const RAW_ORE: Record<string, string> = {
+  "minecraft:raw_iron": "minecraft:iron_ingot",
+  "minecraft:raw_gold": "minecraft:gold_ingot",
+};
 /** Food that needs no cooking, for the count in the result. */
 const COOKED = /^minecraft:(cooked_[a-z]+|bread|baked_potato|golden_carrot)$/;
 const SMOKER = "minecraft:smoker";
@@ -89,10 +98,13 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
   let counts = await rt.body.itemCounts();
   const raw: Record<string, number> = {};
   for (const id of Object.keys(RAW_FOOD)) if ((counts[id] ?? 0) > 0) raw[id] = counts[id]!;
-  if (Object.keys(raw).length === 0) return `${fetched ? `${fetched}; ` : ""}nothing raw to cook${cookedNote(counts)}`;
-  const loads = planLoads(raw);
+  const ores = Object.keys(RAW_ORE).filter((id) => (counts[id] ?? 0) > 0);
+  if (Object.keys(raw).length === 0 && ores.length === 0) return `${fetched ? `${fetched}; ` : ""}nothing raw to cook${cookedNote(counts)}`;
+  // Each ore in a furnace of its own, not split; the food in what is left of MAX_STATIONS.
+  const loads = [...planLoads(raw, MAX_STATIONS - ores.length), ...ores.map((id) => ({ raw: id, count: counts[id]!, shares: [counts[id]!] }))];
   const stations = loads.reduce((n, l) => n + l.shares.length, 0);
   const smelts = loads.reduce((n, l) => n + l.count, 0);
+  const needFurnaces = ores.length;
 
   // Room first: a hunt fills the bag with leather, feathers and wool, and craft then makes room by throwing stacks
   // of cobblestone (A1 12-31: 168 thrown away).
@@ -101,19 +113,19 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
   // logs allow after the fuel. The smoker's recipe is known only once a furnace has been held (A1: "no recipe for
   // smoker is known yet" before the first furnace).
   const carried = () => (counts[SMOKER] ?? 0) + (counts[FURNACE] ?? 0);
-  if (carried() < stations) {
+  if (carried() < stations || (counts[FURNACE] ?? 0) < needFurnaces) {
     const logs = Object.entries(counts).filter(([id]) => isLog(id)).reduce((n, [, c]) => n + c, 0);
     const planks = Object.entries(counts).filter(([id]) => isPlanks(id)).reduce((n, [, c]) => n + c, 0);
     const coal = (counts["minecraft:coal"] ?? 0) + (counts["minecraft:charcoal"] ?? 0);
     const fuelLogs = Math.max(0, Math.ceil((smelts - coal * COAL_BURNS - planks * PLANK_BURNS) / PLANK_BURNS / 4));
-    const want = stations - carried();
+    const want = Math.max(stations - carried(), needFurnaces - (counts[FURNACE] ?? 0));
     const smokers = Math.max(0, Math.min(want, Math.floor((logs - fuelLogs - 1) / 4)));
     const stone = (counts["minecraft:cobblestone"] ?? 0) + (counts["minecraft:cobbled_deepslate"] ?? 0) + (counts["minecraft:blackstone"] ?? 0);
     const make = Math.min(want, Math.floor(stone / 8));
     try {
       if (make > 0) ctx.log(await craft(rt, ctx, { item: FURNACE, count: (counts[FURNACE] ?? 0) + make }));
       counts = await rt.body.itemCounts();
-      const turn = Math.min(smokers, counts[FURNACE] ?? 0);
+      const turn = Math.min(smokers, Math.max(0, (counts[FURNACE] ?? 0) - needFurnaces));
       if (turn > 0) ctx.log(await craft(rt, ctx, { item: SMOKER, count: (counts[SMOKER] ?? 0) + turn }));
     } catch (err) {
       if (!(err instanceof JobFailure)) throw err;
@@ -121,10 +133,29 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
     }
     counts = await rt.body.itemCounts();
   }
-  const kinds: string[] = [];
-  for (let i = 0; i < Math.min(stations, counts[SMOKER] ?? 0); i++) kinds.push(SMOKER);
-  while (kinds.length < Math.min(stations, carried())) kinds.push(FURNACE);
-  if (kinds.length === 0) throw new JobFailure("no smoker or furnace to cook in, and none could be made (8 cobblestone a furnace)");
+  // A station for each share: the ore's furnaces kept for it, the food in smokers first, then the furnaces over.
+  const plan: { l: Load; i: number; share: number; kind: string }[] = [];
+  let smokersLeft = counts[SMOKER] ?? 0;
+  let furnacesLeft = counts[FURNACE] ?? 0;
+  let foodFurnaces = Math.max(0, furnacesLeft - needFurnaces);
+  for (const l of loads) {
+    const ore = l.raw in RAW_ORE;
+    for (const [i, share] of l.shares.entries()) {
+      if (ore && furnacesLeft > 0) {
+        plan.push({ l, i, share, kind: FURNACE });
+        furnacesLeft--;
+      } else if (!ore && smokersLeft > 0) {
+        plan.push({ l, i, share, kind: SMOKER });
+        smokersLeft--;
+      } else if (!ore && foodFurnaces > 0) {
+        plan.push({ l, i, share, kind: FURNACE });
+        foodFurnaces--;
+        furnacesLeft--;
+      }
+    }
+  }
+  const kinds = plan.map((p) => p.kind);
+  if (kinds.length === 0) throw new JobFailure(`no ${ores.length && !Object.keys(raw).length ? "furnace to smelt in" : "smoker or furnace to cook in"}, and none could be made (8 cobblestone a furnace)`);
 
   // Set them down beside the player; in a tunnel or a staircase into its walls (A2 12-31: one cell free in a 1-wide
   // staircase, the second smoker found none "not walking off for one", and 20 mutton stayed raw).
@@ -144,31 +175,27 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
   /** `burns`: the items its fuel cooks; `by`: when those should be done (a station with no fuel is done at once). */
   const filled: { at: Pos; kind: string; raw: string; n: number; burns: number; by: number }[] = [];
   let shortFuel = 0;
-  const slots = [...placed];
   try {
-    for (const l of loads) {
-      for (const [i, share] of l.shares.entries()) {
-        const station = slots.shift();
-        if (!station) break;
-        const { state } = await openContainerAt(rt, ctx, station.at);
-        const size = state.size;
-        if (i === 0 && l.shares.length > 1) {
-          // Half the stack: right-click picks up the bigger half, a click on the input slot puts it down.
-          const inv = await rt.body.inventory();
-          const stack = [...inv.hotbar, ...inv.main].find((s) => s.id === l.raw);
-          if (!stack) throw new JobFailure(`the ${shortId(l.raw)} went missing`);
-          await rt.body.containerClick(menuSlot(stack.slot, size), "pickup", 1);
-          await rt.body.containerClick(0, "pickup", 0);
-        } else {
-          await rt.body.containerTransfer("put", l.raw);
-        }
-        const fuel = await fuelFor(rt, ctx, station.at, share);
-        shortFuel += fuel.short;
-        await rt.body.containerClose();
-        const burns = share - fuel.short;
-        filled.push({ ...station, raw: l.raw, n: share, burns, by: Date.now() + itemMs(station.kind) * burns * 1.3 + 4000 * Math.sign(burns) });
-        ctx.log(`${shortId(station.kind)} at ${fmtPos(station.at)}: ${share} ${shortId(l.raw)}, ${fuel.text}`);
+    for (const [k, station] of placed.entries()) {
+      const { l, i, share } = plan[k]!;
+      const { state } = await openContainerAt(rt, ctx, station.at);
+      const size = state.size;
+      if (i === 0 && l.shares.length > 1) {
+        // Half the stack: right-click picks up the bigger half, a click on the input slot puts it down.
+        const inv = await rt.body.inventory();
+        const stack = [...inv.hotbar, ...inv.main].find((s) => s.id === l.raw);
+        if (!stack) throw new JobFailure(`the ${shortId(l.raw)} went missing`);
+        await rt.body.containerClick(menuSlot(stack.slot, size), "pickup", 1);
+        await rt.body.containerClick(0, "pickup", 0);
+      } else {
+        await rt.body.containerTransfer("put", l.raw);
       }
+      const fuel = await fuelFor(rt, ctx, station.at, share);
+      shortFuel += fuel.short;
+      await rt.body.containerClose();
+      const burns = share - fuel.short;
+      filled.push({ ...station, raw: l.raw, n: share, burns, by: Date.now() + itemMs(station.kind) * burns * 1.3 + 4000 * Math.sign(burns) });
+      ctx.log(`${shortId(station.kind)} at ${fmtPos(station.at)}: ${share} ${shortId(l.raw)}, ${fuel.text}`);
     }
     if (filled.length === 0) throw new JobFailure("could not load any station");
 
@@ -206,12 +233,12 @@ export async function cookFood(rt: AgentRuntime, ctx: JobContext, opts: CookOpti
     }
     counts = await rt.body.itemCounts();
     const made: Record<string, number> = {};
-    for (const out of new Set(Object.values(RAW_FOOD))) {
+    for (const out of new Set([...Object.values(RAW_FOOD), ...Object.values(RAW_ORE)])) {
       const d = (counts[out] ?? 0) - (before[out] ?? 0);
       if (d > 0) made[out] = d;
     }
     const left: Record<string, number> = {};
-    for (const id of Object.keys(RAW_FOOD)) if ((counts[id] ?? 0) > 0) left[id] = counts[id]!;
+    for (const id of [...Object.keys(RAW_FOOD), ...Object.keys(RAW_ORE)]) if ((counts[id] ?? 0) > 0) left[id] = counts[id]!;
     await takeBack(rt, ctx, placed);
     placed.length = 0;
     counts = await rt.body.itemCounts();

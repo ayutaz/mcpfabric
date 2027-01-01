@@ -1397,7 +1397,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "cook_food",
     title: "Cook all the raw food you carry (job)",
     description:
-      "Background job: cooks every raw beef, porkchop, mutton, chicken, rabbit, cod, salmon and potato you carry at once. Sets down up to 3 smokers (5 s an item; a furnace takes 10) beside you, one kind of food each and the biggest kind split over two, fuels each with just the planks it needs (made from your logs; coal if you carry it), waits, takes the food out and breaks the smokers again to carry them for the next time. Smokers you carry are used first; missing ones are made from 8 cobblestone and 4 logs each (furnaces when the logs are short). Stand on open, flat ground. 26 raw mutton take about a minute.",
+      "Background job: cooks every raw beef, porkchop, mutton, chicken, rabbit, cod, salmon and potato you carry at once, and smelts the raw iron and raw gold you carry in a furnace of their own (a smoker does not smelt ore). Sets down up to 3 smokers (5 s an item; a furnace takes 10) beside you, one kind of food each and the biggest kind split over two, fuels each with just the planks it needs (made from your logs; coal if you carry it), waits, takes the food out and breaks the smokers again to carry them for the next time. Smokers you carry are used first; missing ones are made from 8 cobblestone and 4 logs each (furnaces when the logs are short). Stand on open, flat ground. 26 raw mutton take about a minute.",
     inputSchema: {
       maxSeconds: z.number().int().min(20).max(600).optional().default(240),
       minHealth: z.number().min(1).max(19).optional().default(8),

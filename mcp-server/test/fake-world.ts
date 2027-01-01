@@ -754,7 +754,7 @@ export class FakeWorld implements Bridge {
           const st = this.cookStation();
           for (const [slot, s] of [...this.slots]) {
             if (a.item && s.id !== a.item) continue;
-            const to = RAW_COOKED[s.id] ? 0 : /_planks$|_log$|^minecraft:(coal|charcoal)$/.test(s.id) ? 1 : -1;
+            const to = RAW_COOKED[s.id] || (this.open!.type === "minecraft:furnace" && FURNACE_ONLY[s.id]) ? 0 : /_planks$|_log$|^minecraft:(coal|charcoal)$/.test(s.id) ? 1 : -1;
             if (to < 0) continue;
             const cur = st.get(to);
             if (cur && cur.id !== s.id) continue;
@@ -863,7 +863,8 @@ export class FakeWorld implements Bridge {
     if (!st) this.containers.set(k, (st = new Map()));
     const input = st.get(0);
     const fuel = st.get(1);
-    if (input && fuel && RAW_COOKED[input.id]) {
+    const made = RAW_COOKED[input?.id ?? ""] ?? (this.open!.type === "minecraft:furnace" ? FURNACE_ONLY[input?.id ?? ""] : undefined);
+    if (input && fuel && made) {
       const per = /coal|charcoal/.test(fuel.id) ? 8 : 1.5;
       const n = Math.min(input.count, Math.floor(fuel.count * per));
       if (n > 0) {
@@ -873,7 +874,7 @@ export class FakeWorld implements Bridge {
         if (input.count - n > 0) st.set(0, { id: input.id, count: input.count - n });
         else st.delete(0);
         const out = st.get(2);
-        st.set(2, { id: RAW_COOKED[input.id]!, count: (out?.count ?? 0) + n });
+        st.set(2, { id: made, count: (out?.count ?? 0) + n });
       }
     }
     return st;
@@ -887,6 +888,9 @@ const RAW_COOKED: Record<string, string> = {
   "minecraft:porkchop": "minecraft:cooked_porkchop",
   "minecraft:chicken": "minecraft:cooked_chicken",
 };
+
+/** Ore only a furnace smelts (a smoker leaves it as it is). */
+const FURNACE_ONLY: Record<string, string> = { "minecraft:raw_iron": "minecraft:iron_ingot" };
 
 /** Vanilla-like recipes for the planner and craft tests. */
 export function vanillaRecipes(): Recipe[] {

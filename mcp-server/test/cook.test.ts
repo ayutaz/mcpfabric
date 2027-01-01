@@ -82,6 +82,43 @@ test("cook_food uses the smokers carried and makes none", async () => {
   }
 });
 
+test("cook_food smelts the raw iron carried in a furnace of its own (made from cobblestone), beside the smokers for the meat", async () => {
+  // ST1 (01-01 practice): one iron for a spare shield took a0-stock to 16 minutes, smelted by hand after a climb out
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.give("minecraft:smoker", 2, 7).give("minecraft:mutton", 10, 5).give("minecraft:raw_iron", 1, 6);
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:iron_ingot"), 1, out);
+    assert.equal(world.count("minecraft:raw_iron"), 0, out);
+    assert.equal(world.count("minecraft:cooked_mutton"), 10, out);
+    assert.equal(world.count("minecraft:smoker"), 2, `the smokers came back and none was made of the furnace: ${out}`);
+    assert.equal(world.count("minecraft:furnace"), 1, out);
+    assert.match(out, /iron_ingot/, out);
+    assert.equal([...world.blocks.values()].filter((id) => /smoker|furnace/.test(id)).length, 0, "none left standing");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("cook_food with only raw iron and smokers carried makes a furnace for it", async () => {
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.give("minecraft:smoker", 3, 7).give("minecraft:raw_iron", 2, 6);
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:iron_ingot"), 2, out);
+    assert.equal(world.count("minecraft:furnace"), 1, out);
+    assert.equal(world.count("minecraft:smoker"), 3, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("cook_food with nothing raw says so", async () => {
   const h = field();
   try {
