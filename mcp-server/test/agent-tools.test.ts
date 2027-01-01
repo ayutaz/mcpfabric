@@ -6598,3 +6598,32 @@ test("blaze_stand goes on from a pocket made to heal in once healed, with the bl
     h.rt.close();
   }
 });
+
+test("blaze_stand stops its walk by the spawner bearings once well past find_fortress's estimate", async () => {
+  // Y1 (01-01 practice 16:45, 16:51): came by the estimate 10 47, followed the bearings east 35 blocks to another
+  // spawner over broken ground, was shot down and fell to death
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.lineOfSight = true;
+    for (let x = -6; x <= 80; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    // the far spawner, walled in: out of sight, only its bearing
+    world.set({ x: 64, y: 64, z: 0 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: 64 + dx!, y: 64 + dy!, z: dz! }, "minecraft:nether_bricks");
+    const w = await rt.world();
+    rt.kv.set(w, "nether_search.spawner_guess", { x: 16, y: 64, z: 0, at: Date.now() });
+    // an estimate taken for the cage before: not a spawner "found"
+    rt.kv.set(w, "blaze_spawner", { x: 16, y: 64, z: 0, at: Date.now(), guess: true });
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 60, healFirstSeconds: 0 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running" && !rt.jobs.get(job.id)!.log.some((l) => /past find_fortress's estimate/.test(l)); i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.doesNotMatch(log, /going back to the spawner found at 16 64 0/, log);
+    assert.match(log, /\d+ blocks past find_fortress's estimate 16 0 by the bearings: not on after another spawner/, log);
+    assert.ok(world.player.x < 40, `walked on toward the far spawner (x ${world.player.x.toFixed(1)})`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

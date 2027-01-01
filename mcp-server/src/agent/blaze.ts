@@ -83,8 +83,10 @@ export function knownSpawners(rt: AgentRuntime, world: string, near: Pos): (Pos 
   const out: (Pos & { at: number })[] = [];
   try {
     out.push(...(rt.kv.get<(Pos & { at: number })[]>(world, SPAWNERS_KEY) ?? []));
-    const last = rt.kv.get<Pos & { at: number }>(world, SPAWNER_KEY);
-    if (last && !out.some((o) => Math.hypot(o.x - last.x, o.y - last.y, o.z - last.z) <= 2)) out.push(last);
+    const last = rt.kv.get<Pos & { at: number; guess?: boolean }>(world, SPAWNER_KEY);
+    // Not an estimate taken for the cage: Y1 (01-01 practice 16:41, 16:48) went "back to the spawner found at 10 57 47",
+    // find_fortress's, 10 blocks off the cage at 9 60 43, twice, and wandered off east from there to die.
+    if (last && !last.guess && !out.some((o) => Math.hypot(o.x - last.x, o.y - last.y, o.z - last.z) <= 2)) out.push(last);
   } catch {
     // no memory database
   }
@@ -168,6 +170,8 @@ const DECK_R = 64;
 const HEAL_FIGHT_AT = 12;
 /** A blaze this near (m) keeps a healed pocket held; further off, the job goes on to the stand. */
 const HEALED_HOLD_R = 10;
+/** Blocks off find_fortress's estimate, once a leg came by it, at which the walk by the bearings stops (checked before each leg of up to SEEK_LEG). */
+const SEEK_PAST_GUESS = 12;
 /** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
 /**
@@ -328,6 +332,9 @@ const FIRE_LIMIT = { windowS: 120, blocked: 20, kills: 2 };
 
 async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number, stopped: { here: boolean; near?: boolean }): Promise<Pos | undefined> {
   let heading: number | undefined;
+  /** find_fortress's estimate, and whether a leg came within GUESS_HERE of it (see SEEK_PAST_GUESS). */
+  let estimate: Pos | undefined;
+  let reached = false;
   // The first bearing: toward the spawner find_fortress placed, when it has (F1 12-29 followed the first of four bearings,
   // the yaws' order, to a spawner 70 blocks off and missed the fortress's near one).
   try {
@@ -344,6 +351,7 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number,
       return seen && horizontalDistance(seen, me) <= 40 ? seen : undefined;
     }
     if (guess && Date.now() - guess.at < 3_600_000 && horizontalDistance(guess, me) > 4 && horizontalDistance(guess, me) <= 160) {
+      estimate = guess;
       heading = Math.round((Math.atan2(-(guess.x + 0.5 - me.x), guess.z + 0.5 - me.z) * 180) / Math.PI);
       ctx.log(`find_fortress placed the nearest spawner at about ${guess.x} ${guess.z}: following the bearing toward it`);
     }
@@ -356,6 +364,17 @@ async function seekSpawner(rt: AgentRuntime, ctx: JobContext, minHealth: number,
     const me = await rt.body.self();
     const seen = await seenSpawner(rt, me);
     if (seen && horizontalDistance(seen, me) <= 40) return seen;
+    // Past the estimate by the bearings, which then lead to another spawner: Y1 (01-01 practice 16:45 and 16:51) came by
+    // find_fortress's 10 47, followed the bearings east 35 blocks on over broken ground, was shot down and fell to death.
+    if (estimate) {
+      const off = horizontalDistance(estimate, me);
+      if (off <= GUESS_HERE) reached = true;
+      else if (reached && off > SEEK_PAST_GUESS) {
+        ctx.log(`${Math.round(off)} blocks past find_fortress's estimate ${estimate.x} ${estimate.z} by the bearings: not on after another spawner`);
+        stopped.near = true;
+        return undefined;
+      }
+    }
     const { spawners } = await rt.body.spawnerBearings().catch(() => ({ spawners: [] as { yaw: number; vertical: string }[] }));
     if (!spawners.length) {
       if (leg === 0) ctx.log("no spawner in the rendered chunks");
@@ -1424,7 +1443,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     if (!guessed) rememberSpawner(rt, world, cage);
     else {
       try {
-        rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now() });
+        rt.kv.set(world, SPAWNER_KEY, { x: cage.x, y: cage.y, z: cage.z, at: Date.now(), guess: true });
       } catch {
         // no memory database
       }
