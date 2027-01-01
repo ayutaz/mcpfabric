@@ -119,6 +119,25 @@ test("cook_food with only raw iron and smokers carried makes a furnace for it", 
   }
 });
 
+test("cook_food after a dig throws the diorite, gravel and dirt before any cobblestone, and the smokers come back", async () => {
+  // SK1 (01-01 practice): 230 cobblestone thrown and the smokers left behind in a bag full of branch_mine's stone
+  const h = field();
+  try {
+    const { world, cook } = h;
+    world.give("minecraft:smoker", 2, 7).give("minecraft:mutton", 20, 5).give("minecraft:raw_iron", 1, 6);
+    for (let s = 8; s < 36; s++) world.give(s % 4 === 0 ? "minecraft:cobblestone" : s % 4 === 1 ? "minecraft:diorite" : s % 4 === 2 ? "minecraft:gravel" : "minecraft:andesite", s % 4 === 0 ? 64 : 20, s);
+    const stone = world.count("minecraft:cobblestone");
+    const out = await cook({ waitSeconds: 50 });
+    assert.match(out, /\[done\]/, out);
+    assert.equal(world.count("minecraft:iron_ingot"), 1, out);
+    assert.equal(world.count("minecraft:smoker"), 2, `the smokers came back: ${out}`);
+    assert.equal(world.count("minecraft:cobblestone"), stone - 8, `only the furnace's cobblestone went: ${out}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("cook_food with nothing raw says so", async () => {
   const h = field();
   try {

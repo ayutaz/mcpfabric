@@ -78,10 +78,14 @@ export function planLoads(raw: Record<string, number>, stations = MAX_STATIONS):
   return loads;
 }
 
-/** Odds and ends of a hunt that only fill the bag (thrown when a craft wants room; cobblestone is kept). */
-const HUNT_JUNK = /^minecraft:(leather|feather|egg|rabbit_hide|rabbit_foot|rotten_flesh|string|bone|stick|wheat_seeds|[a-z_]+_sapling|[a-z_]+_wool|dirt|oxeye_daisy|dandelion|poppy|short_grass)$/;
-/** Free slots wanted before crafting the stations and the planks (craft throws stacks of cobblestone to make room). */
-const ROOM = 4;
+/**
+ * Odds and ends of a hunt or a dig that only fill the bag (thrown when a craft wants room; cobblestone is kept). SK1
+ * (01-01 practice): after branch_mine for the spare shield's iron, the bag held diorite, dirt and gravel, and craft
+ * made room by throwing 230 cobblestone; the smokers then found no room to come back.
+ */
+const HUNT_JUNK = /^minecraft:(leather|feather|egg|rabbit_hide|rabbit_foot|rotten_flesh|string|bone|stick|wheat_seeds|[a-z_]+_sapling|[a-z_]+_wool|dirt|oxeye_daisy|dandelion|poppy|short_grass|diorite|andesite|granite|gravel|tuff|calcite|flint)$/;
+/** Free slots wanted before crafting the stations and the planks (craft throws stacks of cobblestone to make room), and for the stations coming back. */
+const ROOM = 6;
 
 const isLog = (id: string) => /_(log|stem)$/.test(id) || /^minecraft:(bamboo_block)$/.test(id);
 const isPlanks = (id: string) => /_planks$/.test(id);
