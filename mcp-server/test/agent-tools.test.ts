@@ -2135,6 +2135,8 @@ test("blaze_stand walls its tunnel through an open gap under the floor", async (
     for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
     // an open gap two blocks wide across the way under the floor (164 58 -155: 24 stops in the practice runs)
     for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    // a cave floor under the gap, not a drop to the lava sea (OPEN_DEEP)
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 53, z }, "minecraft:netherrack");
     world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
     world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
     for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
@@ -2163,6 +2165,8 @@ test("blaze_stand does not step on a tunnel floor the server refused over open s
     world.followY = true;
     for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
     for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    // a cave floor under the gap, not a drop to the lava sea (OPEN_DEEP)
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 53, z }, "minecraft:netherrack");
     for (let x = 5; x <= 6; x++) for (let y = 50; y <= 61; y++) world.refusedRemote.add(`${x},${y},0`);
     world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
     world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
@@ -6360,6 +6364,8 @@ test("blaze_stand steps sneaking on to a tunnel floor it laid over open space", 
     world.followY = true;
     for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
     for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    // a cave floor under the gap, not a drop to the lava sea (OPEN_DEEP)
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) world.set({ x, y: 53, z }, "minecraft:netherrack");
     world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
     world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
     for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
@@ -6395,6 +6401,35 @@ test("blaze_stand goes to where the blazes hover after two quiet pockets when it
     const log = rt.jobs.get(job.id)!.log.join("\n");
     assert.match(log, /no blaze came into reach in 2s in 2 pockets: to where the blazes hover at -1[01] 6\d -?[01], a stand beside it at its level \(3\/3\)/, log);
     assert.doesNotMatch(log, /moving the pocket closer \(3\/3\)/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand stops its tunnel at open space over a deep drop rather than walling a floor over it", async () => {
+  // R6, D1, D2 (01-01 practice): walled through the open 20 blocks over the lava sea and fell into it at y 31
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.followY = true;
+    for (let x = -3; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 63; y++) world.set({ x, y, z }, y >= 62 ? "minecraft:nether_bricks" : "minecraft:netherrack");
+    for (let x = 5; x <= 6; x++) for (let z = -3; z <= 3; z++) for (let y = 54; y <= 61; y++) world.blocks.delete(`${x},${y},${z}`);
+    world.set({ x: 14, y: 64, z: 0 }, "minecraft:spawner");
+    world.give("minecraft:netherrack", 64, 2).give("minecraft:iron_sword", 1, 0).give("minecraft:stone_pickaxe", 1, 3);
+    for (let i = 0; i < 3; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 13.5 + i, y: 67, z: 2.5, health: 200 });
+    let overGap = false;
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { healFirstSeconds: 0, maxSeconds: 2 }));
+    for (let i = 0; i < 600 && rt.jobs.get(job.id)!.state === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const p = world.player;
+      overGap ||= Math.floor(p.x) >= 5 && Math.floor(p.x) <= 6 && p.y < 62;
+    }
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /tunnel stopped at open space at 5 5\d 0 over a drop of more than 9 blocks/, log);
+    assert.doesNotMatch(log, /walling the tunnel through it/, log);
+    assert.ok(!overGap, `went into the open gap\n${log}`);
   } finally {
     await h.rt.jobs.cancel().catch(() => undefined);
     h.rt.close();

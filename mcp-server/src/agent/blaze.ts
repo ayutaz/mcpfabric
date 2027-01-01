@@ -148,6 +148,8 @@ const THIN_WAIT_S = 150;
 /** The time a hold needs left for the thinning out (THIN_AT off and back) where a tunnel stopped under a bridge. */
 const THIN_MIN_LEFT_S = 240;
 const THIN_LEFT = 4;
+/** Air under a tunnel's open cell (blocks, under its floor) that stops it rather than walling a floor over the drop. */
+const OPEN_DEEP = 8;
 /**
  * Nearer spots (blocks off the spawner, past the 32 within which its blazes never despawn) tried when THIN_AT has no
  * way: R4 (01-01 practice) found "no route toward 26 57 86" and walled in where it stood among them.
@@ -780,6 +782,11 @@ async function tunnelTo(rt: AgentRuntime, ctx: JobContext, to: Pos, opts: { stay
       // 215 57 -169 and stopped on its first step, at 214 57 -169).
       const roofed = floored && solidProbe(m.get(key({ ...next, y: level + 2 })));
       if (!dug && !roofed) {
+        // Not over a deep drop: R6, D1 and D2 (01-01 practice, 06:31-06:54) walled through the open west of the
+        // spawner at 10 60 43, 20 blocks over the lava sea, and all three fell into it at -27..-31 31.
+        const below = Array.from({ length: OPEN_DEEP }, (_, i) => ({ ...next, y: level - 2 - i }));
+        const depth = await probe(below);
+        if (below.every((c) => !solidProbe(depth.get(key(c))))) return stop(`at open space at ${fmtPos(next)} over a drop of more than ${OPEN_DEEP + 1} blocks`);
         // Wall a tunnel through it rather than walk on over the floor: the practice runs of 12-17/18 stopped at the
         // same open gaps under the fortress again and again (164 58 -155 24 times, 206 57 -154 14 times) and the
         // walk on from there met wither skeletons and magma cubes (D3 04:11, D4 03:22).
