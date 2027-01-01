@@ -33,6 +33,8 @@ export interface BlazeStandOptions {
   relocate?: boolean;
   /** Back in after thinning the blazes out where the tunnel to the stand stopped in the open under it: walk, no tunnel. */
   thinned?: boolean;
+  /** A spawner seen to go to after quiet pockets (DECK_AFTER): a stand beside it, at its level. */
+  toSpawner?: Pos;
   /** The feet of the stand left under fire: not picked again. */
   avoid?: Pos;
   /** When a hold counts as under fire (FIRE_LIMIT; shorter in tests). */
@@ -59,6 +61,17 @@ export function rememberSpawner(rt: AgentRuntime, world: string, at: Pos): void 
   } catch {
     // no memory database
   }
+}
+
+/** The spawner blocks seen in this world (not find_fortress's estimates), nearest to `near` first. */
+export function seenSpawners(rt: AgentRuntime, world: string, near: Pos): (Pos & { at: number })[] {
+  let out: (Pos & { at: number })[] = [];
+  try {
+    out = [...(rt.kv.get<(Pos & { at: number })[]>(world, SPAWNERS_KEY) ?? [])];
+  } catch {
+    // no memory database
+  }
+  return out.sort((a, b) => horizontalDistance(a, near) - horizontalDistance(b, near));
 }
 
 /** The spawners seen in this world, nearest to `near` first (the list, and the one found last). */
@@ -133,6 +146,20 @@ const THIN_WAIT_S = 150;
 /** The time a hold needs left for the thinning out (THIN_AT off and back) where a tunnel stopped under a bridge. */
 const THIN_MIN_LEFT_S = 240;
 const THIN_LEFT = 4;
+/**
+ * Nearer spots (blocks off the spawner, past the 32 within which its blazes never despawn) tried when THIN_AT has no
+ * way: R4 (01-01 practice) found "no route toward 26 57 86" and walled in where it stood among them.
+ */
+const THIN_FALLBACK = [44, 36];
+/**
+ * Quiet pockets (no blaze came into reach) after which the job goes to a stand beside a spawner seen, at its level,
+ * within DECK_R blocks. The rods of R3, R4 (01-01 practice) and E2 (12-31) all came from the stand beside 9 60 43 on
+ * its bridge; the pockets under it, or by blazes 20 m off, gave 1 rod in 20, 41 and 45 minutes.
+ */
+const DECK_AFTER = 2;
+const DECK_R = 64;
+/** Health from which one or two monsters (no wither skeleton) by a hurt player are fought, not walled in for. */
+const HEAL_FIGHT_AT = 12;
 /** Blazes within 16 blocks of the spawner that make the hunt hold a pocket where it stands. */
 const HORDE_BLAZES = 12;
 /**
@@ -865,12 +892,25 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
   const d = horizontalDistance(cage, me);
   // Right by (or under) the cage the line out has no direction: along x then.
   const [ux, uz] = d >= 2 ? [(me.x - cage.x) / d, (me.z - cage.z) / d] : [1, 0];
-  const at = { x: Math.floor(cage.x + ux * THIN_AT), y: cage.y, z: Math.floor(cage.z + uz * THIN_AT) };
-  try {
-    await travel(rt, ctx, at, { reach: 4, minHealth, awayFrom: cage });
-  } catch (err) {
-    if (!(err instanceof JobFailure)) throw err;
-    ctx.log(`could not stop ${THIN_AT} blocks off the spawner: ${err.message.slice(0, 100)}`);
+  // Nearer on the same line, then aside, when that has no way (THIN_FALLBACK).
+  const spots: [number, number, number][] = [[ux, uz, THIN_AT], ...THIN_FALLBACK.map((r): [number, number, number] => [ux, uz, r]), [-uz, ux, THIN_FALLBACK[0]!], [uz, -ux, THIN_FALLBACK[0]!]];
+  let went = false;
+  for (const [vx, vz, r] of spots) {
+    const at = { x: Math.floor(cage.x + vx * r), y: cage.y, z: Math.floor(cage.z + vz * r) };
+    try {
+      await travel(rt, ctx, at, { reach: 4, minHealth, awayFrom: cage });
+      if (r !== THIN_AT || vx !== ux || vz !== uz) ctx.log(`off ${r} blocks at ${fmtPos(at)} instead`);
+      went = true;
+      break;
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      ctx.log(`could not stop ${r} blocks off the spawner: ${err.message.slice(0, 100)}`);
+      // stopped for safety or by blaze fire: no more walks about under it
+      if (err.message.startsWith("stopped")) break;
+    }
+  }
+  if (!went) {
+    ctx.log("no way off the spawner for its blazes to thin out: on in without it");
     return false;
   }
   // Under the floor there, not in the open: blazes roam that far along the fortress, and four players died where they
@@ -977,7 +1017,16 @@ async function healFirst(rt: AgentRuntime, ctx: JobContext, seconds: number): Pr
   // Not in the open beside something that hits: 24 of 171 such waits in the drills of 12-17/18 ended dead within 90 s,
   // D3 (12-18 09:49) at health 13 with a skeleton on it and a wither skeleton 2 m off.
   const near = async () => (await rt.body.entities(HEAL_CLEAR, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => !/blaze$/.test(m.type));
-  const close = await near();
+  let close = await near();
+  // One or two of them, no wither skeleton, health to spare: fought, not a pocket right here that holds the job.
+  // R4 (01-01 practice 23:31) walled in at health 15 for a skeleton 4.6 m off, held it 10 minutes and killed nothing.
+  if (close.length && close.length <= 2 && me.health >= HEAL_FIGHT_AT && !close.some((m) => GUARD_MOB.test(m.type))) {
+    ctx.log(`health ${me.health.toFixed(0)} with ${close.map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`).join(", ")}: fighting ${close.length === 1 ? "it" : "them"} first, not a pocket right here`);
+    ctx.log(await fight(rt, ctx, { types: [...new Set(close.map((m) => m.type))], radius: HEAL_CLEAR + 2, maxSeconds: 30, minHealth: Math.max(6, HEAL_FIGHT_AT - 6) }));
+    me = await rt.body.self();
+    if (me.health >= START_HEALTH) return false;
+    close = await near();
+  }
   if (close.length) {
     ctx.log(`health ${me.health.toFixed(0)} with ${close.map((m) => `${shortId(m.type)} ${m.distance.toFixed(1)}m`).join(", ")}: no waiting in the open, a pocket right here`);
     return true;
@@ -1151,6 +1200,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   const blocks = [...inv.hotbar, ...inv.main].filter((s) => WALL_BLOCK.test(s.id)).sort((a, b) => b.count - a.count);
   const have = blocks.reduce((n, s) => n + s.count, 0);
   let cage: Pos | undefined = !sealFirst && cages[0] && horizontalDistance(cages[0], self) <= 40 ? cages[0] : undefined;
+  // After the quiet pockets (DECK_AFTER): the spawner seen, a stand beside it at its level, walked to (no tunnel).
+  if (opts.toSpawner && !sealFirst) {
+    cage = { x: opts.toSpawner.x, y: opts.toSpawner.y, z: opts.toSpawner.z };
+    if (horizontalDistance(cage, self) > 14) {
+      ctx.progress(`to the spawner at ${fmtPos(cage)}`);
+      try {
+        await travel(rt, ctx, cage, { reach: 12, minHealth });
+      } catch (err) {
+        if (!(err instanceof JobFailure) || (err.message.startsWith("stopped") && !STOP_HERE.test(err.message))) throw err;
+        ctx.log(`could not get near it: ${err.message.slice(0, 120)}`);
+      }
+    }
+  }
   /** Stopped on the way by blaze fire or a crowd of blazes: no more walking, the pocket goes where the player is. */
   const stopped: { here: boolean; near?: boolean } = { here: sealFirst };
   const world = await rt.world().catch(() => "");
@@ -2073,10 +2135,29 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const got = (await rods(rt)) - before;
     return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the ${pocket || aside ? "pocket" : "stand"} at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   }
+  /** The nearest spawner seen, within DECK_R (see DECK_AFTER). */
+  const deckSpawner = async (): Promise<Pos | undefined> => {
+    const me = await rt.body.self();
+    return seenSpawners(rt, world, me).find((s) => horizontalDistance(s, me) <= DECK_R);
+  };
   let gaveUp = "";
   if (trial && quiet && left > 30 && round >= POCKET_ROUNDS && !(enough && (await enough()))) {
     ctx.log(`no blaze came into reach in ${spend}s in the last pocket either (${round}/${POCKET_ROUNDS}): ending here, not waiting out the other ${Math.round(left)}s`);
     gaveUp = `; no blaze came into reach in ${POCKET_ROUNDS} pockets, so the job ended ${Math.round(left)}s early: a stand by the spawner itself is next (blaze_stand again)`;
+  } else if (trial && quiet && left > 30 && round >= DECK_AFTER && !opts.toSpawner && !(enough && (await enough())) && (await deckSpawner())) {
+    const deck = (await deckSpawner())!;
+    ctx.log(`no blaze came into reach in ${spend}s in ${round} pockets: to the spawner seen at ${fmtPos(deck)}, a stand beside it at its level (${round + 1}/${POCKET_ROUNDS})`);
+    const crowd = (await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - (deck.x + 0.5), m.z - (deck.z + 0.5)) <= 24).length;
+    if (crowd > THIN_LEFT && left >= THIN_MIN_LEFT_S) {
+      ctx.log(`${crowd} blazes about it: off ${THIN_AT} blocks for them to thin out first`);
+      await thinOut(rt, ctx, deck, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+    }
+    const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, total - (Date.now() - started) / 1000), round: round + 1, toSpawner: deck, thinned: true, relocate: false, avoid: undefined }).catch((err) => {
+      if (!(err instanceof JobFailure)) throw err;
+      return `no stand beside it (${err.message.slice(0, 160)})`;
+    });
+    const got = (await rods(rt)) - before;
+    return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the pocket at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   } else if (trial && quiet && left > 30 && !(enough && (await enough()))) {
     ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: ${aside ? "on toward the stand again" : "moving the pocket closer"} (${round + 1}/${POCKET_ROUNDS})`);
     if (last === held) return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });

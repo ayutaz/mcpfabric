@@ -6301,3 +6301,52 @@ test("blaze_stand ends the job when its last pocket is quiet too, not waiting ou
     h.rt.close();
   }
 });
+
+test("blaze_stand goes to a stand beside a spawner seen, at its level, after two quiet pockets", async () => {
+  // R3, R4 (01-01 practice) and E2: the rods came only from the stand beside 9 60 43 on its bridge
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.lineOfSight = true;
+    for (let x = -24; x <= 26; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.set({ x: 20, y: 64, z: 0 }, "minecraft:spawner");
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) world.set({ x: 20 + dx!, y: 64 + dy!, z: dz! }, "minecraft:nether_bricks");
+    rt.kv.set(await rt.world(), "blaze_spawners", [{ x: 20, y: 64, z: 0, at: Date.now() }]);
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    // a wither skeleton by the blaze: no walk up to it, a pocket where I stand
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -10.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: -13.5, y: 64, z: 0.5, health: 20 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 120, pocketWaitSeconds: 2, round: 2 }));
+    for (let i = 0; i < 800 && rt.jobs.get(job.id)!.state === "running" && !rt.jobs.get(job.id)!.log.some((l) => /facing it/.test(l)); i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /no blaze came into reach in 2s in 2 pockets: to the spawner seen at 20 64 0, a stand beside it at its level \(3\/3\)/, log);
+    assert.match(log, /spawner at 20 64 0; stand at \d+ 64 -?\d+ facing it/, log);
+    assert.doesNotMatch(log, /moving the pocket closer \(3\/3\)/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand fights off a skeleton by a hurt player before the wait to heal, not a pocket right there", async () => {
+  // R4 (01-01 practice 23:31): walled in at health 15 for a skeleton 4.6 m off, 10 minutes, 0 killed
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.player.health = 14;
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "s1", type: "minecraft:skeleton", x: 3.5, y: 64, z: 0.5, health: 1 });
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 3, healFirstSeconds: 1 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const log = rt.jobs.get(job.id)!.log.join("\n");
+    assert.match(log, /health 14 with skeleton 3\.\dm: fighting it first, not a pocket right here/, log);
+    assert.doesNotMatch(log, /no waiting in the open, a pocket right here/, log);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
