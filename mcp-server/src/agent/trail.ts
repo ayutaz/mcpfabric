@@ -140,6 +140,12 @@ export function trailRoute(points: TrailPoint[], from: Pos, to: Pos): Pos[] | un
 
 /** The player strays off the route once it is farther than this from every spot still ahead. */
 const OFF_TRAIL = 16;
+/**
+ * Off the route by up to this much, travel walks back onto it (a few times) rather than leaving it for good: E3 and
+ * SPE1 (2027-01-01) left it 60 s into a 300-block walk back to the portal, at 143 76 -185, some 30 blocks from it, and
+ * walked straight on through the ridges: 2 minutes for 6 blocks in E3, "no route" in SPE1.
+ */
+export const REJOIN_TRAIL = 40;
 /** Each leg along the route goes this far along it (and no farther from the player in a straight line). */
 const LEG = 24;
 
@@ -154,10 +160,10 @@ export function routeLength(route: Pos[]): number {
  * The next leg along `route` for the player at `self`, from spot `from` on: `at` is the spot it is nearest, `pos` the
  * spot to walk to (none once at the last spot). Undefined when the player is off the route.
  */
-export function trailLeg(route: Pos[], self: Pos, from: number): { at: number; pos?: Pos } | undefined {
+export function trailLeg(route: Pos[], self: Pos, from: number, off = OFF_TRAIL): { at: number; pos?: Pos } | undefined {
   let at = -1;
   for (let i = Math.max(0, from); i < route.length; i++) if (at < 0 || d3(route[i]!, self) < d3(route[at]!, self)) at = i;
-  if (at < 0 || d3(route[at]!, self) > OFF_TRAIL) return undefined;
+  if (at < 0 || d3(route[at]!, self) > off) return undefined;
   if (at === route.length - 1) return { at };
   let k = at + 1;
   let along = d3(route[at]!, route[k]!);

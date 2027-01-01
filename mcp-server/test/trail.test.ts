@@ -54,6 +54,36 @@ test("trailLeg walks some 24 blocks along the route at a time and says when the 
   assert.deepEqual(trailLeg(route, { x: 30, y: 65, z: 1 }, 0), { at: 7, pos: { x: 52, y: 65, z: 0 } });
   assert.deepEqual(trailLeg(route, { x: 80, y: 65, z: 0 }, 7), { at: 20 });
   assert.equal(trailLeg(route, { x: 40, y: 65, z: 30 }, 0), undefined);
+  // within REJOIN_TRAIL: the way back onto it
+  assert.deepEqual(trailLeg(route, { x: 40, y: 65, z: 30 }, 0, 40), { at: 10, pos: { x: 44, y: 65, z: 0 } });
+});
+
+test("travel_to along the way walked before goes on to spots further along when the next one has no path", async () => {
+  // E3 and SPE1 (2027-01-01): a spot on the way back with no path to it sent the walk straight off it, into the ridges.
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  world.followY = true;
+  world.player.dimension = NETHER;
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  try {
+    const out = wayOut();
+    await rt.world();
+    for (const p of out) {
+      Object.assign(world.player, p);
+      await rt.body.self();
+    }
+    Object.assign(world.player, { x: 120.5, y: 105, z: 80.5 });
+    const blocked = (t: { x: number; y: number; z: number }) => t.z < 2 && t.x >= 96 && t.x <= 112;
+    world.noPath = (_p, t) => blocked(t) || !out.some((q) => Math.hypot(q.x - t.x, q.z - t.z) <= 3 && Math.abs(q.y - t.y) <= 1);
+    const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 0, y: 65, z: 0 }, { reach: 3 }));
+    for (let i = 0; i < 200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    const j = rt.jobs.get(job.id)!;
+    assert.match(String(j.result), /arrived near 0 65 0/, `${j.result} | ${j.log.join(" | ")}`);
+    assert.match(j.log.join(" | "), /no path to the way walked before at (9[6-9]|10[0-9]|11[0-2]) 65 0/);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
 });
 
 test("travel_to in the Nether goes back the way the player walked, where the straight way has no path", async () => {

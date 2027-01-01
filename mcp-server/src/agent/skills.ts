@@ -40,7 +40,7 @@ import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
 import { collectRecipes, formatPlan, plan, type PlanStep } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { routeLength, trailLeg, trailRoute } from "./trail.js";
+import { REJOIN_TRAIL, routeLength, trailLeg, trailRoute } from "./trail.js";
 import { chunkOf, isWaterBiome } from "./worldmap.js";
 
 /** Eye height of a standing player and vanilla survival block reach. */
@@ -447,6 +447,8 @@ export interface TravelOptions extends NavMoves {
 
 /** Blocks the way left must shrink by to count as getting on (TravelOptions.stallSeconds). */
 const TRAVEL_STALL_GAIN = 6;
+/** How many times one travel walks back onto the way walked before after straying off it. */
+const TRAIL_REJOINS = 3;
 
 /** The walker's move flags, all on unless the caller turned one off. */
 function navMoves(opts: NavMoves): Required<NavMoves> {
@@ -1527,6 +1529,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let route = /the_nether$/.test(first.dimension) && horizontalDistance(first, target) > TRAIL_FROM ? trailRoute(rt.trail.points(world), first, target) : undefined;
   let routeAt = 0;
   let routeFails = 0;
+  let rejoins = 0;
   let stall = { best: Infinity, at: Date.now() };
   if (route) ctx.log(`along the way walked before: ${route.length} spots, about ${fmtDistance(routeLength(route))}`);
   for (let i = 0; i < 300; i++) {
@@ -1554,12 +1557,25 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     }
 
     let started: Waypoint | undefined;
-    const leg = route ? trailLeg(route, self, routeAt) : undefined;
+    let leg = route ? trailLeg(route, self, routeAt) : undefined;
+    // Strayed off it (a leg that went round, a straight leg after no path along it): back onto it, a few times.
+    if (route && !leg && rejoins < TRAIL_REJOINS) {
+      leg = trailLeg(route, self, routeAt, REJOIN_TRAIL);
+      if (leg?.pos) {
+        rejoins++;
+        ctx.log(`off the way walked before at ${fmtPos(self)}: back onto it at ${fmtPos(leg.pos)}`);
+      }
+    }
     if (route && !leg) ctx.log(`off the way walked before at ${fmtPos(self)}: going on straight`);
     if (!leg?.pos) route = undefined;
     else routeAt = leg.at;
-    const onTrail: Waypoint | undefined = leg?.pos ? { pos: { x: Math.floor(leg.pos.x), y: leg.pos.y, z: Math.floor(leg.pos.z) }, reach: 2 } : undefined;
-    const candidates = [...(onTrail ? [onTrail] : []), ...waypoints(rt, world, self, target, reach)];
+    const spotOf = (p: Pos): Waypoint => ({ pos: { x: Math.floor(p.x), y: p.y, z: Math.floor(p.z) }, reach: 2 });
+    const onTrail: Waypoint | undefined = leg?.pos ? spotOf(leg.pos) : undefined;
+    // With no path to that spot (a drop or a climb the walker will not take), spots further along before a straight leg.
+    const k = leg?.pos && route ? route.indexOf(leg.pos) : -1;
+    const further = k >= 0 && route ? [k + 3, k + 6].filter((i) => i < route!.length && horizontalDistance(route![i]!, self) <= 40).map((i) => spotOf(route![i]!)) : [];
+    const trailSpots = [...(onTrail ? [onTrail] : []), ...further];
+    const candidates = [...trailSpots, ...waypoints(rt, world, self, target, reach)];
     for (const wp of candidates) {
       try {
         // Digging through a segment takes longer than walking it.
@@ -1568,6 +1584,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
         break;
       } catch (err) {
         if (!isNotFound(err)) throw err;
+        if (trailSpots.includes(wp)) ctx.log(`no path to the way walked before at ${fmtPos(wp.pos)} from ${fmtPos(self)}`);
       }
     }
     // No next leg from mid-stride: walk the one under way to its end, and plan again from there.
@@ -1681,7 +1698,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     } else {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
-      if (route && started === onTrail && ++routeFails >= 2) {
+      if (route && trailSpots.includes(started) && ++routeFails >= 2) {
         ctx.log("the way walked before is blocked: going on straight");
         route = undefined;
       }
