@@ -16,7 +16,7 @@
  * goes on with the arm it was on.
  */
 import { pillarBlocksAtHand, rememberSpawner, SPAWNER_KEY } from "./blaze.js";
-import type { NearbyEntity } from "./body.js";
+import type { BlockProbe, NearbyEntity } from "./body.js";
 import { fmtPos, horizontalDistance, shortId, type Pos } from "./format.js";
 import { JobCancelled, JobFailure, type JobContext } from "./jobs.js";
 import { digTunnel } from "./mine.js";
@@ -396,6 +396,14 @@ const DROP_FLOOR = /(\d+) blocks down to ([a-z_]+) at (-?\d+) (-?\d+) (-?\d+)/;
 const FLOOR_BAD = /lava|fire|magma/;
 /** How far off a drop's floor may be for a search boxed in on a ledge to go down to it. */
 const FLOOR_NEAR = 16;
+/**
+ * A drop no walk goes down (the walker steps down 3 at most) is stepped off into, when it is this deep at most and the
+ * player this healthy at least: fall damage is the depth less 3, so 5 at most. PA5 (2027-01-01): a search from the
+ * portal went down into hollows ringed by drops of 5 to 7 blocks twice, "no way down" and "no route" every way,
+ * and the walk back to the portal found none either.
+ */
+const JUMP_MAX = 8;
+const JUMP_HEALTH = 16;
 /** The times a forest search gives up with no way on before the next run goes back to the portal first. */
 const NO_WAY_ON_BACK = 2;
 /**
@@ -595,11 +603,87 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
    * a ledge by the portal with drops of 7 blocks to netherrack on every side: every step at its height failed, dig_up
    * found open air above, and the search gave up three times in four minutes; a walk down to the floor then went on.
    */
-  const floors: Pos[] = [];
+  const floors: (Pos & { top?: number })[] = [];
   const floorsTried = new Set<string>();
   let diagTurn = 0;
   const edgeSkips = { leg: -1, n: 0 };
   /** Off the edge of a drop just found: two blocks straight back from it, walking only (no dig, no pillar). */
+  /**
+   * Steps off the edge into a drop onto `floor` (feet height), from the ledge at `top`: only onto a solid floor with no
+   * lava round it, down a column of air, JUMP_MAX deep at most and at health JUMP_HEALTH or more. True once down.
+   */
+  const jumpDown = async (floor: Pos, top: number): Promise<boolean> => {
+    const me = await rt.body.self();
+    const depth = top - floor.y;
+    if (depth > JUMP_MAX || depth < 1 || me.health < JUMP_HEALTH) return false;
+    const cells: Pos[] = [];
+    for (let y = floor.y - 1; y <= top + 1; y++) cells.push({ x: floor.x, y, z: floor.z });
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (dx || dz) cells.push({ x: floor.x + dx, y: floor.y - 1, z: floor.z + dz }, { x: floor.x + dx, y: floor.y, z: floor.z + dz });
+    const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ x: floor.x + dx!, y: top, z: floor.z + dz! }));
+    for (const c of sides) cells.push({ ...c, y: top - 1 }, c, { ...c, y: top + 1 });
+    const probes = await rt.body.blocks(cells).catch(() => [] as BlockProbe[]);
+    const at = new Map(probes.map((b) => [`${b.x},${b.y},${b.z}`, b]));
+    const get = (p: Pos) => at.get(`${p.x},${p.y},${p.z}`);
+    const solid = (p: Pos) => !!get(p)?.loaded && !get(p)!.air && (get(p)!.height ?? 1) > 0 && !FLOOR_BAD.test(get(p)!.id ?? "");
+    const clear = (p: Pos) => !!get(p)?.loaded && (get(p)!.air || (get(p)!.height ?? 1) === 0) && !FLOOR_BAD.test(get(p)!.id ?? "");
+    if (!solid({ x: floor.x, y: floor.y - 1, z: floor.z })) return false;
+    for (let y = floor.y; y <= top + 1; y++) if (!clear({ x: floor.x, y, z: floor.z })) return false;
+    if (probes.some((b) => FLOOR_BAD.test(b.id ?? ""))) return false;
+    const side = sides
+      .filter((c) => solid({ ...c, y: top - 1 }) && clear(c) && clear({ ...c, y: top + 1 }))
+      .sort((a, b) => horizontalDistance(a, me) - horizontalDistance(b, me))[0];
+    if (!side) return false;
+    const stand = { x: side.x + 0.5, y: side.y, z: side.z + 0.5 };
+    if (horizontalDistance(stand, me) > 1.5 || Math.abs(me.y - top) > 0.6) {
+      const box = timeBoxed(ctx, STEP_MS);
+      try {
+        await travel(rt, box.sub, stand, { reach: 1.2, minHealth });
+      } catch (err) {
+        if (!(err instanceof JobCancelled && box.timedOut()) && (!(err instanceof JobFailure) || err.message.startsWith("stopped"))) throw err;
+        await rt.body.navStop().catch(() => undefined);
+        return false;
+      } finally {
+        box.done();
+      }
+    }
+    // The last steps onto the cell beside the edge, sneaking (no step over it yet).
+    for (let i = 0; i < 8; i++) {
+      const s = await rt.body.self();
+      const d = horizontalDistance(stand, s);
+      if (d <= 0.2) break;
+      await rt.body.lookAt({ x: stand.x, y: s.y + 1.62, z: stand.z }).catch(() => undefined);
+      try {
+        await rt.body.setMovement({ forward: true, sneak: true });
+        await ctx.sleep(Math.min(400, Math.max(60, d * 600)));
+      } finally {
+        await rt.body.stopMovement().catch(() => undefined);
+      }
+    }
+    const before = await rt.body.self();
+    if (horizontalDistance(stand, before) > 0.6 || Math.abs(before.y - top) > 0.6) return false;
+    const mid = { x: floor.x + 0.5, y: top + 1.62, z: floor.z + 0.5 };
+    await rt.body.lookAt(mid).catch(() => undefined);
+    try {
+      for (let i = 0; i < 12; i++) {
+        await rt.body.setMovement({ forward: true });
+        await ctx.sleep(150);
+        if ((await rt.body.self()).y < top - 0.5) break;
+      }
+    } finally {
+      await rt.body.stopMovement().catch(() => undefined);
+    }
+    let after = await rt.body.self();
+    for (let i = 0; i < 15 && after.y > floor.y + 0.5; i++) {
+      await ctx.sleep(200);
+      after = await rt.body.self();
+    }
+    const down = Math.abs(after.y - floor.y) <= 1.2;
+    ctx.log(down
+      ? `stepped off the edge into the drop at ${fmtPos({ x: floor.x, y: top, z: floor.z })}, ${depth} blocks down to ${fmtPos(floor)} (health ${before.health.toFixed(0)} → ${after.health.toFixed(0)}), and on from there`
+      : `stepping off into the drop at ${fmtPos({ x: floor.x, y: top, z: floor.z })} did not take the player down (now at ${fmtPos(feetOf(after))})`);
+    return down;
+  };
+
   const offTheEdge = async (edge: Pos): Promise<void> => {
     const here = await rt.body.self();
     const k = awaySide(here, { x: edge.x + 0.5, y: edge.y, z: edge.z + 0.5 });
@@ -731,7 +815,7 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         const edge = { x: Number(drop[1]), y: Number(drop[2]), z: Number(drop[3]) };
         edges.push(edge);
         const fl = DROP_FLOOR.exec(err.message);
-        if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= CLIMB_BELOW) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]) });
+        if (fl && !FLOOR_BAD.test(fl[2]!) && Number(fl[4]) + 1 >= CLIMB_BELOW) floors.push({ x: Number(fl[3]), y: Number(fl[4]) + 1, z: Number(fl[5]), top: edge.y + 1 });
         await offTheEdge(edge);
       }
       return n > 0;
@@ -1213,6 +1297,8 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
             } finally {
               box.done();
             }
+            // No walk down: step off the edge into it when it is shallow enough and the floor safe.
+            if (floor.top !== undefined && horizontalDistance(await rt.body.self(), floor) > 2) await jumpDown(floor, floor.top);
             st.heading = undefined;
             continue;
           }

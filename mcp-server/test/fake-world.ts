@@ -532,6 +532,14 @@ export class FakeWorld implements Bridge {
             p.x += (dx / d) * step;
             p.z += (dz / d) * step;
           }
+          // Off an edge (the map followed in height): down to the first solid block below.
+          if (this.followY) {
+            const fx = Math.floor(p.x);
+            const fz = Math.floor(p.z);
+            let y = Math.floor(p.y);
+            while (y > -64 && !this.blockAt({ x: fx, y: y - 1, z: fz } as P)) y--;
+            if (y > -64) p.y = y;
+          }
           // Like vanilla: an item within about a block is picked up.
           for (const dr of [...this.drops]) {
             if (Math.hypot(dr.x - p.x, dr.z - p.z) <= 1 && (!this.itemsFall || Math.abs(dr.y - p.y) <= 1.5) && this.canAdd(dr.id)) {
