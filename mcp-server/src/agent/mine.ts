@@ -1207,9 +1207,12 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
   let dug = 0;
   let moves = 0;
   let pick = "";
+  /** Milliseconds spent breaking (look, click, until the block goes) and falling into the cell, for the summary. */
+  const spent = { brk: 0, fall: 0 };
   const tried = new Set<string>();
   const summary = (why: string, at: Pos) => {
-    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block` : "";
+    const per = (ms: number) => `${(ms / dug / 1000).toFixed(1)} s`;
+    const pace = dug > 0 ? `, ${((Date.now() - t0) / dug / 1000).toFixed(1)} s a block (break ${per(spent.brk)}, fall ${per(spent.fall)})` : "";
     return `${why}: a shaft of ${dug} block${dug === 1 ? "" : "s"} from y ${start.y} to y ${at.y}${moves ? ` (moved over ${moves} time${moves === 1 ? "" : "s"})` : ""}${pick ? ` with the ${shortId(pick)}` : ""}${pace}`;
   };
   const holdBest = async (at: Pos): Promise<void> => {
@@ -1231,12 +1234,14 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       if (!b?.loaded) return `${fmtPos(cell)} is not loaded`;
       if (b.air || (b.height ?? 1) === 0) return "";
       if (HAZARD.test(b.id ?? "") || /bedrock|barrier/.test(b.id ?? "")) return `${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
+      const tb = Date.now();
       await rt.body.lookAt(centerOf(cell));
       await rt.body.breakBlock(cell, { allowDrop: drop });
       const ok = await waitFor(ctx, async () => {
         const [n] = await rt.body.blocks([cell]);
         return !!n && (n.air === true || n.id !== b.id);
       }, 6000, 50);
+      spent.brk += Date.now() - tb;
       if (!ok) {
         await rt.body.stopBreaking().catch(() => undefined);
         return `could not break the ${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
@@ -1370,7 +1375,9 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       edgeSaid = true;
       ctx.log(`standing over the edge of ${edge.map((c) => `${c.x} ${c.z}`).join(", ")} too: breaking ${edge.length === 1 ? "that block" : "those blocks"} as well`);
     }
+    const tf = Date.now();
     const fell = await waitFor(ctx, async () => (await rt.body.self()).y < feet.y - 0.5, 3000, 50);
+    spent.fall += Date.now() - tf;
     if (!fell) {
       if (++failed >= 3) throw new JobFailure(summary(`did not go down from ${fmtPos(feet)}`, feet));
       continue;
