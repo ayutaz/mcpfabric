@@ -89,3 +89,23 @@ test("travel_to in the Nether goes back the way the player walked, where the str
   const straight = await run(false);
   assert.doesNotMatch(straight.result, /arrived/, "with no trail the walk finds no way");
 });
+
+test("travel with stallSeconds gives up on a walk that gets no nearer, as a hunt's search leg does", async () => {
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes();
+  // Every leg "arrives" without the player moving: a walker going back and forth by a shore.
+  world.navFail = () => "reached";
+  const rt = new AgentRuntime(world, { dbPath: ":memory:" });
+  try {
+    const t0 = Date.now();
+    const job = rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: 190, y: 64, z: 0 }, { reach: 12, stallSeconds: 1 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 25));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "failed", String(j.result));
+    assert.match(String(j.result), /got no nearer to 190 64 0 than/);
+    assert.ok(Date.now() - t0 < 8000);
+  } finally {
+    await rt.jobs.cancel().catch(() => undefined);
+    rt.close();
+  }
+});

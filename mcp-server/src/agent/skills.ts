@@ -412,7 +412,16 @@ export interface TravelOptions extends NavMoves {
    * keep out of it themselves between their walks (bed_bomb).
    */
   breathStop?: boolean;
+  /**
+   * Give up (JobFailure) when the way left has not shrunk by TRAVEL_STALL_GAIN blocks in this many seconds. Off unless
+   * set: a hunt's search legs set it (a3-speed@SPH1, 2027-01-01: a 192-block leg walked back and forth by a shore at
+   * 84 to 86 blocks from its end for seven minutes, until the model cancelled the hunt).
+   */
+  stallSeconds?: number;
 }
+
+/** Blocks the way left must shrink by to count as getting on (TravelOptions.stallSeconds). */
+const TRAVEL_STALL_GAIN = 6;
 
 /** The walker's move flags, all on unless the caller turned one off. */
 function navMoves(opts: NavMoves): Required<NavMoves> {
@@ -1483,6 +1492,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let route = /the_nether$/.test(first.dimension) && horizontalDistance(first, target) > TRAIL_FROM ? trailRoute(rt.trail.points(world), first, target) : undefined;
   let routeAt = 0;
   let routeFails = 0;
+  let stall = { best: Infinity, at: Date.now() };
   if (route) ctx.log(`along the way walked before: ${route.length} spots, about ${fmtDistance(routeLength(route))}`);
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
@@ -1499,6 +1509,13 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     if (left <= reach + 0.75) {
       if (rolling) await rt.body.navStop();
       return `arrived near ${fmtPos(target)} after ${segments} segment${segments === 1 ? "" : "s"}`;
+    }
+    if (opts.stallSeconds) {
+      if (left < stall.best - TRAVEL_STALL_GAIN) stall = { best: left, at: Date.now() };
+      else if (Date.now() - stall.at > opts.stallSeconds * 1000) {
+        if (rolling) await rt.body.navStop();
+        throw new JobFailure(`got no nearer to ${fmtPos(target)} than ${fmtDistance(stall.best)} in ${opts.stallSeconds} s (now at ${fmtPos(self)}, ${fmtDistance(left)} off)`);
+      }
     }
 
     let started: Waypoint | undefined;
@@ -3324,6 +3341,8 @@ const RAIDER = /^minecraft:(pillager|vindicator|evoker|ravager|illusioner)$/;
 const SEEK_KEY = "fight.seekHeading";
 /** Each search leg turns this far (degrees) from the last: a square spiral about where the hunt began. */
 const SPIRAL_TURN = 90;
+/** A search leg that gets no nearer its end for this long ends there, and the next turns (TravelOptions.stallSeconds). */
+const SEEK_STALL_S = 90;
 /** Biomes where herds graze in the open, and ground with none (by the chunk map's biome). */
 const GRASSLAND = /(^|:)(plains|sunflower_plains|meadow|savanna|savanna_plateau|flower_forest|cherry_grove)$/;
 const BARREN = /(^|:)(desert|badlands|eroded_badlands|wooded_badlands|beach|snowy_beach|stony_shore|stony_peaks|jagged_peaks|frozen_peaks|ice_spikes|mangrove_swamp|dripstone_caves)$/;
@@ -4247,7 +4266,7 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
           try {
             // On land only: R2 (12-18 08:13 and 09:23) swam on such legs by the coast, bare-handed, and drowned
             // killed it from full health; a leg that needs a swim ends there and the next turns.
-            await travel(rt, ctx, to, { reach: 12, allowSwim: false, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
+            await travel(rt, ctx, to, { reach: 12, allowSwim: false, stallSeconds: SEEK_STALL_S, ...(opts.minHealth !== undefined ? { minHealth: opts.minHealth } : {}) });
           } catch (err) {
             if (!(err instanceof JobFailure) || err.message.startsWith("stopped for safety")) throw err;
             ctx.log(`leg ${legs} toward ${fmtPos(to)}: ${err.message.slice(0, 120)}`);
