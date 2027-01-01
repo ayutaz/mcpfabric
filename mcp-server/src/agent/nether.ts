@@ -1304,7 +1304,10 @@ export async function netherSearch(rt: AgentRuntime, ctx: JobContext, opts: Neth
         h = headingOf(from, to);
         why = `away from the blazes round ${fmtPos(crowd)}`;
       } else {
-        const toward = bad ? (outside ?? portalNear(from)) : undefined;
+        // Out of a bad biome toward where the walk last stood outside one, not to the portal in memory: from the fortress
+        // in a soul sand valley that sent PA8, PA9 and E3 (2027-01-01) west past the portal into the basalt deltas and
+        // ledges for 20 minutes, while the forests were north and north-east (no memory, PA3 and PA4: 28 and 33 min).
+        const toward = bad ? outside : undefined;
         const pick = chooseHeading({ here: from, origin: st.origin, heading: st.heading, trail: st.trail, bad: st.bad, blocked: st.blocked, blazes: blazeSpots(), edges, maxDistance, toward });
         h = pick.h;
         why = bad ? `out of the ${bad.biome}${toward ? `, back toward ${fmtPos(toward)}` : ""}` : "away from where it has looked";

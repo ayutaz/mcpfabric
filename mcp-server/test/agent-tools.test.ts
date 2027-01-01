@@ -2172,6 +2172,36 @@ test("find_warped_forest walks to a forest seen far off in steps at its height, 
   }
 });
 
+test("find_warped_forest started in a soul sand valley does not head back to the player's portal to get out of it", async () => {
+  // PA8, PA9, E3 (2027-01-01): from the fortress in a soul sand valley the search went "back toward -3 65 11" (the
+  // portal in memory, west) into the basalt deltas and ledges past it, 20 minutes, while the forests were north and
+  // north-east; PA3 and PA4 with no portal in memory found theirs in 28 and 33 minutes.
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    world.give("minecraft:diamond_pickaxe", 1, 0);
+    const w = await rt.world();
+    rt.memory.add(w, { kind: "place", title: "nether portal", fingerprint: "portal:minecraft:nether_portal", pos: { x: -40, y: 64, z: 0, dim: "minecraft:the_nether" } });
+    for (let cx = -1; cx <= 1; cx++) for (let cz = -1; cz <= 1; cz++) world.biomes.set(`${cx},${cz}`, "minecraft:soul_sand_valley");
+    let west = 0;
+    const watch = setInterval(() => {
+      west = Math.min(west, world.player.x);
+    }, 20);
+    const seen: string[] = [];
+    const job = rt.jobs.start("find_warped_forest", "test", (ctx) => netherSearch(rt, Object.create(ctx, { log: { value: (m: string) => (seen.push(m), ctx.log(m)) } }) as typeof ctx, { target: "warped_forest", maxSeconds: 6 }));
+    for (let i = 0; i < 400 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    clearInterval(watch);
+    const log = seen.join("\n");
+    assert.match(log, /out of the soul_sand_valley/, log);
+    assert.doesNotMatch(log, /back toward -40 64 0/, log);
+    assert.ok(west > -24, `west to ${west}\n${log}`);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("find_warped_forest gives an arm up in a basalt delta and walks back out the way it came", async () => {
   // E1 12-30 18:17-18:43: the arm west went into a basalt delta, and travel found no route out of it for 20 minutes.
   const h = setup();
