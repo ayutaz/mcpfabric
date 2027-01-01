@@ -6277,3 +6277,27 @@ test("blaze_stand thins the blazes out where its tunnel stopped in the open unde
     h.rt.close();
   }
 });
+
+test("blaze_stand ends the job when its last pocket is quiet too, not waiting out the time there", async () => {
+  const h = setup();
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -24; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    // a wither skeleton by the blaze: no walk up to it, a pocket where I stand, three times
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -10.5, y: 64, z: 0.5, health: 20 });
+    world.mobs.push({ uuid: "w1", type: "minecraft:wither_skeleton", x: -13.5, y: 64, z: 0.5, health: 20 });
+    const t0 = Date.now();
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 60, pocketWaitSeconds: 2 }));
+    for (let i = 0; i < 1200 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    assert.equal(j.state, "done", `${String(j.result)}\n${j.log.join("\n")}`);
+    assert.ok(j.log.some((l) => /in the last pocket either \(3\/3\): ending here/.test(l)), j.log.join("\n"));
+    assert.match(String(j.result), /no blaze came into reach in 3 pockets, so the job ended \d+s early/);
+    assert.ok(Date.now() - t0 < 30_000, "not the whole 60 s in the last pocket");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});

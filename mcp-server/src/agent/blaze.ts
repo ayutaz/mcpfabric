@@ -1708,7 +1708,9 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // A pocket made on the way, not at the stand, is tried like one with no spawner in sight: R2 (12-17 16:32 to
   // 16:53) held three of them under the fortress floor, 10 blocks below the blazes, for the whole 600 s each and
   // killed none.
-  const trial = (pocket || aside) && round < POCKET_ROUNDS;
+  // The last one too: R4 (01-01 23:34 and 23:45) held its third pocket, 19-28 m from the blazes, for the other 7
+  // minutes of the job with none in reach, twice, 0 killed; a quiet last pocket ends the job (see the end).
+  const trial = pocket || aside;
   const spend = trial ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
   // Hurt in the stand: close its opening and heal inside, then open it again. Eating out in the opening, or leaving
   // for a hole dug elsewhere, is how the blaze hunt died: 10 of the 12-14 deaths were blaze fire, two of them
@@ -2071,7 +2073,11 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const got = (await rods(rt)) - before;
     return `${got >= 0 ? `+${got}` : got} blaze rods (${before + got} carried) from the ${pocket || aside ? "pocket" : "stand"} at ${fmtPos(stand.feet)} — ${held}; then ${next}`;
   }
-  if (trial && quiet && left > 30 && !(enough && (await enough()))) {
+  let gaveUp = "";
+  if (trial && quiet && left > 30 && round >= POCKET_ROUNDS && !(enough && (await enough()))) {
+    ctx.log(`no blaze came into reach in ${spend}s in the last pocket either (${round}/${POCKET_ROUNDS}): ending here, not waiting out the other ${Math.round(left)}s`);
+    gaveUp = `; no blaze came into reach in ${POCKET_ROUNDS} pockets, so the job ended ${Math.round(left)}s early: a stand by the spawner itself is next (blaze_stand again)`;
+  } else if (trial && quiet && left > 30 && !(enough && (await enough()))) {
     ctx.log(`no blaze came into reach in ${spend}s${last === held ? "" : " any more"}: ${aside ? "on toward the stand again" : "moving the pocket closer"} (${round + 1}/${POCKET_ROUNDS})`);
     if (last === held) return blazeStand(rt, ctx, { ...opts, maxSeconds: left, round: round + 1 });
     // the rods this pocket gave stay counted: a failure of the next one ends the job with them
@@ -2107,5 +2113,5 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     ctx.log(`healed from ${from.toFixed(0)} to ${to.toFixed(0)} in the shut stand before ending`);
   }
   const wear = shieldNote(await shieldWear(rt));
-  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${shut ? "; the opening is shut again (blaze_stand opens it)" : ""}${healed}; ${wear}${after >= 7 ? "; you have the 7 rods" : opts.rods && after >= opts.rods ? `; you have the ${opts.rods} rods asked for` : ""}`;
+  return `${after - before >= 0 ? `+${after - before}` : after - before} blaze rods (${after} carried) from the stand at ${fmtPos(stand.feet)} by the spawner at ${fmtPos(cage)}${missed.length ? `; not done: ${missed.slice(0, 3).join(", ")}` : ""} — ${held}${gaveUp}${shut ? "; the opening is shut again (blaze_stand opens it)" : ""}${healed}; ${wear}${after >= 7 ? "; you have the 7 rods" : opts.rods && after >= opts.rods ? `; you have the ${opts.rods} rods asked for` : ""}`;
 }
