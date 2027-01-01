@@ -1228,9 +1228,10 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
    * Break `cell` until it stays open (gravel comes down into it); "" when open, else why not. `drop`: the open space
    * under it was judged already (the room the shaft is for, or a cave with a safe fall), so the mod may let it go.
    */
-  const clear = async (cell: Pos, drop = false): Promise<string> => {
+  const clear = async (cell: Pos, drop = false, known?: BlockProbe): Promise<string> => {
     for (let k = 0; k < 8; k++) {
-      const [b] = await rt.body.blocks([cell]);
+      // The level's own probe stands for the first look at the block under the feet (one call fewer a level).
+      const [b] = k === 0 && known ? [known] : await rt.body.blocks([cell]);
       if (!b?.loaded) return `${fmtPos(cell)} is not loaded`;
       if (b.air || (b.height ?? 1) === 0) return "";
       if (HAZARD.test(b.id ?? "") || /bedrock|barrier/.test(b.id ?? "")) return `${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
@@ -1246,6 +1247,9 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
         await rt.body.stopBreaking().catch(() => undefined);
         return `could not break the ${shortId(b.id ?? "?")} at ${fmtPos(cell)}`;
       }
+      // Under the feet nothing falls back in (the player stands over it): no second look. Beside the player gravel
+      // or sand over the cell can come down into it, so those are looked at again.
+      if (known) return "";
     }
     return `${fmtPos(cell)} keeps filling up`;
   };
@@ -1363,7 +1367,7 @@ export async function digShaft(rt: AgentRuntime, ctx: JobContext, opts: ShaftOpt
       continue;
     }
     if (drop > 3 && !u.air) ctx.log(`a cave under ${fmtPos(under)}: dropping ${drop} into it`);
-    const no = await clear(under, drop > 1).catch((err: Error) => err.message);
+    const no = await clear(under, drop > 1, u).catch((err: Error) => err.message);
     if (no) {
       if (++failed >= 3) throw new JobFailure(summary(`stopped: ${no}`, feet));
       continue;
