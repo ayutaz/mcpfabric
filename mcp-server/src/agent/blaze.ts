@@ -27,6 +27,8 @@ export interface BlazeStandOptions {
   trialPeekSeconds?: number;
   /** How long it waits, THIN_AT blocks off, for the blazes about the spawner to despawn (s); tests shorten it. */
   thinOutSeconds?: number;
+  /** A walk to a thin-out spot that gets no nearer for this long (s) gives that spot up (THIN_STALL_S); tests shorten it. */
+  thinStallSeconds?: number;
   /** How long it eats and waits for START_HEALTH before walking in (s); tests shorten it. */
   healFirstSeconds?: number;
   /** Stop holding once this many blaze rods are carried (the stage's count): no more minutes under fire for rods not needed. */
@@ -944,8 +946,16 @@ async function digAway(rt: AgentRuntime, ctx: JobContext, cage: Pos, seconds: nu
 
 /** THIN_AT blocks off the spawner, waits for the blazes about it to despawn (see THIN_FROM). */
 /** Backs off to THIN_AT from the cage and waits there for its blazes to despawn; true when it waited under the floor. */
-async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: number, seconds: number): Promise<boolean> {
+/**
+ * A walk to a thin-out spot that gets no nearer for THIN_STALL_S gives that spot up, and no spot is tried after
+ * THIN_WALK_S of walking. E4 (01-02 00:20-00:33) walked 13 minutes at 10 to 15 m from two spots, the job's 600 s long
+ * gone, while the model waited on it: travel has no time limit of its own.
+ */
+const THIN_STALL_S = 45;
+const THIN_WALK_S = 150;
+async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: number, seconds: number, stallSeconds = THIN_STALL_S): Promise<boolean> {
   if (seconds <= 0) return false;
+  const walkEnd = Date.now() + THIN_WALK_S * 1000;
   // To a point THIN_AT off it on the way in: travel's own reach is checked only between its legs.
   const me = await rt.body.self();
   const d = horizontalDistance(cage, me);
@@ -955,9 +965,13 @@ async function thinOut(rt: AgentRuntime, ctx: JobContext, cage: Pos, minHealth: 
   const spots: [number, number, number][] = [[ux, uz, THIN_AT], ...THIN_FALLBACK.map((r): [number, number, number] => [ux, uz, r]), [-uz, ux, THIN_FALLBACK[0]!], [uz, -ux, THIN_FALLBACK[0]!]];
   let went = false;
   for (const [vx, vz, r] of spots) {
+    if (Date.now() > walkEnd) {
+      ctx.log(`walked ${THIN_WALK_S}s for a spot off the spawner: no more tries`);
+      break;
+    }
     const at = { x: Math.floor(cage.x + vx * r), y: cage.y, z: Math.floor(cage.z + vz * r) };
     try {
-      await travel(rt, ctx, at, { reach: 4, minHealth, awayFrom: cage });
+      await travel(rt, ctx, at, { reach: 4, minHealth, awayFrom: cage, stallSeconds });
       if (r !== THIN_AT || vx !== ux || vz !== uz) ctx.log(`off ${r} blocks at ${fmtPos(at)} instead`);
       went = true;
       break;
@@ -1398,7 +1412,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       ctx.progress(`to the spawner at ${fmtPos(known)}`);
       try {
         const under = (opts.round ?? 1) === 1 && horizontalDistance(known, self) > THIN_FROM
-          ? await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S)
+          ? await thinOut(rt, ctx, known, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S, opts.thinStallSeconds)
           : false;
         // From under the floor, on under it to 16 blocks short: wither skeletons walk the corridors in between (D3
         // 12-17 08:14 met two at 191 60 -165 on the walk from its wait under the floor, and died).
@@ -1598,7 +1612,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
         const left = (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000;
         if (stand.feet.y - Math.floor(me.y) >= 3 && /^(at open space|with no floor|by a drop)/.test(stopped.why) && left >= THIN_MIN_LEFT_S) {
           ctx.log(`the tunnel stopped ${stand.feet.y - Math.floor(me.y)} blocks under the stand at ${fmtPos(stand.feet)} in the open: off ${THIN_AT} blocks for the ${about.length} blazes to thin out, then in over the bridge`);
-          await thinOut(rt, ctx, cage!, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+          await thinOut(rt, ctx, cage!, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S, opts.thinStallSeconds);
           return blazeStand(rt, ctx, { ...opts, thinned: true, maxSeconds: Math.max(30, (opts.maxSeconds ?? 600) - (Date.now() - started) / 1000) });
         }
         if (me.y <= cage!.y - 3) {
@@ -2243,7 +2257,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
     const crowd = (await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type) && Math.hypot(m.x - (deck.x + 0.5), m.z - (deck.z + 0.5)) <= 24).length;
     if (crowd > THIN_LEFT && left >= THIN_MIN_LEFT_S) {
       ctx.log(`${crowd} blazes about it: off ${THIN_AT} blocks for them to thin out first`);
-      await thinOut(rt, ctx, deck, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S);
+      await thinOut(rt, ctx, deck, minHealth, opts.thinOutSeconds ?? THIN_WAIT_S, opts.thinStallSeconds);
     }
     const next = await blazeStand(rt, ctx, { ...opts, maxSeconds: Math.max(30, total - (Date.now() - started) / 1000), round: round + 1, toSpawner: deck, toGuess: deckAt.guess, thinned: true, relocate: false, avoid: undefined }).catch((err) => {
       if (!(err instanceof JobFailure)) throw err;
