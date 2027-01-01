@@ -1660,6 +1660,48 @@ test("blaze_stand moves on from a pocket once the blazes stop coming, keeping wh
   }
 });
 
+test("blaze_stand gives up a trial pocket early when no blaze comes within 6 m, and its result counts the job's kills in all", async () => {
+  // E4 (01-02 00:04-00:08): a pocket 8-9 m from the blazes held 90 s twice with none in reach and the shield gone;
+  // the job then ended "0 killed" from its last pocket after kills from two before it
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, rt } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -2; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 32, 2).give("minecraft:iron_sword", 1, 0);
+    // a crowd 9-10 m off over a drop no walk crosses: a pocket where the player stands, open toward them
+    world.noPath = (_p, target) => target.x < -2;
+    for (const [i, z] of [-1.5, -0.5, 0.5, 1.5, 2.5].entries()) world.mobs.push({ uuid: `b${i}`, type: "minecraft:blaze", x: -9.5 - (i % 2), y: 64, z, health: 20 });
+    const t0 = Date.now();
+    const job = rt.jobs.start("blaze_stand", "test", (ctx) => blazeStand(rt, ctx, { maxSeconds: 30, pocketWaitSeconds: 8, trialPeekSeconds: 1 }));
+    for (let i = 0; i < 700 && rt.jobs.get(job.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
+    const j = rt.jobs.get(job.id)!;
+    const log = j.log.join("\n");
+    assert.match(log, /no blaze within 6 m in 1s \(nearest \d+ m\): not waiting out the other 7s here/, log);
+    assert.ok(Date.now() - t0 < 25_000, "not 8 s in each far pocket");
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
+test("blaze_stand's tool result says how many it killed in all the job", async () => {
+  const h = setup(new FakeWorld({ ground: -10, radius: 1 }));
+  try {
+    const { world, tool } = h;
+    world.player.dimension = "minecraft:the_nether";
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) world.set({ x, y: 63, z }, "minecraft:nether_bricks");
+    world.give("minecraft:netherrack", 16, 2).give("minecraft:iron_sword", 1, 0);
+    world.mobs.push({ uuid: "b1", type: "minecraft:blaze", x: -1.5, y: 64, z: 0.5, health: 1, drop: "minecraft:blaze_rod" });
+    let out = await tool("blaze_stand", { maxSeconds: 30, rods: 1, waitSeconds: 2 });
+    for (let i = 0; i < 20 && !/\[(done|failed)\]/.test(out); i++) out = await tool("job_status", { waitSeconds: 2 });
+    assert.match(out, /in all, this job killed 1 from its stands and pockets/, out);
+  } finally {
+    await h.rt.jobs.cancel().catch(() => undefined);
+    h.rt.close();
+  }
+});
+
 test("blaze_stand steps on to the middle of its stand when the walk ends on its edge", async () => {
   const h = setup();
   try {

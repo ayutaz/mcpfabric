@@ -23,6 +23,8 @@ export interface BlazeStandOptions {
   round?: number;
   /** How long a pocket is given before it is moved (s); tests shorten it. */
   pocketWaitSeconds?: number;
+  /** When a trial pocket with no blaze near is given up early (s, TRIAL_PEEK_S); tests shorten it. */
+  trialPeekSeconds?: number;
   /** How long it waits, THIN_AT blocks off, for the blazes about the spawner to despawn (s); tests shorten it. */
   thinOutSeconds?: number;
   /** How long it eats and waits for START_HEALTH before walking in (s); tests shorten it. */
@@ -212,6 +214,13 @@ export async function noteBlazes(rt: AgentRuntime, dimension: string, mobs: { ty
 
 /** A pocket with no blaze in reach for this long (s) is moved closer to them. */
 const POCKET_WAIT_S = 90;
+/**
+ * A trial pocket is looked at after this long (s): with no kill and no blaze within TRIAL_NEAR_M it is moved closer then,
+ * not after POCKET_WAIT_S. E4 (01-02 00:04-00:08) held a pocket 8 to 9 m from the blazes for 90 s twice, none came,
+ * and the fireballs came in all the while with the shield gone.
+ */
+const TRIAL_PEEK_S = 30;
+const TRIAL_NEAR_M = 6;
 /** Pockets at most in one job. */
 const POCKET_ROUNDS = 3;
 /** How long a hurt player heals in its closed pocket before it opens it again (s). */
@@ -1826,7 +1835,7 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
   // The last one too: R4 (01-01 23:34 and 23:45) held its third pocket, 19-28 m from the blazes, for the other 7
   // minutes of the job with none in reach, twice, 0 killed; a quiet last pocket ends the job (see the end).
   const trial = pocket || aside;
-  const spend = trial ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
+  let spend = trial ? Math.min(total, opts.pocketWaitSeconds ?? POCKET_WAIT_S) : total;
   // Hurt in the stand: close its opening and heal inside, then open it again. Eating out in the opening, or leaving
   // for a hole dug elsewhere, is how the blaze hunt died: 10 of the 12-14 deaths were blaze fire, two of them
   // while the heal dug a hole ten seconds long with a blaze five blocks away.
@@ -2167,7 +2176,19 @@ export async function blazeStand(rt: AgentRuntime, ctx: JobContext, opts: BlazeS
       }
     }
   };
-  let held = await hold(spend);
+  const peekS = opts.trialPeekSeconds ?? TRIAL_PEEK_S;
+  const peek = trial && spend > peekS;
+  let held = await hold(peek ? peekS : spend);
+  if (peek && /\b0 killed\b/.test(held) && /time limit/.test(held) && !(enough && (await enough()))) {
+    const blazes = (await rt.body.entities(24, ["hostile"]).catch(() => [] as NearbyEntity[])).filter((m) => /blaze$/.test(m.type));
+    const nearest = blazes.length ? Math.min(...blazes.map((m) => m.distance)) : undefined;
+    if (nearest === undefined || nearest > TRIAL_NEAR_M) {
+      ctx.log(`no blaze within ${TRIAL_NEAR_M} m in ${peekS}s (${nearest === undefined ? "none in sight" : `nearest ${nearest.toFixed(0)} m`}): not waiting out the other ${Math.round(spend - peekS)}s here`);
+      spend = peekS;
+    } else {
+      held = await hold(spend - peekS);
+    }
+  }
   let last = held;
   // A pocket that a blaze came into is a good one: hold it for the rest of the time instead of ending the job
   // after the trial (12-14: ten jobs of about 100 s, 13 blazes killed, each job a new walk and a new pocket).

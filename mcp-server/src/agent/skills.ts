@@ -3581,6 +3581,11 @@ async function pickUpLoot(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<v
 const HOLD_PICKUP_RADIUS = 6;
 /** Highest over the hold's spot a drop is climbed to (a ledge, the spawner's step); higher is a deck among the blazes. */
 const HOLD_CLIMB_MAX = 3.2;
+/**
+ * Kills of every hold fight a job ran, for a result that covers the whole job: E4 (01-02 00:14) ended blaze_stand
+ * with "0 killed" from its last pocket after killing blazes from two stands before it, and the model read it as none.
+ */
+export const holdKills = new WeakMap<JobContext, number>();
 /** A struck mob gone from sight counts as killed only at this health or less before the blow (an iron sword's critical hit is 9). */
 const KILL_HP = 9;
 /** No walk out of a hold for a drop with this many shooters within 16 blocks. */
@@ -3922,6 +3927,7 @@ async function holdGround(rt: AgentRuntime, ctx: JobContext, opts: FightOptions,
       struck.delete(uuid);
       if (Date.now() - s.at < 3000 && (s.hp === undefined || s.hp <= KILL_HP)) {
         kills++;
+        holdKills.set(ctx, (holdKills.get(ctx) ?? 0) + 1);
         tally?.events.push({ t: Date.now(), blocked: 0, kill: 1 });
       }
     }

@@ -39,7 +39,7 @@ import { castPortal } from "./portal.js";
 import { cookFood } from "./cook.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
-import { bedLeftBehind, shieldNote, shieldWear, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
+import { bedLeftBehind, holdKills, shieldNote, shieldWear, buildStructure, collect, containerItems, craft, digInFromMobs, digUp, explore, fight, leavePestShelter, missingBasics, openContainerAt, pickUpItemsAt, recordContainer, sleepInBed, travel, verifyPlan } from "./skills.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -1097,7 +1097,11 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
     annotations: WRITE,
     run: async (rt, session, args) =>
-      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), ...(args.rods ? { rods: args.rods } : {}) })),
+      startJob(rt, session, "blaze_stand", `for ${args.maxSeconds}s`, args.waitSeconds, async (ctx) => {
+        const r = await blazeStand(rt, ctx, { maxSeconds: args.maxSeconds, minHealth: await netherFloor(rt, ctx, args.minHealth), ...(args.rods ? { rods: args.rods } : {}) });
+        const n = holdKills.get(ctx) ?? 0;
+        return `${r}; in all, this job killed ${n} from its stands and pockets`;
+      }),
   },
   {
     name: "leave_spawner",
