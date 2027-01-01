@@ -222,7 +222,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const px = Math.floor(world.player.x);
     for (let i = 0; i < 4; i++) world.mobs.push({ uuid: `bc${i}`, type: "minecraft:blaze", x: px - 8.5 + i, y: 66, z: 4.5, health: 20 });
     world.navFail = "moving"; // still under way when it looks round
-    assert.match(await tool("travel_to", { x: px + 40, z: 0, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: 4 blazes within 16 blocks[\s\S]*blaze_stand right here/);
+    assert.match(await tool("travel_to", { x: px - 40, z: 6, waitSeconds: 30 }), /\[failed\][\s\S]*stopped: 4 blazes within 16 blocks[\s\S]*blaze_stand right here/);
     world.navFail = undefined;
     world.mobs.length = 0;
     world.player.health = 20;
@@ -2480,14 +2480,26 @@ test("travel away from a crowded blaze spawner is not stopped by the crowd", asy
     world.player.dimension = "minecraft:the_nether";
     for (let i = 0; i < 10; i++) world.mobs.push({ uuid: `bz${i}`, type: "minecraft:blaze", x: 2.5 + (i % 5), y: 66, z: 2.5 + Math.floor(i / 5), health: 20 });
     world.navFail = "moving";
-    const run = (opts: { awayFrom?: { x: number; y: number; z: number } }) => rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x: -60, y: 64, z: 0 }, { reach: 4, ...opts }));
-    const into = run({});
+    const run = (opts: { awayFrom?: { x: number; y: number; z: number } }, x = -60) => rt.jobs.start("travel", "test", (ctx) => travel(rt, ctx, { x, y: 64, z: 0 }, { reach: 4, ...opts }));
+    const into = run({}, 60);
     for (let i = 0; i < 60 && rt.jobs.get(into.id)!.state === "running"; i++) await new Promise((r) => setTimeout(r, 50));
     assert.match(String(rt.jobs.get(into.id)!.result ?? ""), /do not walk on into them/);
     const away = run({ awayFrom: { x: 4, y: 64, z: 3 } });
     await new Promise((r) => setTimeout(r, 2500));
     const job = rt.jobs.get(away.id)!;
     assert.equal(job.state, "running", String(job.result ?? ""));
+    // a walk whose end lies away from the crowd goes on without awayFrom (a3-pearls-drill@PA3: stopped at the spawner)
+    await h.rt.jobs.cancel().catch(() => undefined);
+    const off = run({});
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(rt.jobs.get(off.id)!.state, "running", String(rt.jobs.get(off.id)!.result ?? ""));
+    // and so does one out from the middle of the crowd, whichever way
+    await h.rt.jobs.cancel().catch(() => undefined);
+    world.player = { ...world.player, x: 4.5, z: 3 };
+    const out = run({}, 60);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(rt.jobs.get(out.id)!.state, "running", String(rt.jobs.get(out.id)!.result ?? ""));
+    world.player = { ...world.player, x: 0.5, z: 0.5 };
     // nor by blaze fire at low health
     await h.rt.jobs.cancel().catch(() => undefined);
     world.player = { ...world.player, health: 9 };

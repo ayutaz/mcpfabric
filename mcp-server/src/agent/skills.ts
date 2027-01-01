@@ -153,6 +153,8 @@ const BLAZE_STOP_HEALTH = 14;
 /** This many blazes within BLAZE_CROWD_R blocks stop a walk in the Nether at any health: wall in there. */
 const BLAZE_CROWD = 4;
 const BLAZE_CROWD_R = 16;
+/** A player this close to the middle of a blaze crowd (blocks) walks out of it whichever way its walk goes. */
+const BLAZE_MIDDLE = 3;
 
 /**
  * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
@@ -203,7 +205,7 @@ export class PackStop extends JobFailure {
  * `digStepMs`, one dig or pillar step that takes longer than that is `stuck` (else only the walker's 45 s step limit
  * ends it).
  */
-export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos; handoff?: number; digStepMs?: number; breath?: boolean } = {}): Promise<string> {
+export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number, opts: { stopForPacks?: boolean; awayFrom?: Pos; goal?: Pos; handoff?: number; digStepMs?: number; breath?: boolean } = {}): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
   let best = Infinity;
@@ -259,7 +261,17 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
         const close = blazes.filter((m) => m.distance <= BLAZE_CROWD_R);
         // Walking away from them is what this stop would say to do (R2 12-17 00:03 backed out of 48 about the cage
         // and was stopped by 35 of them, walled in there and burned).
-        const leaving = opts.awayFrom !== undefined;
+        // So is a walk whose end lies away from the crowd, or out from its middle: a3-pearls-drill@PA3 (2027-01-01)
+        // started the pearls at the spawner among 12 blazes, and its travel_to toward the portal was stopped on the
+        // spot; the model then held fights against the blazes for 8 minutes before walking off.
+        let leaving = opts.awayFrom !== undefined;
+        if (!leaving && opts.goal && close.length >= BLAZE_CROWD) {
+          const cx = close.reduce((a, m) => a + m.x, 0) / close.length;
+          const cz = close.reduce((a, m) => a + m.z, 0) / close.length;
+          const inMiddle = Math.hypot(cx - me.x, cz - me.z) < BLAZE_MIDDLE;
+          const away = (opts.goal.x - me.x) * (cx - me.x) + (opts.goal.z - me.z) * (cz - me.z) <= 0;
+          leaving = (inMiddle && horizontalDistance(me, opts.goal) > BLAZE_CROWD_R) || away;
+        }
         if (close.length >= BLAZE_CROWD && !leaving) {
           await rt.body.navStop();
           throw new JobFailure(`stopped: ${close.length} blazes within ${BLAZE_CROWD_R} blocks (nearest at ${fmtPos(close[0]!)}) — do not walk on into them: blaze_stand right here walls you in, and they come to its opening`);
@@ -1603,7 +1615,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     const handoff = !draining && started.pos !== target ? started.reach + HANDOFF : undefined;
     let end: string;
     try {
-      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, handoff, breath: opts.breathStop !== false && /the_end$/.test(self.dimension), ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
+      end = await waitNavigation(rt, ctx, 95_000, { stopForPacks: true, awayFrom: opts.awayFrom, goal: target, handoff, breath: opts.breathStop !== false && /the_end$/.test(self.dimension), ...(long ? { digStepMs: DIG_STEP_MS } : {}) });
     } catch (err) {
       // Stopped by a wither skeleton within 4 blocks: fight it here rather than hand the stop to the model. The
       // model's next call came 10 to 20 s later, and the skeleton had killed the player by then (R2 12-14 16:52,
