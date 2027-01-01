@@ -96,3 +96,28 @@ test("bed_bomb with nothing to eat and no healing goes to the head's side at 16 
     rt.close();
   }
 });
+
+test("bed_bomb strikes a dragon a bed could kill once with the sword before the click, so the kill is the player's", async () => {
+  // LH1 (2027-01-01): the third bed took the dragon 57 -> 0 and the exit portal lit, but a bed's blast has no attacker
+  // and the player had not hit it in the 5 s before: no one had the kill and end/kill_dragon never came.
+  const { world, rt, bedBomb } = fountain(1);
+  try {
+    const t0 = Date.now();
+    const stamps: [string, number][] = [];
+    const call = world.call.bind(world);
+    (world as unknown as { call: typeof call }).call = async (method, params = {}) => {
+      if (method === "interact.attackEntity" || method === "interact.placeBlock") stamps.push([method, Date.now() - t0]);
+      return call(method, params);
+    };
+    const out = await bedBomb({ maxSeconds: 40, waitSeconds: 50 });
+    assert.match(out, /bed 1 at [^\n]*: dragon 40 → 0[^\n]*; the sword struck its head first \(a kill by the bed is yours\)/, out);
+    const hit = world.calls.indexOf("attack:dragon");
+    const boom = world.calls.findIndex((c) => c.startsWith("explode:"));
+    assert.ok(hit >= 0 && hit < boom, `the strike before the blast: ${world.calls.join(" ")}`);
+    const tHit = stamps.find(([m]) => m === "interact.attackEntity")![1];
+    const tClick = stamps.find(([m, t]) => m === "interact.placeBlock" && t > tHit)![1];
+    assert.ok(tClick - tHit >= 600, `the click ${tClick - tHit} ms after the strike: past the 10 ticks in which the blast would lose the strike's damage`);
+  } finally {
+    rt.close();
+  }
+});

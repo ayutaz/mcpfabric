@@ -1119,6 +1119,12 @@ const PERCH_NEAR = 3;
 /** Eye to the nearest point of a block the job clicks (the game's 4.5, less a margin for the eye's height). */
 const BOMB_REACH = 4.4;
 /**
+ * A bed's blast has no attacker: a dragon it kills goes to no one, and end/kill_dragon comes only when the player hit
+ * it in the 5 s (100 ticks) before (2027-01-01, LH1: the third bed took it 57 -> 0, the exit portal lit, no
+ * advancement). At or under this health (a bed takes at most about 71) the sword strikes it once before the click.
+ */
+const KILL_TAP_HP = 80;
+/**
  * Health below which no bed is set off: the job eats, or with a full food bar steps back to RETREAT_R and waits for
  * its health. A bed's blast without the wall took 6 off in diamond in practice (BB1 12-29), the breath about 4 a second.
  */
@@ -1327,6 +1333,8 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
   };
   /** Where the head was when the bed was clicked (for the line on a bed that did no harm). */
   let clickHead: Pos | undefined;
+  /** The sword's strike before the click (the kill as the player's): the part struck, "out of reach", or "". */
+  let tapNote = "";
 
   let used = 0;
   let retreats = 0;
@@ -1775,7 +1783,8 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     }
     // Set inside setOff (the control flow here does not see it).
     const atClick = clickHead as Pos | undefined;
-    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}${before !== undefined && after !== undefined && before - after < 1 && dragAfter ? ` (no harm to it: ${atClick ? `its head at the click ${atClick.x.toFixed(1)} ${atClick.y.toFixed(1)} ${atClick.z.toFixed(1)}, ` : ""}the dragon then at ${fmtPos(dragAfter)}${headAfter ? `, its head at ${headAfter.x.toFixed(1)} ${headAfter.y.toFixed(1)} ${headAfter.z.toFixed(1)}` : ""})` : ""}`);
+    const tapped = tapNote as string;
+    ctx.log(`bed ${used} at ${fmtPos(spot.head)}${spot.support.length ? ` on ${spot.support.length} block${spot.support.length === 1 ? "" : "s"}` : ""} (${(spot.gap - 0.4 * spot.support.length).toFixed(1)} from the head at ${head.x.toFixed(1)} ${head.y.toFixed(1)} ${head.z.toFixed(1)}): dragon ${before?.toFixed(0) ?? "?"} → ${after?.toFixed(0) ?? "?"}, your health ${myBefore.toFixed(0)} → ${me.health.toFixed(0)}${before !== undefined && after !== undefined && before - after < 1 && dragAfter ? ` (no harm to it: ${atClick ? `its head at the click ${atClick.x.toFixed(1)} ${atClick.y.toFixed(1)} ${atClick.z.toFixed(1)}, ` : ""}the dragon then at ${fmtPos(dragAfter)}${headAfter ? `, its head at ${headAfter.x.toFixed(1)} ${headAfter.y.toFixed(1)} ${headAfter.z.toFixed(1)}` : ""})` : ""}${tapped ? (tapped === "out of reach" ? "; the sword could not reach it before the click (a kill by the bed is no one's)" : `; the sword struck its ${tapped} first (a kill by the bed is yours)`) : ""}`);
     if (after === 0) return summary("the dragon is dead (the exit portal is lit)");
     if (after !== undefined && after <= 1) return summary("the dragon is dying (its death flight takes 10 seconds)");
   }
@@ -1863,6 +1872,15 @@ export async function bedBomb(rt: AgentRuntime, ctx: JobContext, opts: BedBombOp
     const sword = inv.hotbar.find((i) => /_sword$/.test(i.id));
     if (sword) await rt.body.selectHotbar(sword.slot).catch(() => undefined);
     clickHead = (await headNow()) ?? undefined;
+    tapNote = "";
+    const low = (await rt.body.entities(64, ["hostile"]).catch(() => [] as NearbyEntity[])).find((e) => /ender_dragon$/.test(e.type));
+    if (low && low.health !== undefined && low.health <= KILL_TAP_HP) {
+      const r: { ok?: boolean; part?: string } = await rt.body.attack(low.uuid).catch(() => ({ ok: false }));
+      tapNote = r.ok === false ? "out of reach" : (r.part ?? "the dragon");
+      // Past the 10 ticks in which a second hurt counts only above the first (the blast would lose the strike's
+      // damage), well inside the 100 in which the kill is the player's.
+      if (r.ok !== false) await ctx.sleep(Math.ceil(650 * TICK_SCALE));
+    }
     // The click needs no sight of the bed (the wall stands between): the game checks only the reach.
     for (const c of [s.foot, s.head]) {
       await rt.body.lookAt(centerOf(c)).catch(() => undefined);
